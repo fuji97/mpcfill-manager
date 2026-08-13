@@ -1,0 +1,238 @@
+using System.Globalization;
+using System.Text;
+using System.Xml;
+using System.Xml.Linq;
+using MpcOrderManager.Models;
+
+namespace MpcOrderManager.Services;
+
+/// <summary>
+/// Reads and writes MPC Autofill order XML.
+///
+/// Load expands each &lt;card&gt; across the slot indices in its &lt;slots&gt; element
+/// (which may be a comma-separated list) into individual <see cref="CardSlot"/>s.
+/// Save reverses that, regrouping identical images into one entry and emitting
+/// &lt;backs&gt; only for slots whose back differs from the global cardback.
+/// </summary>
+public static class OrderXmlSerializer
+{
+    public static MpcOrder Load(string path)
+    {
+        // Explicit UTF-8 so typographic characters in names (e.g. "Yuna’s Pilgrimage") survive.
+        using var reader = new StreamReader(path, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        var doc = XDocument.Load(reader, LoadOptions.None);
+        return Parse(doc, Path.GetFileNameWithoutExtension(path));
+    }
+
+    public static MpcOrder Parse(XDocument doc, string sourceFile)
+    {
+        var root = doc.Root
+            ?? throw new InvalidDataException("Order XML has no root element.");
+
+        if (!string.Equals(root.Name.LocalName, "order", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException(
+                $"Expected a <order> root element but found <{root.Name.LocalName}>.");
+        }
+
+        var order = new MpcOrder
+        {
+            CardbackId = Trimmed(root.Element("cardback")?.Value),
+        };
+        order.SourceFiles.Add(sourceFile);
+
+        var details = root.Element("details");
+        if (details is not null)
+        {
+            order.Details.Stock = Trimmed(details.Element("stock")?.Value) ?? OrderDetails.DefaultStock;
+            order.Details.Foil = ParseBool(details.Element("foil")?.Value);
+        }
+
+        // Slot index -> card. A sparse dictionary tolerates gaps and out-of-order entries;
+        // we compact to a dense list afterwards.
+        var bySlot = new SortedDictionary<int, CardSlot>();
+
+        foreach (var card in root.Element("fronts")?.Elements("card") ?? [])
+        {
+            var id = Trimmed(card.Element("id")?.Value);
+            if (id is null)
+            {
+                continue;
+            }
+
+            var name = Trimmed(card.Element("name")?.Value) ?? id;
+            var query = Trimmed(card.Element("query")?.Value);
+
+            foreach (var slot in ParseSlots(card.Element("slots")?.Value))
+            {
+                bySlot[slot] = new CardSlot
+                {
+                    FrontId = id,
+                    FrontName = name,
+                    FrontQuery = query,
+                    SourceFile = sourceFile,
+                };
+            }
+        }
+
+        // <backs> is sparse: it only names slots that override the global cardback.
+        foreach (var card in root.Element("backs")?.Elements("card") ?? [])
+        {
+            var id = Trimmed(card.Element("id")?.Value);
+            if (id is null)
+            {
+                continue;
+            }
+
+            var name = Trimmed(card.Element("name")?.Value) ?? id;
+            var query = Trimmed(card.Element("query")?.Value);
+
+            foreach (var slot in ParseSlots(card.Element("slots")?.Value))
+            {
+                if (!bySlot.TryGetValue(slot, out var target))
+                {
+                    // A back with no matching front is malformed; ignore rather than fabricate a card.
+                    continue;
+                }
+
+                target.BackId = id;
+                target.BackName = name;
+                target.BackQuery = query;
+            }
+        }
+
+        order.Slots.AddRange(bySlot.Values);
+        return order;
+    }
+
+    public static void Save(MpcOrder order, string path)
+    {
+        var doc = Build(order);
+        var settings = new XmlWriterSettings
+        {
+            Indent = true,
+            IndentChars = "    ",
+            Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+        };
+
+        using var writer = XmlWriter.Create(path, settings);
+        doc.Save(writer);
+    }
+
+    public static XDocument Build(MpcOrder order)
+    {
+        var fronts = new XElement("fronts");
+        foreach (var (card, slots) in GroupSlots(order.Slots, s => s.FrontId, s => s.FrontName, s => s.FrontQuery))
+        {
+            fronts.Add(CardElement(card.Id, slots, card.Name, card.Query));
+        }
+
+        var root = new XElement("order",
+            new XElement("details",
+                new XElement("quantity", order.Quantity),
+                new XElement("bracket", BracketCalculator.ForQuantity(order.Quantity)),
+                new XElement("stock", order.Details.Stock),
+                new XElement("foil", order.Details.Foil ? "true" : "false")),
+            fronts);
+
+        // Only slots whose back differs from the global cardback belong in <backs>.
+        var overrides = order.Slots
+            .Select((slot, index) => (slot, index))
+            .Where(x => x.slot.HasCustomBack && x.slot.BackId != order.CardbackId)
+            .ToList();
+
+        if (overrides.Count > 0)
+        {
+            var backs = new XElement("backs");
+            foreach (var group in overrides
+                         .GroupBy(x => (Id: x.slot.BackId!, Name: x.slot.BackName, Query: x.slot.BackQuery)))
+            {
+                backs.Add(CardElement(
+                    group.Key.Id,
+                    group.Select(x => x.index).OrderBy(i => i),
+                    group.Key.Name,
+                    group.Key.Query));
+            }
+
+            root.Add(backs);
+        }
+
+        if (!string.IsNullOrWhiteSpace(order.CardbackId))
+        {
+            root.Add(new XElement("cardback", order.CardbackId));
+        }
+
+        return new XDocument(root);
+    }
+
+    private static XElement CardElement(string id, IEnumerable<int> slots, string? name, string? query)
+    {
+        var element = new XElement("card",
+            new XElement("id", id),
+            new XElement("slots", string.Join(",", slots)));
+
+        if (!string.IsNullOrWhiteSpace(name))
+        {
+            element.Add(new XElement("name", name));
+        }
+
+        if (!string.IsNullOrWhiteSpace(query))
+        {
+            element.Add(new XElement("query", query));
+        }
+
+        return element;
+    }
+
+    /// <summary>
+    /// Regroups slots that share the same image into a single entry, preserving first-appearance order.
+    /// </summary>
+    private static List<((string Id, string? Name, string? Query) Card, List<int> Slots)> GroupSlots(
+        List<CardSlot> slots,
+        Func<CardSlot, string> idOf,
+        Func<CardSlot, string?> nameOf,
+        Func<CardSlot, string?> queryOf)
+    {
+        var order = new List<(string, string?, string?)>();
+        var grouped = new Dictionary<(string, string?, string?), List<int>>();
+
+        for (var i = 0; i < slots.Count; i++)
+        {
+            var key = (idOf(slots[i]), nameOf(slots[i]), queryOf(slots[i]));
+            if (!grouped.TryGetValue(key, out var list))
+            {
+                list = [];
+                grouped[key] = list;
+                order.Add(key);
+            }
+
+            list.Add(i);
+        }
+
+        return order.Select(k => (k, grouped[k])).ToList();
+    }
+
+    /// <summary>Parses "0" or "34,35,36" into slot indices, skipping malformed entries.</summary>
+    private static IEnumerable<int> ParseSlots(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            yield break;
+        }
+
+        foreach (var part in raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (int.TryParse(part, NumberStyles.Integer, CultureInfo.InvariantCulture, out var slot) && slot >= 0)
+            {
+                yield return slot;
+            }
+        }
+    }
+
+    private static bool ParseBool(string? value) =>
+        !string.IsNullOrWhiteSpace(value)
+        && (value.Trim().Equals("true", StringComparison.OrdinalIgnoreCase) || value.Trim() == "1");
+
+    private static string? Trimmed(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+}

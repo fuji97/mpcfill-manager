@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Application
+    x:Class="MpcOrderManager.App"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Application.Resources>
+        <!--
+            Must be XamlControlsResources, NOT a ResourceDictionary pointing at
+            ms-appx:///Microsoft.UI.Xaml/Themes/generic.xaml. Unpackaged builds emit no
+            resources.pri, so the ms-appx URI cannot resolve and the app dies at startup
+            with 0xC000027B (stowed WinRT exception).
+        -->
+        <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
+    </Application.Resources>
+</Application>

@@ -1,0 +1,262 @@
+using System.Collections.ObjectModel;
+using CommunityToolkit.Mvvm.ComponentModel;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
+using MpcOrderManager.Models;
+using MpcOrderManager.Services;
+
+namespace MpcOrderManager.ViewModels;
+
+public sealed partial class MainViewModel : ObservableObject, IDisposable
+{
+    private readonly ImageCache _imageCache = new();
+    private readonly MpcFillApiClient _api = new();
+    private readonly DispatcherQueue _dispatcher;
+
+    // Partial properties (not fields) so the CsWinRT generators emit correct WinRT marshalling.
+    [ObservableProperty] public partial string Status { get; set; } = "Open one or more MPC Autofill order XML files to begin.";
+    [ObservableProperty] public partial bool IsBusy { get; set; }
+    [ObservableProperty] public partial string? CardbackId { get; set; }
+    [ObservableProperty] public partial string Stock { get; set; } = OrderDetails.DefaultStock;
+    [ObservableProperty] public partial bool Foil { get; set; }
+    [ObservableProperty] public partial int MissingCount { get; set; }
+    [ObservableProperty] public partial bool HasCards { get; set; }
+
+    public MainViewModel(DispatcherQueue dispatcher)
+    {
+        _dispatcher = dispatcher;
+        Cards.CollectionChanged += (_, _) =>
+        {
+            HasCards = Cards.Count > 0;
+            OnPropertyChanged(nameof(Quantity));
+            OnPropertyChanged(nameof(Bracket));
+            OnPropertyChanged(nameof(SummaryText));
+            OnPropertyChanged(nameof(IsOversize));
+            OnPropertyChanged(nameof(OversizeVisibility));
+            OnPropertyChanged(nameof(OversizeMessage));
+        };
+    }
+
+    public ObservableCollection<CardSlotViewModel> Cards { get; } = [];
+
+    public List<string> LoadedFiles { get; } = [];
+
+    public string[] StockOptions => OrderDetails.KnownStocks;
+
+    public int Quantity => Cards.Count;
+
+    public int Bracket => BracketCalculator.ForQuantity(Quantity);
+
+    public string SummaryText => Cards.Count == 0
+        ? "No cards loaded"
+        : $"{Quantity} card{(Quantity == 1 ? "" : "s")} · bracket {Bracket}"
+          + (BracketCalculator.ExceedsMaxSize(Quantity)
+              ? $" · EXCEEDS MPC MAX ({BracketCalculator.ProjectMaxSize})"
+              : string.Empty);
+
+    public bool HasMissing => MissingCount > 0;
+
+    public string MissingMessage =>
+        $"{MissingCount} card image id(s) are not recognised by mpcfill.com — likely dead Google Drive links.";
+
+    /// <summary>An order past 612 cards cannot be submitted as a single MPC project.</summary>
+    public bool IsOversize => BracketCalculator.ExceedsMaxSize(Quantity);
+
+    public Visibility OversizeVisibility => IsOversize ? Visibility.Visible : Visibility.Collapsed;
+
+    public string OversizeMessage =>
+        $"{Quantity} cards exceeds the {BracketCalculator.ProjectMaxSize}-card maximum for one MPC project. "
+        + $"Remove at least {Quantity - BracketCalculator.ProjectMaxSize} card(s), or split into separate orders.";
+
+    // Exposed as Visibility rather than bool because x:Bind cannot use a converter at the
+    // root of a Window (a Window is not a FrameworkElement).
+    public Visibility MissingVisibility => HasMissing ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility EmptyStateVisibility => HasCards ? Visibility.Collapsed : Visibility.Visible;
+
+    /// <summary>
+    /// Loads orders and merges them. When the files disagree on the global cardback the
+    /// caller is asked to choose via <paramref name="resolveCardback"/>.
+    /// </summary>
+    public async Task LoadFilesAsync(
+        IReadOnlyList<string> paths,
+        Func<IReadOnlyList<CardbackOption>, Task<string?>> resolveCardback)
+    {
+        if (paths.Count == 0)
+        {
+            return;
+        }
+
+        IsBusy = true;
+        try
+        {
+            var orders = new List<MpcOrder>();
+            var failures = new List<string>();
+
+            foreach (var path in paths)
+            {
+                try
+                {
+                    orders.Add(await Task.Run(() => OrderXmlSerializer.Load(path)).ConfigureAwait(true));
+                }
+                catch (Exception ex)
+                {
+                    failures.Add($"{Path.GetFileName(path)}: {ex.Message}");
+                }
+            }
+
+            if (orders.Count == 0)
+            {
+                Status = failures.Count > 0
+                    ? "Could not read: " + string.Join("; ", failures)
+                    : "Nothing loaded.";
+                return;
+            }
+
+            // Include what is already on screen so opening more files adds to the order.
+            if (Cards.Count > 0)
+            {
+                orders.Insert(0, BuildCurrentOrder());
+            }
+
+            var options = OrderMerger.FindCardbackOptions(orders);
+            var chosen = options.Count switch
+            {
+                0 => null,
+                1 => options[0].CardbackId,
+                _ => await resolveCardback(options).ConfigureAwait(true),
+            };
+
+            if (options.Count > 1 && chosen is null)
+            {
+                Status = "Merge cancelled.";
+                return;
+            }
+
+            var merged = OrderMerger.Merge(orders, chosen, new OrderDetails { Stock = Stock, Foil = Foil });
+
+            CardbackId = merged.CardbackId;
+            ReplaceCards(merged.Slots);
+
+            LoadedFiles.Clear();
+            LoadedFiles.AddRange(merged.SourceFiles);
+
+            Status = $"Loaded {merged.Quantity} cards from {merged.SourceFiles.Count} file(s)."
+                     + (failures.Count > 0 ? $" Skipped {failures.Count} unreadable file(s)." : string.Empty);
+
+            _ = ValidateAgainstApiAsync();
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    /// <summary>Cross-checks every id against mpcfill.com and flags ones it does not recognise.</summary>
+    public async Task ValidateAgainstApiAsync()
+    {
+        if (Cards.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var ids = Cards.Select(c => c.Slot.FrontId)
+                .Concat(Cards.Where(c => c.Slot.BackId is not null).Select(c => c.Slot.BackId!))
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+
+            var result = await _api.LookupAsync(ids).ConfigureAwait(true);
+            var missing = result.Missing.ToHashSet(StringComparer.Ordinal);
+
+            foreach (var card in Cards)
+            {
+                card.IsMissingFromApi = missing.Contains(card.Slot.FrontId);
+            }
+
+            MissingCount = Cards.Count(c => c.IsMissingFromApi);
+            if (MissingCount > 0)
+            {
+                Status = $"{Quantity} cards · {MissingCount} id(s) not found on mpcfill.com (dead links).";
+            }
+        }
+        catch (Exception)
+        {
+            // Validation is a nicety; offline use must still work.
+        }
+    }
+
+    public void RemoveCards(IEnumerable<CardSlotViewModel> toRemove)
+    {
+        foreach (var card in toRemove.ToList())
+        {
+            card.CancelLoad();
+            Cards.Remove(card);
+        }
+
+        Reindex();
+        Status = $"{Quantity} card(s) remaining.";
+    }
+
+    public void ExportTo(string path)
+    {
+        var order = BuildCurrentOrder();
+        OrderXmlSerializer.Save(order, path);
+        Status = $"Exported {order.Quantity} cards (bracket {BracketCalculator.ForQuantity(order.Quantity)}) to {Path.GetFileName(path)}.";
+    }
+
+    public MpcOrder BuildCurrentOrder()
+    {
+        var order = new MpcOrder
+        {
+            CardbackId = CardbackId,
+            Details = { Stock = Stock, Foil = Foil },
+        };
+
+        order.SourceFiles.AddRange(LoadedFiles);
+        order.Slots.AddRange(Cards.Select(c => c.Slot));
+        return order;
+    }
+
+    private void ReplaceCards(IEnumerable<CardSlot> slots)
+    {
+        foreach (var card in Cards)
+        {
+            card.CancelLoad();
+        }
+
+        Cards.Clear();
+
+        var index = 0;
+        foreach (var slot in slots)
+        {
+            Cards.Add(new CardSlotViewModel(slot, index++, _imageCache, _dispatcher));
+        }
+    }
+
+    private void Reindex()
+    {
+        for (var i = 0; i < Cards.Count; i++)
+        {
+            Cards[i].UpdateIndex(i);
+        }
+    }
+
+    partial void OnStockChanged(string value) => OnPropertyChanged(nameof(SummaryText));
+
+    partial void OnMissingCountChanged(int value)
+    {
+        OnPropertyChanged(nameof(HasMissing));
+        OnPropertyChanged(nameof(MissingMessage));
+        OnPropertyChanged(nameof(MissingVisibility));
+    }
+
+    partial void OnHasCardsChanged(bool value) => OnPropertyChanged(nameof(EmptyStateVisibility));
+
+    public void Dispose()
+    {
+        _imageCache.Dispose();
+        _api.Dispose();
+    }
+}

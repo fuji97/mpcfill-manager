@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>MpcOrderManager</RootNamespace>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <!--
+    The models and services live physically under src/MpcOrderManager so the app folder
+    stays the natural place to read the code, but they compile into this UI-free library
+    so the test project (and CI) never needs the Windows App SDK.
+  -->
+  <ItemGroup>
+    <Compile Include="../MpcOrderManager/Models/**/*.cs" LinkBase="Models" />
+    <Compile Include="../MpcOrderManager/Services/OrderXmlSerializer.cs" Link="Services/OrderXmlSerializer.cs" />
+    <Compile Include="../MpcOrderManager/Services/OrderMerger.cs" Link="Services/OrderMerger.cs" />
+    <Compile Include="../MpcOrderManager/Services/BracketCalculator.cs" Link="Services/BracketCalculator.cs" />
+    <Compile Include="../MpcOrderManager/Services/MpcFillApiClient.cs" Link="Services/MpcFillApiClient.cs" />
+    <Compile Include="../MpcOrderManager/Services/ImageCache.cs" Link="Services/ImageCache.cs" />
+  </ItemGroup>
+
+</Project>
