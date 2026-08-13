@@ -1,0 +1,164 @@
+using System.Xml.Linq;
+using MpcOrderManager.Models;
+using MpcOrderManager.Services;
+using Xunit;
+
+namespace MpcOrderManager.Tests;
+
+public class OrderXmlSerializerTests
+{
+    [SkippableTheory]
+    [ClassData(typeof(AllRealOrdersData))]
+    public void RoundTrip_PreservesEveryRealOrder(string path)
+    {
+        Skip.IfNot(RealOrderFiles.Available);
+
+        var original = OrderXmlSerializer.Load(path);
+        var reloaded = OrderXmlSerializer.Parse(
+            OrderXmlSerializer.Build(original),
+            Path.GetFileNameWithoutExtension(path));
+
+        Assert.Equal(original.Quantity, reloaded.Quantity);
+        Assert.Equal(original.CardbackId, reloaded.CardbackId);
+        Assert.Equal(original.Details.Stock, reloaded.Details.Stock);
+        Assert.Equal(original.Details.Foil, reloaded.Details.Foil);
+
+        // Slot-by-slot: the front image and any custom back must land on the same index.
+        for (var i = 0; i < original.Quantity; i++)
+        {
+            Assert.Equal(original.Slots[i].FrontId, reloaded.Slots[i].FrontId);
+            Assert.Equal(original.Slots[i].FrontName, reloaded.Slots[i].FrontName);
+            Assert.Equal(original.Slots[i].BackId, reloaded.Slots[i].BackId);
+        }
+    }
+
+    [SkippableTheory]
+    [ClassData(typeof(AllRealOrdersData))]
+    public void Load_ProducesContiguousSlotsMatchingDeclaredQuantity(string path)
+    {
+        Skip.IfNot(RealOrderFiles.Available);
+
+        var doc = XDocument.Load(path);
+        var declared = (int?)doc.Root!.Element("details")!.Element("quantity");
+
+        var order = OrderXmlSerializer.Load(path);
+
+        // The corpus invariant: quantity == number of physical slots == max index + 1.
+        Assert.Equal(declared, order.Quantity);
+    }
+
+    [SkippableFact]
+    public void SparseBacks_SurviveRoundTrip()
+    {
+        Skip.IfNot(RealOrderFiles.Available);
+
+        // mishra.xml: 23 fronts, exactly one custom back (Boggart Bog) at slot 20.
+        var order = OrderXmlSerializer.Load(RealOrderFiles.Path("mishra.xml"));
+
+        Assert.Equal(23, order.Quantity);
+        var withBacks = order.Slots.Where(s => s.HasCustomBack).ToList();
+        var single = Assert.Single(withBacks);
+        Assert.Equal(20, order.Slots.IndexOf(single));
+        Assert.Equal("1E3KZH5uCzG02nfl7nj4Z5egtDa88nXob", single.BackId);
+
+        var rebuilt = OrderXmlSerializer.Parse(OrderXmlSerializer.Build(order), "mishra");
+        Assert.Equal("1E3KZH5uCzG02nfl7nj4Z5egtDa88nXob", rebuilt.Slots[20].BackId);
+        Assert.All(rebuilt.Slots.Where((_, i) => i != 20), s => Assert.False(s.HasCustomBack));
+    }
+
+    [Fact]
+    public void CommaSeparatedSlots_ExpandAndRecollapse()
+    {
+        var xml = XDocument.Parse("""
+            <order>
+              <details><quantity>4</quantity><bracket>18</bracket><stock>(S33) Superior Smooth</stock><foil>false</foil></details>
+              <fronts>
+                <card><id>AAA</id><slots>0</slots><name>Alpha.png</name><query>alpha</query></card>
+                <card><id>BBB</id><slots>1,2,3</slots><name>Beta.png</name><query>beta</query></card>
+              </fronts>
+              <cardback>BACK1</cardback>
+            </order>
+            """);
+
+        var order = OrderXmlSerializer.Parse(xml, "test");
+
+        Assert.Equal(4, order.Quantity);
+        Assert.Equal("AAA", order.Slots[0].FrontId);
+        Assert.All(order.Slots.Skip(1), s => Assert.Equal("BBB", s.FrontId));
+
+        // The three BBB slots must regroup into a single entry, not three.
+        var rebuilt = OrderXmlSerializer.Build(order);
+        var cards = rebuilt.Root!.Element("fronts")!.Elements("card").ToList();
+        Assert.Equal(2, cards.Count);
+        Assert.Equal("1,2,3", cards[1].Element("slots")!.Value);
+    }
+
+    [Fact]
+    public void Save_RecomputesQuantityAndBracket_RatherThanTrustingInput()
+    {
+        // Input claims 99 cards in bracket 612 but holds two — both must be corrected.
+        var xml = XDocument.Parse("""
+            <order>
+              <details><quantity>99</quantity><bracket>612</bracket><stock>(S30) Standard Smooth</stock><foil>true</foil></details>
+              <fronts>
+                <card><id>AAA</id><slots>0</slots><name>Alpha.png</name></card>
+                <card><id>BBB</id><slots>1</slots><name>Beta.png</name></card>
+              </fronts>
+              <cardback>BACK1</cardback>
+            </order>
+            """);
+
+        var built = OrderXmlSerializer.Build(OrderXmlSerializer.Parse(xml, "test"));
+        var details = built.Root!.Element("details")!;
+
+        Assert.Equal("2", details.Element("quantity")!.Value);
+        Assert.Equal("18", details.Element("bracket")!.Value);
+        Assert.Equal("true", details.Element("foil")!.Value);
+        Assert.Equal("(S30) Standard Smooth", details.Element("stock")!.Value);
+    }
+
+    [Fact]
+    public void TypographicCharactersInNames_ArePreserved()
+    {
+        // Real corpus contains "The One Ring (Yuna’s Pilgrimage).png" (U+2019).
+        const string name = "The One Ring (Yuna’s Pilgrimage).png";
+        var order = new MpcOrder { CardbackId = "BACK1" };
+        order.Slots.Add(new CardSlot { FrontId = "AAA", FrontName = name });
+
+        var path = Path.Combine(Path.GetTempPath(), $"mpc_{Guid.NewGuid():N}.xml");
+        try
+        {
+            OrderXmlSerializer.Save(order, path);
+            Assert.Equal(name, OrderXmlSerializer.Load(path).Slots[0].FrontName);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void MalformedXml_ThrowsInvalidData()
+    {
+        var notAnOrder = XDocument.Parse("<deck><card/></deck>");
+        Assert.Throws<InvalidDataException>(() => OrderXmlSerializer.Parse(notAnOrder, "x"));
+    }
+
+    [Fact]
+    public void BackWithoutMatchingFront_IsIgnored()
+    {
+        var xml = XDocument.Parse("""
+            <order>
+              <details><quantity>1</quantity><bracket>18</bracket><stock>s</stock><foil>false</foil></details>
+              <fronts><card><id>AAA</id><slots>0</slots><name>Alpha</name></card></fronts>
+              <backs><card><id>ZZZ</id><slots>7</slots><name>Orphan</name></card></backs>
+              <cardback>BACK1</cardback>
+            </order>
+            """);
+
+        var order = OrderXmlSerializer.Parse(xml, "test");
+
+        Assert.Equal(1, order.Quantity);
+        Assert.False(order.Slots[0].HasCustomBack);
+    }
+}
