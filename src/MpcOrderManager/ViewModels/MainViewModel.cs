@@ -12,6 +12,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly ImageCache _imageCache = new();
     private readonly MpcFillApiClient _api = new();
     private readonly DispatcherQueue _dispatcher;
+    private readonly Dictionary<string, MpcCardInfo> _cardInfoById = new(StringComparer.Ordinal);
 
     // Partial properties (not fields) so the CsWinRT generators emit correct WinRT marshalling.
     [ObservableProperty] public partial string Status { get; set; } = "Open one or more MPC Autofill order XML files to begin.";
@@ -49,6 +50,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>Shared with previews outside the grid so they hit the same on-disk thumbnails.</summary>
     public ImageCache ImageCache => _imageCache;
+
+    /// <summary>
+    /// Metadata for a Drive id as last reported by mpcfill.com, or null if it hasn't been
+    /// looked up yet (or the id isn't recognised by the API).
+    /// </summary>
+    public MpcCardInfo? GetCardInfo(string driveId) =>
+        _cardInfoById.TryGetValue(driveId, out var info) ? info : null;
 
     /// <summary>The order-level back can only be shown once a file has supplied one.</summary>
     public bool HasCardback => !string.IsNullOrWhiteSpace(CardbackId);
@@ -183,6 +191,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
             var result = await _api.LookupAsync(ids).ConfigureAwait(true);
             var missing = result.Missing.ToHashSet(StringComparer.Ordinal);
+
+            foreach (var (id, info) in result.Found)
+            {
+                _cardInfoById[id] = info;
+            }
 
             foreach (var card in Cards)
             {

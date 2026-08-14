@@ -300,6 +300,18 @@ public sealed partial class MainWindow : Window
     private static CardSlotViewModel? CardFor(object sender) =>
         (sender as FrameworkElement)?.DataContext as CardSlotViewModel;
 
+    /// <summary>Opens the card details dialog for the tapped tile.</summary>
+    private async void OnCardTapped(object sender, TappedRoutedEventArgs e)
+    {
+        if (CardFor(sender) is not { } card)
+        {
+            return;
+        }
+
+        var dialog = new CardDetailsDialog(ViewModel, card) { XamlRoot = Content.XamlRoot };
+        await dialog.ShowAsync();
+    }
+
     private async void OnSetCustomImage(object sender, RoutedEventArgs e)
     {
         if (CardFor(sender) is not { } card)
