@@ -20,8 +20,12 @@
             <GridView.ItemTemplate>
                 <DataTemplate x:DataType="views:CardbackChoice">
                     <StackPanel Width="180" Padding="6" Spacing="6">
-                        <Grid Height="250" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="4">
-                            <Image Source="{x:Bind Image, Mode=OneWay}" Stretch="Uniform" />
+                        <!-- 168x235 = real card ratio (1:1.3968); 8px radius = 3mm at this scale. -->
+                        <Grid Width="168" Height="235"
+                              Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="8">
+                            <Border CornerRadius="8">
+                                <Image Source="{x:Bind Image, Mode=OneWay}" Stretch="UniformToFill" />
+                            </Border>
                             <ProgressRing IsActive="{x:Bind IsLoading, Mode=OneWay}" Width="24" Height="24"
                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Grid>

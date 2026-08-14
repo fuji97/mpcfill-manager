@@ -19,7 +19,18 @@ public sealed class CardSlot
     /// <summary>File this slot was loaded from, shown as a badge in the grid.</summary>
     public string SourceFile { get; init; } = string.Empty;
 
+    /// <summary>
+    /// Absolute path to a user-supplied image replacing the front face, or null when the
+    /// front comes from Google Drive. Set via "Custom image" in the grid's context menu.
+    /// The file is copied into the exported package's <c>cards/</c> folder and the entry is
+    /// written with <c>&lt;sourceType&gt;Local File&lt;/sourceType&gt;</c>, so the desktop
+    /// tool uses it verbatim instead of trying to download <see cref="FrontId"/>.
+    /// </summary>
+    public string? CustomFrontImagePath { get; set; }
+
     public bool HasCustomBack => !string.IsNullOrWhiteSpace(BackId);
+
+    public bool HasCustomFrontImage => !string.IsNullOrWhiteSpace(CustomFrontImagePath);
 
     public CardSlot Clone() => new()
     {
@@ -30,5 +41,6 @@ public sealed class CardSlot
         BackName = BackName,
         BackQuery = BackQuery,
         SourceFile = SourceFile,
+        CustomFrontImagePath = CustomFrontImagePath,
     };
 }

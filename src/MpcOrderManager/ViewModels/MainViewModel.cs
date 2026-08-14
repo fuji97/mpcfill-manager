@@ -39,6 +39,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public ObservableCollection<CardSlotViewModel> Cards { get; } = [];
 
+    /// <summary>Shared with previews outside the grid so they hit the same on-disk thumbnails.</summary>
+    public ImageCache ImageCache => _imageCache;
+
+    /// <summary>The order-level back can only be shown once a file has supplied one.</summary>
+    public bool HasCardback => !string.IsNullOrWhiteSpace(CardbackId);
+
     public List<string> LoadedFiles { get; } = [];
 
     public string[] StockOptions => OrderDetails.KnownStocks;
@@ -206,6 +212,42 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Status = $"Exported {order.Quantity} cards (bracket {BracketCalculator.ForQuantity(order.Quantity)}) to {Path.GetFileName(path)}.";
     }
 
+    /// <summary>
+    /// Writes the full package — order.xml plus a populated <c>cards/</c> folder — that the
+    /// mpc-autofill desktop tool can be run against directly.
+    /// </summary>
+    public async Task<OrderPackageExporter.Result> ExportPackageAsync(
+        string directory,
+        CancellationToken cancellationToken = default)
+    {
+        IsBusy = true;
+        try
+        {
+            var order = BuildCurrentOrder();
+            var exporter = new OrderPackageExporter(_imageCache);
+
+            var progress = new Progress<OrderPackageExporter.Progress>(p =>
+                Status = p.Total == 0
+                    ? "Preparing package…"
+                    : $"Packaging images… {p.Completed}/{p.Total} — {p.CurrentItem}");
+
+            var result = await exporter
+                .ExportAsync(order, directory, progress, cancellationToken)
+                .ConfigureAwait(true);
+
+            Status = $"Exported {order.Quantity} cards to {Path.GetFileName(directory)} "
+                     + $"({result.DownloadedImages} downloaded, {result.CustomImages} custom"
+                     + (result.HasFailures ? $", {result.FailedImages} failed" : string.Empty)
+                     + ").";
+
+            return result;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
     public MpcOrder BuildCurrentOrder()
     {
         var order = new MpcOrder
@@ -244,6 +286,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     partial void OnStockChanged(string value) => OnPropertyChanged(nameof(SummaryText));
+
+    partial void OnCardbackIdChanged(string? value) => OnPropertyChanged(nameof(HasCardback));
 
     partial void OnMissingCountChanged(int value)
     {

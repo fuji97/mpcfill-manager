@@ -12,7 +12,6 @@
     <UseWinUI>true</UseWinUI>
     <!-- Unpackaged: launched as a plain .exe against the installed Windows App Runtime. -->
     <WindowsPackageType>None</WindowsPackageType>
-    <EnableMsixTooling>true</EnableMsixTooling>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
