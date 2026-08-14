@@ -70,6 +70,17 @@ sample corpus — treat it as a load-bearing invariant, not an incidental test.
 
 Merging **keeps duplicates**: two 100-card orders always merge to 200 cards.
 
+### The grid never binds directly to `Cards`
+
+`MainWindow.xaml`'s `GridView` binds to `MainViewModel.DisplayedCards`, a second
+`ObservableCollection` kept in sync with `Cards` — never to `Cards` itself. This is what lets the
+"Show backs" toggle filter the grid down to only the slots with a per-card back override (and flip
+them to their back face) without touching the underlying order. `RefreshDisplayedCards()` rebuilds
+it on every `Cards.CollectionChanged` and on `ShowOnlyCustomBacks` changes; selection/removal
+handlers in `MainWindow.xaml.cs` still operate on the real `CardSlotViewModel` instances via
+`CardGrid.SelectedItems`, so deleting while filtered removes from `Cards` correctly. Adding a new
+way to mutate `Cards` means checking whether `DisplayedCards` needs an explicit refresh too.
+
 ### mpcfill.com integration
 
 Image URLs are derivable from the Google Drive id, so the grid renders with **no API call**:
