@@ -1,3 +1,4 @@
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -8,21 +9,38 @@ using MpcOrderManager.Views;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
 using Windows.Storage.Pickers;
+using Windows.System;
+using Windows.UI.Core;
 
 namespace MpcOrderManager;
 
 public sealed partial class MainWindow : Window
 {
+    /// <summary>The last card explicitly clicked (not ctrl/shift), anchoring a shift-click range.</summary>
+    private CardSlotViewModel? _selectionAnchor;
+
     public MainWindow()
     {
         InitializeComponent();
         ViewModel = new MainViewModel(DispatcherQueue);
         Title = "MPC Order Manager";
+        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"));
     }
 
     public MainViewModel ViewModel { get; }
 
     private nint Hwnd => WinRT.Interop.WindowNative.GetWindowHandle(this);
+
+    private static bool IsKeyDown(VirtualKey key) =>
+        InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
+
+    private void ClearSelection()
+    {
+        foreach (var card in ViewModel.Cards)
+        {
+            card.IsSelected = false;
+        }
+    }
 
     private async void OnOpenFiles(object sender, RoutedEventArgs e)
     {
@@ -239,6 +257,83 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private async void OnSaveProject(object sender, RoutedEventArgs e)
+    {
+        if (!ViewModel.HasCards)
+        {
+            return;
+        }
+
+        var picker = new FileSavePicker
+        {
+            SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
+            SuggestedFileName = "project",
+        };
+        picker.FileTypeChoices.Add("MPC Order Manager project", [".mpcproj"]);
+
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, Hwnd);
+
+        var file = await picker.PickSaveFileAsync();
+        if (file is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await ViewModel.SaveProjectAsync(file.Path);
+        }
+        catch (Exception ex)
+        {
+            await ShowMessageAsync("Save project failed", ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Opens a .mpcproj project, replacing the current working set entirely (unlike Open XML,
+    /// which merges into what's already loaded).
+    /// </summary>
+    private async void OnOpenProject(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.HasCards)
+        {
+            var confirm = new ContentDialog
+            {
+                XamlRoot = Content.XamlRoot,
+                Title = "Open project?",
+                Content = $"This replaces the {ViewModel.Quantity} cards currently loaded with the contents of the project.",
+                PrimaryButtonText = "Open",
+                CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Close,
+            };
+
+            if (await confirm.ShowAsync() != ContentDialogResult.Primary)
+            {
+                return;
+            }
+        }
+
+        var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
+        picker.FileTypeFilter.Add(".mpcproj");
+
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, Hwnd);
+
+        var file = await picker.PickSingleFileAsync();
+        if (file is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await ViewModel.LoadProjectAsync(file.Path);
+        }
+        catch (Exception ex)
+        {
+            await ShowMessageAsync("Open project failed", ex.Message);
+        }
+    }
+
     private async void OnViewCardback(object sender, RoutedEventArgs e)
     {
         if (!ViewModel.HasCardback)
@@ -263,11 +358,13 @@ public sealed partial class MainWindow : Window
         }
 
         // Preserve an existing multi-selection that includes this card, so "Delete" can act on
-        // the whole group; otherwise reduce the selection to just the right-clicked tile.
-        if (!CardGrid.SelectedItems.Contains(card))
+        // the whole group (which may span multiple source-file sections); otherwise reduce the
+        // selection to just the right-clicked tile.
+        if (!card.IsSelected)
         {
-            CardGrid.SelectedItems.Clear();
-            CardGrid.SelectedItems.Add(card);
+            ClearSelection();
+            card.IsSelected = true;
+            _selectionAnchor = card;
         }
 
         if (FlyoutBase.GetAttachedFlyout(element) is not MenuFlyout flyout)
@@ -300,13 +397,59 @@ public sealed partial class MainWindow : Window
     private static CardSlotViewModel? CardFor(object sender) =>
         (sender as FrameworkElement)?.DataContext as CardSlotViewModel;
 
-    /// <summary>Opens the card details dialog for the tapped tile.</summary>
+    /// <summary>
+    /// Stops the flip button's tap from bubbling to the tile's own Tapped handler
+    /// (<see cref="OnCardTapped"/>), which would otherwise also open the card details dialog
+    /// every time the button is clicked. The button's own Click/Command still fires normally.
+    /// </summary>
+    private void OnFlipButtonTapped(object sender, TappedRoutedEventArgs e) => e.Handled = true;
+
+    /// <summary>
+    /// Handles tile selection and opens the card details dialog. Selection is tracked manually
+    /// (<see cref="CardSlotViewModel.IsSelected"/>) rather than via native GridView selection,
+    /// since each source-file section is its own GridView and ctrl/shift-click must be able to
+    /// select across section boundaries. A plain click selects just this card and opens its
+    /// details; ctrl-click toggles it into/out of the selection; shift-click extends the
+    /// selection from the last anchor card to this one, over the flat slot order.
+    /// </summary>
     private async void OnCardTapped(object sender, TappedRoutedEventArgs e)
     {
         if (CardFor(sender) is not { } card)
         {
             return;
         }
+
+        var ctrl = IsKeyDown(VirtualKey.Control);
+        var shift = IsKeyDown(VirtualKey.Shift);
+
+        if (shift && _selectionAnchor is not null)
+        {
+            var cards = ViewModel.Cards;
+            var from = cards.IndexOf(_selectionAnchor);
+            var to = cards.IndexOf(card);
+            if (from >= 0 && to >= 0)
+            {
+                ClearSelection();
+                var (lo, hi) = from <= to ? (from, to) : (to, from);
+                for (var i = lo; i <= hi; i++)
+                {
+                    cards[i].IsSelected = true;
+                }
+            }
+
+            return;
+        }
+
+        if (ctrl)
+        {
+            card.IsSelected = !card.IsSelected;
+            _selectionAnchor = card;
+            return;
+        }
+
+        ClearSelection();
+        card.IsSelected = true;
+        _selectionAnchor = card;
 
         var dialog = new CardDetailsDialog(ViewModel, card) { XamlRoot = Content.XamlRoot };
         await dialog.ShowAsync();
@@ -364,13 +507,13 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var selected = CardGrid.SelectedItems.OfType<CardSlotViewModel>().ToList();
+        var selected = ViewModel.Cards.Where(c => c.IsSelected).ToList();
         ViewModel.RemoveCards(selected.Contains(card) ? selected : [card]);
     }
 
     private void OnRemoveSelected(object sender, RoutedEventArgs e)
     {
-        var selected = CardGrid.SelectedItems.OfType<CardSlotViewModel>().ToList();
+        var selected = ViewModel.Cards.Where(c => c.IsSelected).ToList();
         if (selected.Count == 0)
         {
             ViewModel.Status = "Select one or more cards first (Ctrl/Shift-click for multiple).";
@@ -378,6 +521,22 @@ public sealed partial class MainWindow : Window
         }
 
         ViewModel.RemoveCards(selected);
+    }
+
+    private void OnExpandAllGroups(object sender, RoutedEventArgs e)
+    {
+        foreach (var group in ViewModel.GroupedCards)
+        {
+            group.IsExpanded = true;
+        }
+    }
+
+    private void OnCollapseAllGroups(object sender, RoutedEventArgs e)
+    {
+        foreach (var group in ViewModel.GroupedCards)
+        {
+            group.IsExpanded = false;
+        }
     }
 
     private async void OnClearAll(object sender, RoutedEventArgs e)

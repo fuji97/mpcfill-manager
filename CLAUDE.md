@@ -131,6 +131,33 @@ running the real Python implementation.
 Note `sanitize` NFKD-decomposes: `"カード"` comes back as `ト` + a combining dakuten, so a sanitised
 name can differ from its input while rendering identically.
 
+### Save/load project (`.mpcproj`)
+
+`ProjectSerializer` reads/writes a self-contained project file — a zip containing `project.xml`
+(the same `<order>` element `OrderXmlSerializer.Build` produces, wrapped in `<project>` plus a
+`<sourceFiles>` provenance list) and an `images/` folder holding **copies of every custom front
+image** in use. This is deliberately *not* just `order.xml` with paths: the whole point is that
+reopening a project never depends on the original source XMLs or custom image files still
+existing at their original locations — `ProjectSerializerTests` pins this by deleting the source
+image after save and asserting load still succeeds.
+
+Drive-backed images are **not** embedded — they stay addressed by id and re-fetch through
+`ImageCache` on load, same as opening plain XML. Embedding is custom-images-only, via
+`OrderPackageExporter.CustomImageWorkList` (extracted out of `OrderPackageExporter` so both it and
+`ProjectSerializer` dedupe/name custom images identically).
+
+**`OrderXmlSerializer.Parse` intentionally does *not* resolve `<sourceType>Local File</sourceType>`
+entries back into `CardSlot.CustomFrontImagePath`** — that was tried and reverted because
+`OrderPackageExporterTests.ExportedLocalFileEntryReloadsWithTheFileNameAsId` already pinned the
+opposite behavior (the bare filename is deliberately not treated as a real path when reloading
+plain `order.xml`). `ProjectSerializer.Load` instead reads `<sourceType>`/`<id>` directly off the
+raw XML itself to find which slots need an image extracted from `images/`, leaving the shared
+serializer's behavior untouched for everyone else.
+
+Opening a project **replaces** the current working set (unlike Open XML, which merges into
+whatever is already loaded) — confirmed via a dialog in `MainWindow.xaml.cs` when there are
+unsaved cards on screen already.
+
 ## WinUI 3 constraints in this repo
 
 These are non-obvious and have each already broken the build or the app:
@@ -165,3 +192,10 @@ folder of real order XMLs — 12 in the original corpus this was validated again
 are `[SkippableFact]`/`[SkippableTheory]` and call `Skip.IfNot(...)`, so they self-skip when the
 variable is unset or the folder is absent. **A run reporting `Skipped: 0` is the signal the corpus was
 actually exercised** — if you see skips, those tests verified nothing.
+
+**Exception:** `[SkippableTheory][ClassData(typeof(AllRealOrdersData))]` tests (e.g. in
+`OrderXmlSerializerTests`) don't skip cleanly when the corpus is absent — `AllRealOrdersData`
+yields zero cases, and xUnit reports a theory with no data as **failed**, not skipped. So without
+`MPCFILL_TEST_CORPUS` set, `dotnet test` legitimately reports a couple of failures alongside the
+`Skipped: N` from the plain `[SkippableFact]`s — that's expected in this environment, not a
+regression.

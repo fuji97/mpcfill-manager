@@ -121,7 +121,7 @@ public sealed class OrderPackageExporter(ImageCache imageCache)
         }
     }
 
-    private sealed record WorkItem(string FileName, string? SourcePath, string? DriveId);
+    internal sealed record WorkItem(string FileName, string? SourcePath, string? DriveId);
 
     /// <summary>
     /// One entry per distinct image in the order — deduplicated, because a 200-card order
@@ -129,24 +129,12 @@ public sealed class OrderPackageExporter(ImageCache imageCache)
     /// </summary>
     private static List<WorkItem> BuildWorkList(MpcOrder order, HashSet<string> taken)
     {
-        var items = new List<WorkItem>();
-        var seenCustom = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var items = CustomImageWorkList(order, taken);
         var seenDrive = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var slot in order.Slots)
         {
-            if (slot.HasCustomFrontImage)
-            {
-                // Two slots sharing one custom image resolve to a single file, and the XML
-                // groups them into one <card> entry, so the names must agree.
-                if (!seenCustom.ContainsKey(slot.CustomFrontImagePath!))
-                {
-                    var name = FilenameSanitizer.MakeUnique(OrderXmlSerializer.LocalFileName(slot), taken);
-                    seenCustom[slot.CustomFrontImagePath!] = name;
-                    items.Add(new WorkItem(name, slot.CustomFrontImagePath, null));
-                }
-            }
-            else
+            if (!slot.HasCustomFrontImage)
             {
                 AddDriveImage(items, taken, seenDrive, slot.FrontId, slot.FrontName);
             }
@@ -161,6 +149,37 @@ public sealed class OrderPackageExporter(ImageCache imageCache)
         if (!string.IsNullOrWhiteSpace(order.CardbackId))
         {
             AddDriveImage(items, taken, seenDrive, order.CardbackId, null);
+        }
+
+        return items;
+    }
+
+    /// <summary>
+    /// One entry per distinct custom (locally supplied) front image in the order, named the
+    /// same way a full package export would — shared with <see cref="ProjectSerializer"/> so a
+    /// saved project's <c>images/</c> folder uses identical file names to a package's
+    /// <c>cards/</c> folder.
+    /// </summary>
+    internal static List<WorkItem> CustomImageWorkList(MpcOrder order, HashSet<string> taken)
+    {
+        var items = new List<WorkItem>();
+        var seenCustom = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var slot in order.Slots)
+        {
+            if (!slot.HasCustomFrontImage)
+            {
+                continue;
+            }
+
+            // Two slots sharing one custom image resolve to a single file, and the XML
+            // groups them into one <card> entry, so the names must agree.
+            if (!seenCustom.ContainsKey(slot.CustomFrontImagePath!))
+            {
+                var name = FilenameSanitizer.MakeUnique(OrderXmlSerializer.LocalFileName(slot), taken);
+                seenCustom[slot.CustomFrontImagePath!] = name;
+                items.Add(new WorkItem(name, slot.CustomFrontImagePath, null));
+            }
         }
 
         return items;

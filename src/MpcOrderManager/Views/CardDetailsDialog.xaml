@@ -8,10 +8,23 @@
     CloseButtonText="Close"
     DefaultButton="Close">
 
-    <Grid ColumnSpacing="20" Width="720">
+    <!--
+        The visible dialog "card" is drawn by the default template's BackgroundElement
+        border, whose width is bound to the ContentDialogMinWidth/MaxWidth theme
+        resources (320/548 by default) — not to Width/MinWidth/MaxWidth set on the
+        ContentDialog element itself, which only constrain content inside that fixed
+        border. Overriding the resources here (scoped to this dialog only) is what
+        actually makes room for the metadata table.
+    -->
+    <ContentDialog.Resources>
+        <x:Double x:Key="ContentDialogMinWidth">800</x:Double>
+        <x:Double x:Key="ContentDialogMaxWidth">960</x:Double>
+    </ContentDialog.Resources>
+
+    <Grid ColumnSpacing="24">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="Auto" />
-            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="*" MinWidth="360" />
         </Grid.ColumnDefinitions>
 
         <!-- Card image. 280x391 keeps the real 63x88mm card ratio (1:1.3968). -->
