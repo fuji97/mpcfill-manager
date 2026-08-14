@@ -121,10 +121,33 @@ public static class OrderXmlSerializer
 
     public static XDocument Build(MpcOrder order)
     {
+        // Slots carrying a custom image are grouped by that image's path rather than by the
+        // Drive id, so two slots that replaced the same card with different pictures stay
+        // separate entries — grouping them by FrontId would collapse them into one image.
         var fronts = new XElement("fronts");
-        foreach (var (card, slots) in GroupSlots(order.Slots, s => s.FrontId, s => s.FrontName, s => s.FrontQuery))
+        foreach (var (card, slots) in GroupSlots(
+                     order.Slots,
+                     s => s.HasCustomFrontImage ? "\0local\0" + s.CustomFrontImagePath : s.FrontId,
+                     s => s.FrontName,
+                     s => s.FrontQuery))
         {
-            fronts.Add(CardElement(card.Id, slots, card.Name, card.Query));
+            var first = order.Slots[slots[0]];
+            if (first.HasCustomFrontImage)
+            {
+                // <sourceType>Local File</sourceType> makes the desktop tool treat <id> as a path
+                // and skip Drive entirely. The id is the bare file name because the tool resolves
+                // it relative to its working directory, which is where the package is unzipped.
+                fronts.Add(CardElement(
+                    LocalFileName(first),
+                    slots,
+                    first.FrontName,
+                    first.FrontQuery,
+                    sourceType: LocalFileSourceType));
+            }
+            else
+            {
+                fronts.Add(CardElement(card.Id, slots, card.Name, card.Query));
+            }
         }
 
         var root = new XElement("order",
@@ -165,11 +188,49 @@ public static class OrderXmlSerializer
         return new XDocument(root);
     }
 
-    private static XElement CardElement(string id, IEnumerable<int> slots, string? name, string? query)
+    /// <summary>
+    /// The desktop tool's <c>SourceType.LOCAL_FILE</c> value. Matched by exact string against
+    /// its <c>SourceType.get_all()</c> list, so the spelling and casing are load-bearing.
+    /// </summary>
+    public const string LocalFileSourceType = "Local File";
+
+    /// <summary>
+    /// File name used for a slot's custom image inside the package's <c>cards/</c> folder.
+    /// Derived from the card's display name so the folder is browsable, falling back to the
+    /// original file's name, and always run through the tool's own sanitiser.
+    /// </summary>
+    public static string LocalFileName(CardSlot slot)
+    {
+        var extension = Path.GetExtension(slot.CustomFrontImagePath);
+        if (string.IsNullOrWhiteSpace(extension))
+        {
+            extension = ".png";
+        }
+
+        var stem = Path.GetFileNameWithoutExtension(slot.FrontName);
+        if (string.IsNullOrWhiteSpace(stem))
+        {
+            stem = Path.GetFileNameWithoutExtension(slot.CustomFrontImagePath) ?? "custom";
+        }
+
+        return FilenameSanitizer.Sanitize(stem + extension);
+    }
+
+    private static XElement CardElement(
+        string id,
+        IEnumerable<int> slots,
+        string? name,
+        string? query,
+        string? sourceType = null)
     {
         var element = new XElement("card",
             new XElement("id", id),
             new XElement("slots", string.Join(",", slots)));
+
+        if (!string.IsNullOrWhiteSpace(sourceType))
+        {
+            element.Add(new XElement("sourceType", sourceType));
+        }
 
         if (!string.IsNullOrWhiteSpace(name))
         {

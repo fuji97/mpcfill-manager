@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -41,6 +42,11 @@ public sealed partial class CardSlotViewModel : ObservableObject
 
     public bool HasCustomBack => Slot.HasCustomBack;
 
+    /// <summary>The flip button only exists on tiles that actually have a second face.</summary>
+    public Visibility FlipVisibility => Slot.HasCustomBack ? Visibility.Visible : Visibility.Collapsed;
+
+    public string FlipTooltip => ShowingBack ? "Show front" : "Show back";
+
     public string SourceFile => Slot.SourceFile;
 
     // Visibility is exposed directly because x:Bind converters are unavailable in a
@@ -53,6 +59,31 @@ public sealed partial class CardSlotViewModel : ObservableObject
     public string SlotLabel => $"#{SlotIndex + 1}";
 
     public string CurrentImageId => ShowingBack && Slot.BackId is not null ? Slot.BackId : Slot.FrontId;
+
+    public bool HasCustomImage => Slot.HasCustomFrontImage;
+
+    /// <summary>Badge marking tiles whose front was replaced by a user-supplied file.</summary>
+    public Visibility CustomImageVisibility =>
+        Slot.HasCustomFrontImage && !ShowingBack ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>
+    /// Points this slot's front at a file on disk. The tile reloads from that file, and export
+    /// copies it into the package rather than downloading <see cref="CardSlot.FrontId"/>.
+    /// </summary>
+    public void SetCustomImage(string? path)
+    {
+        Slot.CustomFrontImagePath = path;
+        DisplayName = PrettyName(
+            path is not null && !ShowingBack ? Path.GetFileName(path) : Slot.FrontName);
+
+        OnPropertyChanged(nameof(HasCustomImage));
+        OnPropertyChanged(nameof(CustomImageVisibility));
+
+        // Force a reload so the tile shows the new source immediately.
+        Image = null;
+        ImageFailed = false;
+        _ = LoadImageAsync();
+    }
 
     public void UpdateIndex(int index)
     {
@@ -69,8 +100,19 @@ public sealed partial class CardSlotViewModel : ObservableObject
     {
         DisplayName = PrettyName(value && Slot.BackName is not null ? Slot.BackName : Slot.FrontName);
         OnPropertyChanged(nameof(CurrentImageId));
+        OnPropertyChanged(nameof(FlipTooltip));
         Image = null;
         _ = LoadImageAsync();
+    }
+
+    /// <summary>Toggles the visible face. No-op on single-faced cards.</summary>
+    [RelayCommand]
+    private void Flip()
+    {
+        if (Slot.HasCustomBack)
+        {
+            ShowingBack = !ShowingBack;
+        }
     }
 
     /// <summary>Fetches the current face's thumbnail; safe to call repeatedly.</summary>
@@ -78,6 +120,27 @@ public sealed partial class CardSlotViewModel : ObservableObject
     {
         if (Image is not null || IsLoading)
         {
+            return;
+        }
+
+        // A custom front is already on disk — show it directly, no cache or network involved.
+        if (!ShowingBack && Slot.HasCustomFrontImage)
+        {
+            var custom = Slot.CustomFrontImagePath!;
+            if (File.Exists(custom))
+            {
+                var bitmap = new BitmapImage { DecodePixelWidth = 300 };
+                bitmap.UriSource = new Uri(custom);
+                Image = bitmap;
+                ImageFailed = false;
+            }
+            else
+            {
+                // The user moved or deleted the file after choosing it.
+                ImageFailed = true;
+            }
+
+            IsLoading = false;
             return;
         }
 
