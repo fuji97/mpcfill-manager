@@ -21,6 +21,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool Foil { get; set; }
     [ObservableProperty] public partial int MissingCount { get; set; }
     [ObservableProperty] public partial bool HasCards { get; set; }
+    [ObservableProperty] public partial bool ShowOnlyCustomBacks { get; set; }
 
     public MainViewModel(DispatcherQueue dispatcher)
     {
@@ -34,10 +35,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(IsOversize));
             OnPropertyChanged(nameof(OversizeVisibility));
             OnPropertyChanged(nameof(OversizeMessage));
+            RefreshDisplayedCards();
         };
     }
 
     public ObservableCollection<CardSlotViewModel> Cards { get; } = [];
+
+    /// <summary>
+    /// What the grid actually shows: every card, or (when <see cref="ShowOnlyCustomBacks"/> is
+    /// on) only the slots carrying a per-card back override, flipped to their back face.
+    /// </summary>
+    public ObservableCollection<CardSlotViewModel> DisplayedCards { get; } = [];
 
     /// <summary>Shared with previews outside the grid so they hit the same on-disk thumbnails.</summary>
     public ImageCache ImageCache => _imageCache;
@@ -276,6 +284,35 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             Cards.Add(new CardSlotViewModel(slot, index++, _imageCache, _dispatcher));
         }
     }
+
+    /// <summary>
+    /// Rebuilds <see cref="DisplayedCards"/> from <see cref="Cards"/>. When the custom-backs
+    /// filter is on, every card is forced to show its back face so the grid actually renders
+    /// the override image rather than the front.
+    /// </summary>
+    private void RefreshDisplayedCards()
+    {
+        DisplayedCards.Clear();
+
+        if (ShowOnlyCustomBacks)
+        {
+            foreach (var card in Cards.Where(c => c.HasCustomBack))
+            {
+                card.ShowingBack = true;
+                DisplayedCards.Add(card);
+            }
+
+            return;
+        }
+
+        foreach (var card in Cards)
+        {
+            card.ShowingBack = false;
+            DisplayedCards.Add(card);
+        }
+    }
+
+    partial void OnShowOnlyCustomBacksChanged(bool value) => RefreshDisplayedCards();
 
     private void Reindex()
     {

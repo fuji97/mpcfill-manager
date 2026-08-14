@@ -34,10 +34,7 @@ public sealed partial class CardbackPreview : ObservableObject
     partial void OnImageFailedChanged(bool value) => OnPropertyChanged(nameof(FailedVisibility));
 }
 
-/// <summary>
-/// Read-only look at the back(s) the current order will print: the global cardback plus
-/// any per-card overrides a merge left behind.
-/// </summary>
+/// <summary>Read-only look at the order's default card back.</summary>
 public sealed partial class CardbackPreviewDialog : ContentDialog
 {
     private readonly ImageCache _cache;
@@ -49,7 +46,7 @@ public sealed partial class CardbackPreviewDialog : ContentDialog
         // Reuse the grid's cache so an already-downloaded back appears immediately.
         _cache = viewModel.ImageCache;
         Backs = BuildBacks(viewModel);
-        Summary = BuildSummary(Backs.Count);
+        Summary = "This is the default card back used by this order.";
 
         Loaded += async (_, _) => await LoadPreviewsAsync(DispatcherQueue);
     }
@@ -73,33 +70,8 @@ public sealed partial class CardbackPreviewDialog : ContentDialog
                 $"Used by {usingGlobal} of {viewModel.Cards.Count} card(s)"));
         }
 
-        // Overrides are grouped by id — a merge can leave several distinct ones.
-        var overrides = viewModel.Cards
-            .Where(c => c.Slot.HasCustomBack)
-            .GroupBy(c => c.Slot.BackId!, StringComparer.Ordinal)
-            .OrderByDescending(g => g.Count());
-
-        foreach (var group in overrides)
-        {
-            var name = group
-                .Select(c => c.Slot.BackName)
-                .FirstOrDefault(n => !string.IsNullOrWhiteSpace(n));
-
-            backs.Add(new CardbackPreview(
-                group.Key,
-                name is null ? "Per-card back" : $"Per-card back — {name}",
-                $"Overrides {group.Count()} card(s)"));
-        }
-
         return backs;
     }
-
-    private static string BuildSummary(int count) => count switch
-    {
-        0 => "This order has no card back set. Open an order XML that specifies one.",
-        1 => "Every card in this order prints the back below.",
-        _ => $"This order prints {count} different backs: the order-level back, plus per-card overrides kept from the merge.",
-    };
 
     private async Task LoadPreviewsAsync(DispatcherQueue dispatcher)
     {
