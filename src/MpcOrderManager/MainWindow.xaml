@@ -46,6 +46,12 @@
                           IsEnabled="{x:Bind ViewModel.HasCards, Mode=OneWay}"
                           ToolTipService.ToolTip="Write order.xml plus a cards/ folder of images, ready for the desktop tool" />
             <AppBarSeparator />
+            <AppBarButton Icon="Folder" Label="Open project…" Click="OnOpenProject"
+                          ToolTipService.ToolTip="Open a .mpcproj project file, replacing the cards currently loaded" />
+            <AppBarButton Icon="SaveLocal" Label="Save project…" Click="OnSaveProject"
+                          IsEnabled="{x:Bind ViewModel.HasCards, Mode=OneWay}"
+                          ToolTipService.ToolTip="Save a self-contained .mpcproj file, including copies of any custom images" />
+            <AppBarSeparator />
             <AppBarButton Icon="Pictures" Label="View card back" Click="OnViewCardback"
                           IsEnabled="{x:Bind ViewModel.HasCardback, Mode=OneWay}" />
             <AppBarSeparator />
@@ -73,6 +79,11 @@
                               VerticalAlignment="Center"
                               ToolTipService.ToolTip="Show only the cards with a per-card back override" />
 
+                <Button Content="Expand all" Click="OnExpandAllGroups"
+                        IsEnabled="{x:Bind ViewModel.HasCards, Mode=OneWay}" VerticalAlignment="Center" />
+                <Button Content="Collapse all" Click="OnCollapseAllGroups"
+                        IsEnabled="{x:Bind ViewModel.HasCards, Mode=OneWay}" VerticalAlignment="Center" />
+
                 <TextBlock VerticalAlignment="Center" FontWeight="SemiBold"
                            Text="{x:Bind ViewModel.SummaryText, Mode=OneWay}" />
 
@@ -90,128 +101,185 @@
             </StackPanel>
         </Border>
 
-        <!-- Card grid. GridView virtualises by default, which is what keeps 850+ tiles smooth. -->
-        <GridView x:Name="CardGrid"
+        <!--
+            One collapsible Expander section per source XML. Each section's inner GridView still
+            virtualises its own tiles, so an all-expanded 850+ card order stays smooth; a
+            collapsed section's content isn't measured/rendered at all.
+        -->
+        <ListView x:Name="GroupList"
                   Grid.Row="2"
                   Padding="12"
                   Background="Transparent"
-                  ItemsSource="{x:Bind ViewModel.DisplayedCards, Mode=OneWay}"
-                  SelectionMode="Extended"
-                  IsItemClickEnabled="False"
-                  ContainerContentChanging="OnContainerContentChanging">
-            <!-- The default GridViewItem carries its own padding plus a 0,0,4,4 margin. Stacked on
-                 the tile's padding that reads as a thick black frame, so strip it back to a small
-                 gutter and let the tile own its own spacing. -->
-            <GridView.ItemContainerStyle>
-                <Style TargetType="GridViewItem" BasedOn="{StaticResource DefaultGridViewItemStyle}">
+                  ItemsSource="{x:Bind ViewModel.GroupedCards, Mode=OneWay}"
+                  SelectionMode="None"
+                  IsItemClickEnabled="False">
+            <ListView.ItemContainerStyle>
+                <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
                     <Setter Property="Padding" Value="0" />
-                    <Setter Property="Margin" Value="0,0,4,4" />
-                    <Setter Property="MinWidth" Value="0" />
-                    <Setter Property="MinHeight" Value="0" />
+                    <Setter Property="Margin" Value="0,0,0,8" />
+                    <Setter Property="HorizontalContentAlignment" Value="Center" />
                 </Style>
-            </GridView.ItemContainerStyle>
-            <GridView.ItemTemplate>
-                <DataTemplate x:DataType="vm:CardSlotViewModel">
-                    <Grid Width="200" Padding="2" CornerRadius="6"
-                          RightTapped="OnCardRightTapped"
-                          Tapped="OnCardTapped">
-                        <!-- Attached to the tile rather than the GridView so the right-clicked
-                             card is unambiguous; the handler resolves it from the sender. -->
-                        <FlyoutBase.AttachedFlyout>
-                            <MenuFlyout>
-                                <MenuFlyoutItem Text="Custom image…" Click="OnSetCustomImage">
-                                    <MenuFlyoutItem.Icon>
-                                        <FontIcon Glyph="&#xEB9F;" />
-                                    </MenuFlyoutItem.Icon>
-                                </MenuFlyoutItem>
-                                <!-- Shown only when the card actually has a custom image; the
-                                     handler toggles this by name before opening the flyout. -->
-                                <MenuFlyoutItem x:Name="RemoveCustomImageItem"
-                                                Text="Remove custom image"
-                                                Click="OnClearCustomImage"
-                                                Foreground="{ThemeResource SystemFillColorCriticalBrush}">
-                                    <MenuFlyoutItem.Icon>
-                                        <FontIcon Glyph="&#xE8E6;"
-                                                  Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
-                                    </MenuFlyoutItem.Icon>
-                                </MenuFlyoutItem>
-                                <MenuFlyoutSeparator />
-                                <MenuFlyoutItem Text="Delete" Click="OnDeleteCard">
-                                    <MenuFlyoutItem.Icon>
-                                        <FontIcon Glyph="&#xE74D;" />
-                                    </MenuFlyoutItem.Icon>
-                                </MenuFlyoutItem>
-                            </MenuFlyout>
-                        </FlyoutBase.AttachedFlyout>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
+            </ListView.ItemContainerStyle>
+            <ListView.ItemTemplate>
+                <DataTemplate x:DataType="vm:CardGroupViewModel">
+                    <!--
+                        The Expander is content-sized (Left/Left) rather than stretched, so a group
+                        with few cards wraps into a compact block instead of spreading a near-empty
+                        GridView across the whole window; HorizontalContentAlignment="Center" on the
+                        ListViewItem style above then centres that block within the leftover window
+                        space. GridView.MaxWidth caps wrapping at 5 tiles per row (204px each,
+                        including the item container's 4px right margin) so large groups still wrap
+                        into a grid instead of forming one giant row.
+                    -->
+                    <Expander HorizontalAlignment="Left" HorizontalContentAlignment="Left"
+                              IsExpanded="{x:Bind IsExpanded, Mode=TwoWay}">
+                        <Expander.Header>
+                            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                <TextBlock Text="{x:Bind SourceFile}" FontWeight="SemiBold" FontSize="14" />
+                                <TextBlock Text="{x:Bind CountText, Mode=OneWay}" Opacity="0.6" FontSize="12"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Expander.Header>
 
-                        <!-- Image area. 196x274 keeps the real 63x88mm card ratio (1:1.3968) at
-                             the 196px width left over after the tile's 2px padding. -->
-                        <Grid Grid.Row="0" Width="196" Height="274"
-                              Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="9">
-                            <!-- 3mm real-world corner radius is 4.8% of card width => 9px at 196px wide.
-                                 The radius has to live on a Border so the bitmap itself gets clipped;
-                                 CornerRadius on a Grid only rounds its background. -->
-                            <Border CornerRadius="9">
-                                <Image Source="{x:Bind Image, Mode=OneWay}" Stretch="UniformToFill" />
-                            </Border>
+                        <!-- GridView virtualises by default, which is what keeps 850+ tiles smooth. -->
+                        <GridView Padding="12,12,0,0"
+                                  Background="Transparent"
+                                  MaxWidth="1032"
+                                  ItemsSource="{x:Bind Cards, Mode=OneWay}"
+                                  SelectionMode="None"
+                                  IsItemClickEnabled="False"
+                                  ContainerContentChanging="OnContainerContentChanging">
+                            <!-- The default GridViewItem carries its own padding plus a 0,0,4,4 margin.
+                                 Stacked on the tile's padding that reads as a thick black frame, so
+                                 strip it back to a small gutter and let the tile own its own spacing. -->
+                            <GridView.ItemContainerStyle>
+                                <Style TargetType="GridViewItem" BasedOn="{StaticResource DefaultGridViewItemStyle}">
+                                    <Setter Property="Padding" Value="0" />
+                                    <Setter Property="Margin" Value="0,0,4,4" />
+                                    <Setter Property="MinWidth" Value="0" />
+                                    <Setter Property="MinHeight" Value="0" />
+                                </Style>
+                            </GridView.ItemContainerStyle>
+                            <GridView.ItemTemplate>
+                                <DataTemplate x:DataType="vm:CardSlotViewModel">
+                                    <Grid Width="200" Padding="2" CornerRadius="6"
+                                          RightTapped="OnCardRightTapped"
+                                          Tapped="OnCardTapped">
+                                        <!-- Attached to the tile rather than the GridView so the
+                                             right-clicked card is unambiguous; the handler resolves
+                                             it from the sender. -->
+                                        <FlyoutBase.AttachedFlyout>
+                                            <MenuFlyout>
+                                                <MenuFlyoutItem Text="Custom image…" Click="OnSetCustomImage">
+                                                    <MenuFlyoutItem.Icon>
+                                                        <FontIcon Glyph="&#xEB9F;" />
+                                                    </MenuFlyoutItem.Icon>
+                                                </MenuFlyoutItem>
+                                                <!-- Shown only when the card actually has a custom
+                                                     image; the handler toggles this by name before
+                                                     opening the flyout. -->
+                                                <MenuFlyoutItem x:Name="RemoveCustomImageItem"
+                                                                Text="Remove custom image"
+                                                                Click="OnClearCustomImage"
+                                                                Foreground="{ThemeResource SystemFillColorCriticalBrush}">
+                                                    <MenuFlyoutItem.Icon>
+                                                        <FontIcon Glyph="&#xE8E6;"
+                                                                  Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+                                                    </MenuFlyoutItem.Icon>
+                                                </MenuFlyoutItem>
+                                                <MenuFlyoutSeparator />
+                                                <MenuFlyoutItem Text="Delete" Click="OnDeleteCard">
+                                                    <MenuFlyoutItem.Icon>
+                                                        <FontIcon Glyph="&#xE74D;" />
+                                                    </MenuFlyoutItem.Icon>
+                                                </MenuFlyoutItem>
+                                            </MenuFlyout>
+                                        </FlyoutBase.AttachedFlyout>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
 
-                            <ProgressRing IsActive="{x:Bind IsLoading, Mode=OneWay}"
-                                          Width="28" Height="28"
-                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        <!-- Image area. 196x274 keeps the real 63x88mm card ratio
+                                             (1:1.3968) at the 196px width left over after the
+                                             tile's 2px padding. -->
+                                        <Grid Grid.Row="0" Width="196" Height="274"
+                                              Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                              CornerRadius="9">
+                                            <!-- 3mm real-world corner radius is 4.8% of card width
+                                                 => 9px at 196px wide. The radius has to live on a
+                                                 Border so the bitmap itself gets clipped; CornerRadius
+                                                 on a Grid only rounds its background. -->
+                                            <Border CornerRadius="9">
+                                                <Image Source="{x:Bind Image, Mode=OneWay}" Stretch="UniformToFill" />
+                                            </Border>
 
-                            <TextBlock Text="image unavailable"
-                                       HorizontalAlignment="Center" VerticalAlignment="Center"
-                                       Opacity="0.6" FontSize="12"
-                                       Visibility="{x:Bind FailedVisibility, Mode=OneWay}" />
+                                            <ProgressRing IsActive="{x:Bind IsLoading, Mode=OneWay}"
+                                                          Width="28" Height="28"
+                                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
 
-                            <!-- Slot number -->
-                            <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="4"
-                                    Background="#B0000000" CornerRadius="4" Padding="6,2">
-                                <TextBlock Text="{x:Bind SlotLabel}" Foreground="White" FontSize="11" />
-                            </Border>
+                                            <TextBlock Text="image unavailable"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                       Opacity="0.6" FontSize="12"
+                                                       Visibility="{x:Bind FailedVisibility, Mode=OneWay}" />
 
-                            <!-- Dead-link marker -->
-                            <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="4"
-                                    Background="#C0B00020" CornerRadius="4" Padding="6,2"
-                                    Visibility="{x:Bind MissingVisibility, Mode=OneWay}">
-                                <TextBlock Text="not on mpcfill" Foreground="White" FontSize="11" />
-                            </Border>
+                                            <!-- Slot number -->
+                                            <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="4"
+                                                    Background="#B0000000" CornerRadius="4" Padding="6,2">
+                                                <TextBlock Text="{x:Bind SlotLabel}" Foreground="White" FontSize="11" />
+                                            </Border>
 
-                            <!-- Marks a front replaced by a user-supplied file. -->
-                            <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="4"
-                                    Background="#C0186A3B" CornerRadius="4" Padding="6,2"
-                                    Visibility="{x:Bind CustomImageVisibility, Mode=OneWay}">
-                                <TextBlock Text="custom" Foreground="White" FontSize="11" />
-                            </Border>
+                                            <!-- Dead-link marker -->
+                                            <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="4"
+                                                    Background="#C0B00020" CornerRadius="4" Padding="6,2"
+                                                    Visibility="{x:Bind MissingVisibility, Mode=OneWay}">
+                                                <TextBlock Text="not on mpcfill" Foreground="White" FontSize="11" />
+                                            </Border>
 
-                            <!-- Flip to the other face. Only present on double-faced cards. -->
-                            <Button HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="6"
-                                    Width="36" Height="36" CornerRadius="18" Padding="0"
-                                    Background="#B0000000" BorderThickness="0"
-                                    Command="{x:Bind FlipCommand}"
-                                    ToolTipService.ToolTip="{x:Bind FlipTooltip, Mode=OneWay}"
-                                    Visibility="{x:Bind FlipVisibility}">
-                                <FontIcon Glyph="&#xE72C;" FontSize="15" Foreground="White" />
-                            </Button>
-                        </Grid>
+                                            <!-- Marks a front replaced by a user-supplied file. -->
+                                            <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="4"
+                                                    Background="#C0186A3B" CornerRadius="4" Padding="6,2"
+                                                    Visibility="{x:Bind CustomImageVisibility, Mode=OneWay}">
+                                                <TextBlock Text="custom" Foreground="White" FontSize="11" />
+                                            </Border>
 
-                        <TextBlock Grid.Row="1"
-                                   Text="{x:Bind DisplayName, Mode=OneWay}"
-                                   MaxLines="2" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
-                                   FontSize="12" Margin="0,6,0,2" />
+                                            <!-- Flip to the other face. Only present on double-faced cards.
+                                                 Tapped is marked handled so the gesture doesn't bubble to the
+                                                 tile's own Tapped handler (OnCardTapped), which would otherwise
+                                                 also open the card details dialog on every flip. -->
+                                            <Button HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="6"
+                                                    Width="36" Height="36" CornerRadius="18" Padding="0"
+                                                    Background="#B0000000" BorderThickness="0"
+                                                    Command="{x:Bind FlipCommand}"
+                                                    Tapped="OnFlipButtonTapped"
+                                                    ToolTipService.ToolTip="{x:Bind FlipTooltip, Mode=OneWay}"
+                                                    Visibility="{x:Bind FlipVisibility}">
+                                                <FontIcon Glyph="&#xE72C;" FontSize="15" Foreground="White" />
+                                            </Button>
 
-                        <TextBlock Grid.Row="2" Text="{x:Bind SourceFile}" FontSize="10" Opacity="0.6"
-                                   VerticalAlignment="Center"
-                                   TextTrimming="CharacterEllipsis" />
-                    </Grid>
+                                            <!-- Highlight ring for the current cross-group selection. -->
+                                            <Border BorderThickness="3" CornerRadius="9"
+                                                    BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
+                                                    Visibility="{x:Bind SelectionVisibility, Mode=OneWay}"
+                                                    IsHitTestVisible="False" />
+                                        </Grid>
+
+                                        <!-- Fixed height for exactly 2 lines at FontSize 12 (2 * 16px line
+                                             height), so a short 1-line title doesn't leave its tile shorter
+                                             than a 2-line one — otherwise tiles in the same GridView row
+                                             misalign whenever titles wrap differently. -->
+                                        <TextBlock Grid.Row="1" Height="32"
+                                                   Text="{x:Bind DisplayName, Mode=OneWay}"
+                                                   MaxLines="2" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+                                                   FontSize="12" Margin="0,6,0,2" />
+                                    </Grid>
+                                </DataTemplate>
+                            </GridView.ItemTemplate>
+                        </GridView>
+                    </Expander>
                 </DataTemplate>
-            </GridView.ItemTemplate>
-        </GridView>
+            </ListView.ItemTemplate>
+        </ListView>
 
         <!-- Empty state -->
         <StackPanel Grid.Row="2" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8"

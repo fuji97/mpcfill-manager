@@ -24,6 +24,7 @@ public sealed partial class CardSlotViewModel : ObservableObject
     [ObservableProperty] public partial bool ImageFailed { get; set; }
     [ObservableProperty] public partial string DisplayName { get; set; } = string.Empty;
     [ObservableProperty] public partial bool IsMissingFromApi { get; set; }
+    [ObservableProperty] public partial bool IsSelected { get; set; }
 
     private CancellationTokenSource? _loadCts;
 
@@ -66,6 +67,9 @@ public sealed partial class CardSlotViewModel : ObservableObject
     public Visibility CustomImageVisibility =>
         Slot.HasCustomFrontImage && !ShowingBack ? Visibility.Visible : Visibility.Collapsed;
 
+    /// <summary>Highlight ring shown around a tile that is part of the current selection.</summary>
+    public Visibility SelectionVisibility => IsSelected ? Visibility.Visible : Visibility.Collapsed;
+
     /// <summary>
     /// Points this slot's front at a file on disk. The tile reloads from that file, and export
     /// copies it into the package rather than downloading <see cref="CardSlot.FrontId"/>.
@@ -95,6 +99,8 @@ public sealed partial class CardSlotViewModel : ObservableObject
     partial void OnImageFailedChanged(bool value) => OnPropertyChanged(nameof(FailedVisibility));
 
     partial void OnIsMissingFromApiChanged(bool value) => OnPropertyChanged(nameof(MissingVisibility));
+
+    partial void OnIsSelectedChanged(bool value) => OnPropertyChanged(nameof(SelectionVisibility));
 
     partial void OnShowingBackChanged(bool value)
     {
@@ -162,6 +168,17 @@ public sealed partial class CardSlotViewModel : ObservableObject
             var path = await _cache.GetThumbnailAsync(id, token).ConfigureAwait(false);
             if (token.IsCancellationRequested)
             {
+                _dispatcher.TryEnqueue(() =>
+                {
+                    // Only this load's own flag — a newer load for the same tile (e.g. after
+                    // flipping) may already be in flight and must not be clobbered back to false.
+                    if (!token.IsCancellationRequested || _loadCts?.Token != token)
+                    {
+                        return;
+                    }
+
+                    IsLoading = false;
+                });
                 return;
             }
 
@@ -170,6 +187,14 @@ public sealed partial class CardSlotViewModel : ObservableObject
             {
                 if (token.IsCancellationRequested || id != CurrentImageId)
                 {
+                    // A cancelled/stale load must still release IsLoading unless a newer load
+                    // for this tile has already taken over (otherwise the tile gets stuck
+                    // showing a spinner forever — see the guard at the top of this method).
+                    if (_loadCts?.Token == token)
+                    {
+                        IsLoading = false;
+                    }
+
                     return;
                 }
 
@@ -189,14 +214,22 @@ public sealed partial class CardSlotViewModel : ObservableObject
         }
         catch (OperationCanceledException)
         {
-            // Tile scrolled out of view before the download finished.
+            // Tile scrolled out of view before the download finished. Only clear IsLoading if
+            // no newer load has since started for this tile.
+            if (_loadCts?.Token == token)
+            {
+                IsLoading = false;
+            }
         }
         catch (Exception)
         {
             _dispatcher.TryEnqueue(() =>
             {
-                ImageFailed = true;
-                IsLoading = false;
+                if (_loadCts?.Token == token)
+                {
+                    ImageFailed = true;
+                    IsLoading = false;
+                }
             });
         }
     }

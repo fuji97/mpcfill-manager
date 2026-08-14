@@ -48,6 +48,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     public ObservableCollection<CardSlotViewModel> DisplayedCards { get; } = [];
 
+    /// <summary>
+    /// <see cref="DisplayedCards"/> grouped by <see cref="CardSlotViewModel.SourceFile"/>, in
+    /// first-seen order, one collapsible section per source XML. Groups are reused by
+    /// <see cref="CardSlot"/>.SourceFile across rebuilds so <see cref="CardGroupViewModel.IsExpanded"/>
+    /// survives deletes, filter toggles, and loading more files.
+    /// </summary>
+    public ObservableCollection<CardGroupViewModel> GroupedCards { get; } = [];
+
+    private readonly Dictionary<string, CardGroupViewModel> _groupsBySourceFile = new(StringComparer.Ordinal);
+
     /// <summary>Shared with previews outside the grid so they hit the same on-disk thumbnails.</summary>
     public ImageCache ImageCache => _imageCache;
 
@@ -62,6 +72,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public bool HasCardback => !string.IsNullOrWhiteSpace(CardbackId);
 
     public List<string> LoadedFiles { get; } = [];
+
+    /// <summary>
+    /// Full paths of <see cref="LoadedFiles"/>, kept only for provenance in a saved
+    /// <c>.mpcproj</c> — never required to reload it, since the project embeds slot data and
+    /// custom images directly.
+    /// </summary>
+    public List<string> LoadedFilePaths { get; } = [];
 
     public string[] StockOptions => OrderDetails.KnownStocks;
 
@@ -163,6 +180,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             LoadedFiles.Clear();
             LoadedFiles.AddRange(merged.SourceFiles);
 
+            // Newly opened paths, plus whatever was already tracked for cards carried over
+            // from the current screen (BuildCurrentOrder above has no path of its own to add).
+            LoadedFilePaths.AddRange(paths);
+
             Status = $"Loaded {merged.Quantity} cards from {merged.SourceFiles.Count} file(s)."
                      + (failures.Count > 0 ? $" Skipped {failures.Count} unreadable file(s)." : string.Empty);
 
@@ -184,7 +205,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         try
         {
-            var ids = Cards.Select(c => c.Slot.FrontId)
+            var ids = Cards.Where(c => !c.Slot.HasCustomFrontImage).Select(c => c.Slot.FrontId)
                 .Concat(Cards.Where(c => c.Slot.BackId is not null).Select(c => c.Slot.BackId!))
                 .Distinct(StringComparer.Ordinal)
                 .ToList();
@@ -199,7 +220,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
             foreach (var card in Cards)
             {
-                card.IsMissingFromApi = missing.Contains(card.Slot.FrontId);
+                // A custom front image is never looked up against Drive — there is nothing to
+                // report as missing.
+                card.IsMissingFromApi = !card.Slot.HasCustomFrontImage && missing.Contains(card.Slot.FrontId);
             }
 
             MissingCount = Cards.Count(c => c.IsMissingFromApi);
@@ -224,6 +247,52 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         Reindex();
         Status = $"{Quantity} card(s) remaining.";
+    }
+
+    /// <summary>
+    /// Saves the current working set as a self-contained <c>.mpcproj</c> — order data plus
+    /// copies of every custom image in use, so reloading it never depends on the original
+    /// source files or custom images still being at their original paths.
+    /// </summary>
+    public async Task SaveProjectAsync(string path)
+    {
+        var project = new MpcProject
+        {
+            Order = BuildCurrentOrder(),
+            SourceFilePaths = LoadedFilePaths,
+        };
+
+        await Task.Run(() => ProjectSerializer.Save(project, path)).ConfigureAwait(true);
+        Status = $"Saved project with {project.Order.Quantity} cards to {Path.GetFileName(path)}.";
+    }
+
+    /// <summary>Opens a <c>.mpcproj</c>, replacing whatever is currently on screen.</summary>
+    public async Task LoadProjectAsync(string path)
+    {
+        IsBusy = true;
+        try
+        {
+            var project = await Task.Run(() => ProjectSerializer.Load(path)).ConfigureAwait(true);
+            var order = project.Order;
+
+            CardbackId = order.CardbackId;
+            Stock = order.Details.Stock;
+            Foil = order.Details.Foil;
+            ReplaceCards(order.Slots);
+
+            LoadedFiles.Clear();
+            LoadedFiles.AddRange(order.SourceFiles);
+            LoadedFilePaths.Clear();
+            LoadedFilePaths.AddRange(project.SourceFilePaths);
+
+            Status = $"Loaded project with {order.Quantity} cards from {Path.GetFileName(path)}.";
+
+            _ = ValidateAgainstApiAsync();
+        }
+        finally
+        {
+            IsBusy = false;
+        }
     }
 
     public void ExportTo(string path)
@@ -314,14 +383,54 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 card.ShowingBack = true;
                 DisplayedCards.Add(card);
             }
-
-            return;
+        }
+        else
+        {
+            foreach (var card in Cards)
+            {
+                card.ShowingBack = false;
+                DisplayedCards.Add(card);
+            }
         }
 
-        foreach (var card in Cards)
+        RebuildGroups();
+    }
+
+    /// <summary>
+    /// Rebuilds <see cref="GroupedCards"/> from <see cref="DisplayedCards"/>. Existing
+    /// <see cref="CardGroupViewModel"/> instances are reused by source file so
+    /// <see cref="CardGroupViewModel.IsExpanded"/> is not reset every time the grid refreshes.
+    /// </summary>
+    private void RebuildGroups()
+    {
+        var groups = CardGrouping.GroupPreservingOrder(DisplayedCards, c => c.SourceFile);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        GroupedCards.Clear();
+        foreach (var group in groups)
         {
-            card.ShowingBack = false;
-            DisplayedCards.Add(card);
+            seen.Add(group.Key);
+
+            if (!_groupsBySourceFile.TryGetValue(group.Key, out var groupVm))
+            {
+                groupVm = new CardGroupViewModel(group.Key);
+                _groupsBySourceFile[group.Key] = groupVm;
+            }
+
+            groupVm.Cards.Clear();
+            foreach (var card in group.Items)
+            {
+                groupVm.Cards.Add(card);
+            }
+
+            GroupedCards.Add(groupVm);
+        }
+
+        // Drop groups for source files no longer present, so IsExpanded state doesn't pile up
+        // forever across a long session of loading/deleting different files.
+        foreach (var staleKey in _groupsBySourceFile.Keys.Where(k => !seen.Contains(k)).ToList())
+        {
+            _groupsBySourceFile.Remove(staleKey);
         }
     }
 
