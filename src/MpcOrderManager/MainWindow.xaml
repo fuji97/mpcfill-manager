@@ -68,6 +68,11 @@
 
                 <CheckBox Content="Foil" IsChecked="{x:Bind ViewModel.Foil, Mode=TwoWay}" VerticalAlignment="Center" />
 
+                <ToggleButton Content="Show backs"
+                              IsChecked="{x:Bind ViewModel.ShowOnlyCustomBacks, Mode=TwoWay}"
+                              VerticalAlignment="Center"
+                              ToolTipService.ToolTip="Show only the cards with a per-card back override" />
+
                 <TextBlock VerticalAlignment="Center" FontWeight="SemiBold"
                            Text="{x:Bind ViewModel.SummaryText, Mode=OneWay}" />
 
@@ -90,7 +95,7 @@
                   Grid.Row="2"
                   Padding="12"
                   Background="Transparent"
-                  ItemsSource="{x:Bind ViewModel.Cards, Mode=OneWay}"
+                  ItemsSource="{x:Bind ViewModel.DisplayedCards, Mode=OneWay}"
                   SelectionMode="Extended"
                   IsItemClickEnabled="False"
                   ContainerContentChanging="OnContainerContentChanging">
