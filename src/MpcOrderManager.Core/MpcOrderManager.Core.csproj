@@ -22,6 +22,7 @@
     <Compile Include="../MpcOrderManager/Services/ImageCache.cs" Link="Services/ImageCache.cs" />
     <Compile Include="../MpcOrderManager/Services/FilenameSanitizer.cs" Link="Services/FilenameSanitizer.cs" />
     <Compile Include="../MpcOrderManager/Services/OrderPackageExporter.cs" Link="Services/OrderPackageExporter.cs" />
+    <Compile Include="../MpcOrderManager/Services/ProjectSerializer.cs" Link="Services/ProjectSerializer.cs" />
   </ItemGroup>
 
 </Project>
