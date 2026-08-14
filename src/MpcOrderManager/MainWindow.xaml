@@ -113,7 +113,8 @@
             <GridView.ItemTemplate>
                 <DataTemplate x:DataType="vm:CardSlotViewModel">
                     <Grid Width="200" Padding="2" CornerRadius="6"
-                          RightTapped="OnCardRightTapped">
+                          RightTapped="OnCardRightTapped"
+                          Tapped="OnCardTapped">
                         <!-- Attached to the tile rather than the GridView so the right-clicked
                              card is unambiguous; the handler resolves it from the sender. -->
                         <FlyoutBase.AttachedFlyout>

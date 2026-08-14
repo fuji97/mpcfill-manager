@@ -96,6 +96,15 @@ https://drive.google.com/thumbnail?sz=w400-h400&id={ID}
 
 Batch at 100 ids (~0.5s); a single ~800-id request is too slow.
 
+`MainViewModel` caches every `MpcCardInfo` returned by a lookup in `_cardInfoById` (keyed by Drive
+id), exposed via `GetCardInfo(driveId)`. This is the only place API metadata (source name, DPI,
+file size, search query, …) lives — it is never persisted to the order XML. Tapping a grid tile
+opens `CardDetailsDialog` (`Views/CardDetailsDialog.xaml{.cs}`), which reads that cache for the
+metadata table and separately calls `ImageCache.GetFullImageAsync` for a print-resolution preview
+(not the grid's 400px thumbnail). If a card hasn't been looked up yet (or the API doesn't recognise
+its id), `GetCardInfo` returns null and the dialog just omits those rows — it never triggers a
+lookup itself.
+
 `ImageCache` writes to a temp file then moves it, so an interrupted download can never leave a
 truncated image that later runs treat as cached. It keeps two separate caches: `thumbs/` (400px,
 for grid tiles) and `full/` (`GetFullImageAsync`, print resolution). **Package export must use the
@@ -151,7 +160,8 @@ downgrade. No Visual Studio is required; the CLI alone builds and runs this.
 
 ## Tests and fixtures
 
-`RealOrderFiles` points at `MPCFILL_TEST_CORPUS`, a corpus of 12 real order XMLs used as
-fixtures. Tests needing it are `[SkippableFact]`/`[SkippableTheory]` and call `Skip.IfNot(...)`, so
-they self-skip when the folder is absent. **A run reporting `Skipped: 0` is the signal the corpus was
+`RealOrderFiles` reads its corpus directory from the `MPCFILL_TEST_CORPUS` environment variable (a
+folder of real order XMLs — 12 in the original corpus this was validated against). Tests needing it
+are `[SkippableFact]`/`[SkippableTheory]` and call `Skip.IfNot(...)`, so they self-skip when the
+variable is unset or the folder is absent. **A run reporting `Skipped: 0` is the signal the corpus was
 actually exercised** — if you see skips, those tests verified nothing.
