@@ -5,10 +5,12 @@ namespace MpcOrderManager.Tests;
 /// <summary>
 /// Locates the real MPC order XMLs used as fixtures. They live outside the repo, so
 /// tests that need them are skipped rather than failed when the folder is absent.
+/// Set the MPCFILL_TEST_CORPUS environment variable to point at a local corpus.
 /// </summary>
 public static class RealOrderFiles
 {
-    public const string Directory = @"D:\Drive\Documenti\MtG\26-08";
+    public static readonly string Directory =
+        Environment.GetEnvironmentVariable("MPCFILL_TEST_CORPUS") ?? "";
 
     public static bool Available => System.IO.Directory.Exists(Directory);
 
