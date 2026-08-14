@@ -61,6 +61,54 @@ public sealed class ImageCache : IDisposable
         }
     }
 
+    /// <summary>
+    /// Local path to the print-resolution image for <paramref name="driveId"/>, or null if it
+    /// could not be fetched. Kept apart from the grid thumbnails: those are 400px and fine for
+    /// tiles but far too small to print, so an exported package must not reuse them.
+    /// </summary>
+    public async Task<string?> GetFullImageAsync(string driveId, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(driveId))
+        {
+            return null;
+        }
+
+        var directory = Path.Combine(_cacheDirectory, "..", "full");
+        Directory.CreateDirectory(directory);
+
+        var path = Path.GetFullPath(Path.Combine(directory, SafeName(driveId) + ".img"));
+        if (File.Exists(path) && new FileInfo(path).Length > 0)
+        {
+            return path;
+        }
+
+        await _downloadLimit.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var bytes = await _http
+                .GetByteArrayAsync(MpcFillApiClient.FullImageUrl(driveId), cancellationToken)
+                .ConfigureAwait(false);
+
+            if (bytes.Length == 0)
+            {
+                return null;
+            }
+
+            var temp = path + ".tmp";
+            await File.WriteAllBytesAsync(temp, bytes, cancellationToken).ConfigureAwait(false);
+            File.Move(temp, path, overwrite: true);
+            return path;
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
+        finally
+        {
+            _downloadLimit.Release();
+        }
+    }
+
     private async Task<string?> DownloadAsync(string driveId, string path, CancellationToken cancellationToken)
     {
         await _downloadLimit.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -97,13 +145,14 @@ public sealed class ImageCache : IDisposable
         }
     }
 
-    private string PathFor(string driveId)
-    {
-        // Drive ids are case-sensitive and may contain '-' and '_', all safe for a file name,
-        // but guard anyway so a malformed id can never escape the cache directory.
-        var safe = string.Concat(driveId.Where(c => char.IsLetterOrDigit(c) || c is '-' or '_'));
-        return Path.Combine(_cacheDirectory, safe + ".img");
-    }
+    private string PathFor(string driveId) => Path.Combine(_cacheDirectory, SafeName(driveId) + ".img");
+
+    /// <summary>
+    /// Drive ids are case-sensitive and may contain '-' and '_', all safe for a file name,
+    /// but guard anyway so a malformed id can never escape the cache directory.
+    /// </summary>
+    private static string SafeName(string driveId) =>
+        string.Concat(driveId.Where(c => char.IsLetterOrDigit(c) || c is '-' or '_'));
 
     public void Dispose()
     {

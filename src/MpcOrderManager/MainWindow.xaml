@@ -7,11 +7,27 @@
     Title="MPC Order Manager">
 
     <!--
+        Mica tints the window with the desktop wallpaper. It only shows through where the
+        XAML above it is transparent, so the root Grid and the surfaces below deliberately
+        leave their Background unset (or use the *AltMica* / layer brushes, which are
+        semi-transparent by design). Falls back to a solid theme colour automatically on
+        Windows builds that can't render it.
+    -->
+    <Window.SystemBackdrop>
+        <MicaBackdrop Kind="BaseAlt" />
+    </Window.SystemBackdrop>
+
+    <!--
         NOTE: x:Bind converters are unavailable anywhere in this file, including inside
         DataTemplates, because the binding lookup root is a Window (not a FrameworkElement).
         View models therefore expose Visibility properties directly.
     -->
-    <Grid x:Name="RootGrid" RowSpacing="0">
+    <Grid x:Name="RootGrid" RowSpacing="0"
+          Background="Transparent"
+          AllowDrop="True"
+          DragOver="OnDragOver"
+          Drop="OnDrop"
+          DragLeave="OnDragLeave">
 
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -21,10 +37,17 @@
         </Grid.RowDefinitions>
 
         <!-- Commands -->
-        <CommandBar Grid.Row="0" DefaultLabelPosition="Right" IsOpen="False" HorizontalAlignment="Left">
+        <CommandBar Grid.Row="0" DefaultLabelPosition="Right" IsOpen="False" HorizontalAlignment="Left"
+                    Background="Transparent">
             <AppBarButton Icon="OpenFile" Label="Open XML…" Click="OnOpenFiles" />
-            <AppBarButton Icon="Save" Label="Export merged…" Click="OnExport"
+            <AppBarButton Icon="Save" Label="Export XML…" Click="OnExport"
                           IsEnabled="{x:Bind ViewModel.HasCards, Mode=OneWay}" />
+            <AppBarButton Icon="Download" Label="Export package…" Click="OnExportPackage"
+                          IsEnabled="{x:Bind ViewModel.HasCards, Mode=OneWay}"
+                          ToolTipService.ToolTip="Write order.xml plus a cards/ folder of images, ready for the desktop tool" />
+            <AppBarSeparator />
+            <AppBarButton Icon="Pictures" Label="View card back" Click="OnViewCardback"
+                          IsEnabled="{x:Bind ViewModel.HasCardback, Mode=OneWay}" />
             <AppBarSeparator />
             <AppBarButton Icon="Delete" Label="Remove selected" Click="OnRemoveSelected" />
             <AppBarButton Icon="Clear" Label="Clear all" Click="OnClearAll"
@@ -32,7 +55,8 @@
         </CommandBar>
 
         <!-- Order details: quantity and bracket are derived, never typed in. -->
-        <Border Grid.Row="1" Padding="12,8" Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+        <!-- LayerFillColorDefaultBrush is semi-transparent, so Mica reads through this strip. -->
+        <Border Grid.Row="1" Padding="12,8" Background="{ThemeResource LayerFillColorDefaultBrush}"
                 BorderThickness="0,1,0,1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
             <StackPanel Orientation="Horizontal" Spacing="20" VerticalAlignment="Center">
                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
@@ -65,22 +89,70 @@
         <GridView x:Name="CardGrid"
                   Grid.Row="2"
                   Padding="12"
+                  Background="Transparent"
                   ItemsSource="{x:Bind ViewModel.Cards, Mode=OneWay}"
                   SelectionMode="Extended"
                   IsItemClickEnabled="False"
                   ContainerContentChanging="OnContainerContentChanging">
+            <!-- The default GridViewItem carries its own padding plus a 0,0,4,4 margin. Stacked on
+                 the tile's padding that reads as a thick black frame, so strip it back to a small
+                 gutter and let the tile own its own spacing. -->
+            <GridView.ItemContainerStyle>
+                <Style TargetType="GridViewItem" BasedOn="{StaticResource DefaultGridViewItemStyle}">
+                    <Setter Property="Padding" Value="0" />
+                    <Setter Property="Margin" Value="0,0,4,4" />
+                    <Setter Property="MinWidth" Value="0" />
+                    <Setter Property="MinHeight" Value="0" />
+                </Style>
+            </GridView.ItemContainerStyle>
             <GridView.ItemTemplate>
                 <DataTemplate x:DataType="vm:CardSlotViewModel">
-                    <Grid Width="200" Height="330" Padding="6" CornerRadius="6">
+                    <Grid Width="200" Padding="2" CornerRadius="6"
+                          RightTapped="OnCardRightTapped">
+                        <!-- Attached to the tile rather than the GridView so the right-clicked
+                             card is unambiguous; the handler resolves it from the sender. -->
+                        <FlyoutBase.AttachedFlyout>
+                            <MenuFlyout>
+                                <MenuFlyoutItem Text="Custom image…" Click="OnSetCustomImage">
+                                    <MenuFlyoutItem.Icon>
+                                        <FontIcon Glyph="&#xEB9F;" />
+                                    </MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <!-- Shown only when the card actually has a custom image; the
+                                     handler toggles this by name before opening the flyout. -->
+                                <MenuFlyoutItem x:Name="RemoveCustomImageItem"
+                                                Text="Remove custom image"
+                                                Click="OnClearCustomImage"
+                                                Foreground="{ThemeResource SystemFillColorCriticalBrush}">
+                                    <MenuFlyoutItem.Icon>
+                                        <FontIcon Glyph="&#xE8E6;"
+                                                  Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+                                    </MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutSeparator />
+                                <MenuFlyoutItem Text="Delete" Click="OnDeleteCard">
+                                    <MenuFlyoutItem.Icon>
+                                        <FontIcon Glyph="&#xE74D;" />
+                                    </MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                            </MenuFlyout>
+                        </FlyoutBase.AttachedFlyout>
                         <Grid.RowDefinitions>
-                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
-                        <!-- Image area -->
-                        <Grid Grid.Row="0" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="4">
-                            <Image Source="{x:Bind Image, Mode=OneWay}" Stretch="Uniform" />
+                        <!-- Image area. 196x274 keeps the real 63x88mm card ratio (1:1.3968) at
+                             the 196px width left over after the tile's 2px padding. -->
+                        <Grid Grid.Row="0" Width="196" Height="274"
+                              Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="9">
+                            <!-- 3mm real-world corner radius is 4.8% of card width => 9px at 196px wide.
+                                 The radius has to live on a Border so the bitmap itself gets clipped;
+                                 CornerRadius on a Grid only rounds its background. -->
+                            <Border CornerRadius="9">
+                                <Image Source="{x:Bind Image, Mode=OneWay}" Stretch="UniformToFill" />
+                            </Border>
 
                             <ProgressRing IsActive="{x:Bind IsLoading, Mode=OneWay}"
                                           Width="28" Height="28"
@@ -103,6 +175,23 @@
                                     Visibility="{x:Bind MissingVisibility, Mode=OneWay}">
                                 <TextBlock Text="not on mpcfill" Foreground="White" FontSize="11" />
                             </Border>
+
+                            <!-- Marks a front replaced by a user-supplied file. -->
+                            <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="4"
+                                    Background="#C0186A3B" CornerRadius="4" Padding="6,2"
+                                    Visibility="{x:Bind CustomImageVisibility, Mode=OneWay}">
+                                <TextBlock Text="custom" Foreground="White" FontSize="11" />
+                            </Border>
+
+                            <!-- Flip to the other face. Only present on double-faced cards. -->
+                            <Button HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="6"
+                                    Width="36" Height="36" CornerRadius="18" Padding="0"
+                                    Background="#B0000000" BorderThickness="0"
+                                    Command="{x:Bind FlipCommand}"
+                                    ToolTipService.ToolTip="{x:Bind FlipTooltip, Mode=OneWay}"
+                                    Visibility="{x:Bind FlipVisibility}">
+                                <FontIcon Glyph="&#xE72C;" FontSize="15" Foreground="White" />
+                            </Button>
                         </Grid>
 
                         <TextBlock Grid.Row="1"
@@ -110,16 +199,9 @@
                                    MaxLines="2" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
                                    FontSize="12" Margin="0,6,0,2" />
 
-                        <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8">
-                            <!-- Only meaningful when the card actually has a custom back. -->
-                            <ToggleSwitch IsOn="{x:Bind ShowingBack, Mode=TwoWay}"
-                                          OnContent="Back" OffContent="Front"
-                                          IsEnabled="{x:Bind HasCustomBack}"
-                                          MinWidth="0" />
-                            <TextBlock Text="{x:Bind SourceFile}" FontSize="10" Opacity="0.6"
-                                       VerticalAlignment="Center"
-                                       TextTrimming="CharacterEllipsis" />
-                        </StackPanel>
+                        <TextBlock Grid.Row="2" Text="{x:Bind SourceFile}" FontSize="10" Opacity="0.6"
+                                   VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" />
                     </Grid>
                 </DataTemplate>
             </GridView.ItemTemplate>
@@ -131,15 +213,49 @@
             <TextBlock Text="No cards loaded" FontSize="20" HorizontalAlignment="Center" Opacity="0.7" />
             <TextBlock Text="Open one or more MPC Autofill order XML files to view and merge them."
                        Opacity="0.5" HorizontalAlignment="Center" />
+            <TextBlock Text="…or drop them anywhere on this window."
+                       Opacity="0.5" HorizontalAlignment="Center" />
         </StackPanel>
 
         <!-- Status -->
         <Border Grid.Row="3" Padding="12,6" BorderThickness="0,1,0,0"
+                Background="{ThemeResource LayerFillColorDefaultBrush}"
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
             <StackPanel Orientation="Horizontal" Spacing="10">
                 <ProgressRing IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}" Width="16" Height="16" />
                 <TextBlock Text="{x:Bind ViewModel.Status, Mode=OneWay}" VerticalAlignment="Center" FontSize="12" />
             </StackPanel>
+        </Border>
+
+        <!--
+            Drop hint. Last child of the root grid and spanning every row so it paints over the
+            card grid. IsHitTestVisible="False" keeps it out of the drag hit-test: a visual that
+            appears under the cursor mid-drag would otherwise fire DragLeave on the grid below.
+        -->
+        <Border x:Name="DropOverlay"
+                Grid.Row="0" Grid.RowSpan="4"
+                Visibility="Collapsed"
+                IsHitTestVisible="False"
+                Background="{ThemeResource SmokeFillColorDefaultBrush}">
+            <!--
+                A small centred card rather than a full-bleed accent fill: during a drag the
+                window contents still need to be readable, so the hint floats over them
+                instead of hiding them.
+            -->
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderThickness="1"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    CornerRadius="8"
+                    Padding="28,20"
+                    HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                    <FontIcon Glyph="&#xE8E5;" FontSize="18"
+                              Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                              VerticalAlignment="Center" />
+                    <TextBlock Text="Drop order XML files to load them" FontSize="14"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+            </Border>
         </Border>
     </Grid>
 </Window>

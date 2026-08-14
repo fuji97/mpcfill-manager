@@ -1,0 +1,127 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media.Imaging;
+using MpcOrderManager.Services;
+using MpcOrderManager.ViewModels;
+
+namespace MpcOrderManager.Views;
+
+/// <summary>One card back shown in the preview dialog.</summary>
+public sealed partial class CardbackPreview : ObservableObject
+{
+    [ObservableProperty] public partial BitmapImage? Image { get; set; }
+    [ObservableProperty] public partial bool IsLoading { get; set; } = true;
+    [ObservableProperty] public partial bool ImageFailed { get; set; }
+
+    public CardbackPreview(string cardbackId, string title, string usageLabel)
+    {
+        CardbackId = cardbackId;
+        Title = title;
+        UsageLabel = usageLabel;
+    }
+
+    public string CardbackId { get; }
+
+    public string Title { get; }
+
+    public string UsageLabel { get; }
+
+    // Exposed as Visibility because x:Bind converters are unavailable in this template.
+    public Visibility FailedVisibility => ImageFailed ? Visibility.Visible : Visibility.Collapsed;
+
+    partial void OnImageFailedChanged(bool value) => OnPropertyChanged(nameof(FailedVisibility));
+}
+
+/// <summary>
+/// Read-only look at the back(s) the current order will print: the global cardback plus
+/// any per-card overrides a merge left behind.
+/// </summary>
+public sealed partial class CardbackPreviewDialog : ContentDialog
+{
+    private readonly ImageCache _cache;
+
+    public CardbackPreviewDialog(MainViewModel viewModel)
+    {
+        InitializeComponent();
+
+        // Reuse the grid's cache so an already-downloaded back appears immediately.
+        _cache = viewModel.ImageCache;
+        Backs = BuildBacks(viewModel);
+        Summary = BuildSummary(Backs.Count);
+
+        Loaded += async (_, _) => await LoadPreviewsAsync(DispatcherQueue);
+    }
+
+    public List<CardbackPreview> Backs { get; }
+
+    public string Summary { get; }
+
+    private static List<CardbackPreview> BuildBacks(MainViewModel viewModel)
+    {
+        var backs = new List<CardbackPreview>();
+
+        var globalId = viewModel.CardbackId;
+        if (!string.IsNullOrWhiteSpace(globalId))
+        {
+            // Every slot without an explicit override prints the global back.
+            var usingGlobal = viewModel.Cards.Count(c => !c.Slot.HasCustomBack);
+            backs.Add(new CardbackPreview(
+                globalId,
+                "Order card back",
+                $"Used by {usingGlobal} of {viewModel.Cards.Count} card(s)"));
+        }
+
+        // Overrides are grouped by id — a merge can leave several distinct ones.
+        var overrides = viewModel.Cards
+            .Where(c => c.Slot.HasCustomBack)
+            .GroupBy(c => c.Slot.BackId!, StringComparer.Ordinal)
+            .OrderByDescending(g => g.Count());
+
+        foreach (var group in overrides)
+        {
+            var name = group
+                .Select(c => c.Slot.BackName)
+                .FirstOrDefault(n => !string.IsNullOrWhiteSpace(n));
+
+            backs.Add(new CardbackPreview(
+                group.Key,
+                name is null ? "Per-card back" : $"Per-card back — {name}",
+                $"Overrides {group.Count()} card(s)"));
+        }
+
+        return backs;
+    }
+
+    private static string BuildSummary(int count) => count switch
+    {
+        0 => "This order has no card back set. Open an order XML that specifies one.",
+        1 => "Every card in this order prints the back below.",
+        _ => $"This order prints {count} different backs: the order-level back, plus per-card overrides kept from the merge.",
+    };
+
+    private async Task LoadPreviewsAsync(DispatcherQueue dispatcher)
+    {
+        foreach (var back in Backs)
+        {
+            var path = await _cache.GetThumbnailAsync(back.CardbackId);
+
+            dispatcher.TryEnqueue(() =>
+            {
+                if (path is null)
+                {
+                    back.ImageFailed = true;
+                }
+                else
+                {
+                    var bitmap = new BitmapImage { DecodePixelWidth = 400 };
+                    bitmap.UriSource = new Uri(path);
+                    back.Image = bitmap;
+                }
+
+                back.IsLoading = false;
+            });
+        }
+    }
+}

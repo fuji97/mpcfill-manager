@@ -20,6 +20,8 @@
     <Compile Include="../MpcOrderManager/Services/BracketCalculator.cs" Link="Services/BracketCalculator.cs" />
     <Compile Include="../MpcOrderManager/Services/MpcFillApiClient.cs" Link="Services/MpcFillApiClient.cs" />
     <Compile Include="../MpcOrderManager/Services/ImageCache.cs" Link="Services/ImageCache.cs" />
+    <Compile Include="../MpcOrderManager/Services/FilenameSanitizer.cs" Link="Services/FilenameSanitizer.cs" />
+    <Compile Include="../MpcOrderManager/Services/OrderPackageExporter.cs" Link="Services/OrderPackageExporter.cs" />
   </ItemGroup>
 
 </Project>

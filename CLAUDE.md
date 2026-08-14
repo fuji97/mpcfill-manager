@@ -1,0 +1,146 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Commands
+
+```bash
+dotnet build MpcOrderManager.slnx
+dotnet test  MpcOrderManager.slnx
+dotnet run   --project src/MpcOrderManager/MpcOrderManager.csproj
+
+# One test / one class
+dotnet test MpcOrderManager.slnx --filter "FullyQualifiedName~SparseBacks_SurviveRoundTrip"
+dotnet test MpcOrderManager.slnx --filter "FullyQualifiedName~OrderMergerTests"
+```
+
+The solution is `.slnx` (not `.sln`) — passing `MpcOrderManager.sln` fails with MSB1009.
+
+### Verifying the app actually runs
+
+`dotnet build` succeeding does **not** mean the app starts — WinUI 3 startup failures and clean
+shutdowns both produce exit code 0. Confirm a window really appeared:
+
+```powershell
+$exe = "src\MpcOrderManager\bin\Debug\net10.0-windows10.0.26100.0\win-x64\MpcOrderManager.exe"
+$p = Start-Process $exe -PassThru; Start-Sleep -Seconds 10
+$proc = Get-Process -Id $p.Id -ErrorAction SilentlyContinue
+if ($proc -and $proc.MainWindowHandle -ne 0) { "OK: $($proc.MainWindowTitle)"; Stop-Process -Id $p.Id -Force }
+```
+
+## Architecture
+
+### Three projects, and why
+
+| Project | Role |
+|---|---|
+| `src/MpcOrderManager.Core` | UI-free library. **Compiles the `.cs` files that physically live under `src/MpcOrderManager/{Models,Services}`** via `<Compile Include="../MpcOrderManager/...">`. |
+| `src/MpcOrderManager` | The WinUI 3 app. `<Compile Remove="Models/**;Services/**">` so those types aren't compiled twice. |
+| `tests/MpcOrderManager.Tests` | xUnit, references Core only — so tests never need the Windows App SDK. |
+
+**Consequence:** adding a new file under `Models/` is picked up automatically (glob), but adding one
+under `Services/` requires an explicit `<Compile Include>` line in `MpcOrderManager.Core.csproj`,
+which lists service files individually. Forgetting this yields "type does not exist" from the tests
+while the app builds fine.
+
+Code in Models/Services must stay UI-free (no `Microsoft.UI.*`) or Core stops compiling.
+
+### The central design decision: flat slots
+
+The XML groups cards **by image** — one `<card>` entry can own several slots (`<slots>34,35,36</slots>`).
+Everything in this app instead works on a **flat list of physical cards** (`MpcOrder.Slots`), where a
+slot's *index in the list is its slot number*. `OrderXmlSerializer` expands on load and regroups on
+save. This is what makes deletion and renumbering trivial — delete from the list and indices are
+implicitly correct.
+
+### Order XML invariants (verified against a real 12-file corpus)
+
+- Slots are 0-based and contiguous; `quantity == max(slot) + 1`.
+- `<backs>` is **sparse** — only slots overriding the global `<cardback>` appear.
+- `<bracket>` is the smallest value in MPC's ladder that fits the quantity. **Always recomputed on
+  export, never carried over from input.** Ladder in `BracketCalculator` matches mpc-autofill's own
+  frontend constants; max project size is 612.
+
+### The cardback safety property
+
+When merging orders that disagree on `<cardback>`, the user picks one global back. Cards from the
+*other* orders then get their original back written as an **explicit `<backs>` override**, so no card
+silently changes which back it prints with. `CardbackIntegrityTests` asserts this across the whole
+sample corpus — treat it as a load-bearing invariant, not an incidental test.
+
+Merging **keeps duplicates**: two 100-card orders always merge to 200 cards.
+
+### mpcfill.com integration
+
+Image URLs are derivable from the Google Drive id, so the grid renders with **no API call**:
+
+```
+https://drive.google.com/thumbnail?sz=w400-h400&id={ID}
+```
+
+`POST /2/cards/` is used only for metadata and dead-link detection. Two non-obvious details:
+- the request field is **camelCase `cardIdentifiers`** — snake_case is rejected by the server;
+- **unrecognised ids are silently omitted** from the response, so missing entries must be found by
+  diffing requested vs returned (this is how dead Drive links are flagged).
+
+Batch at 100 ids (~0.5s); a single ~800-id request is too slow.
+
+`ImageCache` writes to a temp file then moves it, so an interrupted download can never leave a
+truncated image that later runs treat as cached. It keeps two separate caches: `thumbs/` (400px,
+for grid tiles) and `full/` (`GetFullImageAsync`, print resolution). **Package export must use the
+`full/` one** — thumbnails are far too small to print.
+
+### Package export and the desktop tool's image lookup
+
+`OrderPackageExporter` writes `order.xml` + a `cards/` folder that the mpc-autofill *desktop tool*
+can be pointed straight at. The layout is dictated by that tool (`desktop-tool/src/{order,io}.py`):
+
+- the image directory is literally `<working dir>/cards`;
+- for a Drive image it looks for `cards/{sanitize(name)}`, then falls back to
+  `cards/{sanitize("{stem} ({id}).{ext}")}` — **the parenthesised form is what its own downloads
+  produce**, so that is what we write, which is what makes it skip re-downloading;
+- a `<card>` carrying `<sourceType>Local File</sourceType>` has its `<id>` treated as a *path*, and
+  Drive is never contacted. This is how a user's custom image survives.
+
+`FilenameSanitizer` is a deliberate port of the Python `sanitize_filename.sanitize` the tool calls
+(NFKD, a 10-char blacklist, `rstrip(". ")`, `__` prefix for `CON`/`COM1`/…, 255-char cap). It is
+not "a sanitiser" — it has to agree with that exact function or the tool silently re-downloads
+images and discards custom ones. `FilenameSanitizerTests` pins it against values produced by
+running the real Python implementation.
+
+Note `sanitize` NFKD-decomposes: `"カード"` comes back as `ト` + a combining dakuten, so a sanitised
+name can differ from its input while rendering identically.
+
+## WinUI 3 constraints in this repo
+
+These are non-obvious and have each already broken the build or the app:
+
+- **`App.xaml` must use `<XamlControlsResources>`**, never a `ResourceDictionary` pointing at
+  `ms-appx:///Microsoft.UI.Xaml/Themes/generic.xaml`. Unpackaged builds emit no `resources.pri`, so
+  the `ms-appx` URI cannot resolve and the app dies at launch with `0xC000027B`.
+- **`x:Bind` converters do not work anywhere in `MainWindow.xaml`**, including inside `DataTemplate`s,
+  because the binding lookup root is a `Window` (not a `FrameworkElement`). View models therefore
+  expose `Visibility` properties directly (`FailedVisibility`, `EmptyStateVisibility`, …). Adding a
+  converter there fails with `CS1503 ... cannot convert from MainWindow to FrameworkElement`.
+- **`[ObservableProperty]` must annotate `partial` properties, not fields.** Fields trigger
+  `MVVMTK0045` (AOT-incompatible WinRT marshalling). Requires CommunityToolkit.Mvvm ≥ 8.4.1.
+- **File pickers need `WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd)`** with an HWND
+  from `WindowNative.GetWindowHandle(this)`, or they throw at runtime.
+- Computed properties (`SummaryText`, `IsOversize`, `MissingVisibility`, …) are **not** auto-notified;
+  raise `OnPropertyChanged` for them from the `partial void On<Name>Changed` hooks or the
+  `Cards.CollectionChanged` handler.
+
+## Runtime dependency
+
+Targets **Windows App SDK 2.4.0** and needs the matching **Windows App Runtime 2.4** installed:
+`https://aka.ms/windowsappsdk/2.4/latest/windowsappruntimeinstall-x64.exe`.
+
+**Do not install it via winget** — winget's newest `Microsoft.WindowsAppRuntime.2` is 2.2.0, i.e. a
+downgrade. No Visual Studio is required; the CLI alone builds and runs this.
+
+## Tests and fixtures
+
+`RealOrderFiles` points at `MPCFILL_TEST_CORPUS`, a corpus of 12 real order XMLs used as
+fixtures. Tests needing it are `[SkippableFact]`/`[SkippableTheory]` and call `Skip.IfNot(...)`, so
+they self-skip when the folder is absent. **A run reporting `Skipped: 0` is the signal the corpus was
+actually exercised** — if you see skips, those tests verified nothing.
