@@ -455,6 +455,59 @@ public sealed partial class MainWindow : Window
         await dialog.ShowAsync();
     }
 
+    private async void OnUpdateImage(object sender, RoutedEventArgs e)
+    {
+        if (CardFor(sender) is not { } card)
+        {
+            return;
+        }
+
+        var seedQuery = card.ShowingBack
+            ? card.Slot.BackQuery ?? card.Slot.BackName
+            : card.Slot.FrontQuery ?? card.Slot.FrontName;
+
+        var dialog = new ImageSearchDialog(ViewModel, seedQuery) { XamlRoot = Content.XamlRoot };
+        var result = await dialog.ShowAsync();
+
+        if (result != ContentDialogResult.Primary || dialog.SelectedId is not { } selectedId)
+        {
+            return;
+        }
+
+        if (card.ShowingBack)
+        {
+            card.SetBackImageId(selectedId, name: null, query: seedQuery);
+        }
+        else
+        {
+            card.SetFrontImageId(selectedId, name: null, query: seedQuery);
+        }
+
+        ViewModel.Status = $"Slot {card.SlotLabel} image updated.";
+        _ = ViewModel.ValidateAgainstApiAsync();
+    }
+
+    private async void OnChangeCardback(object sender, RoutedEventArgs e)
+    {
+        var dialog = new CardbackSearchDialog(ViewModel) { XamlRoot = Content.XamlRoot };
+        var result = await dialog.ShowAsync();
+
+        if (result != ContentDialogResult.Primary || dialog.SelectedId is not { } selectedId)
+        {
+            return;
+        }
+
+        ViewModel.CardbackId = selectedId;
+        ViewModel.Status = "Card back updated.";
+        _ = ViewModel.ValidateAgainstApiAsync();
+    }
+
+    private async void OnCalibrateImageCrop(object sender, RoutedEventArgs e)
+    {
+        var dialog = new CropCalibrationDialog(ViewModel) { XamlRoot = Content.XamlRoot };
+        await dialog.ShowAsync();
+    }
+
     private async void OnSetCustomImage(object sender, RoutedEventArgs e)
     {
         if (CardFor(sender) is not { } card)

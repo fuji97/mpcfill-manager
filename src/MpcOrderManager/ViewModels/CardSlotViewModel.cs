@@ -89,6 +89,54 @@ public sealed partial class CardSlotViewModel : ObservableObject
         _ = LoadImageAsync();
     }
 
+    /// <summary>
+    /// Points this slot's front at a Drive-hosted image picked from the mpcfill.com catalogue.
+    /// Clears any local custom image, since a picked Drive image must take priority — otherwise
+    /// <see cref="LoadImageAsync"/>'s custom-image guard would keep showing the old file.
+    /// </summary>
+    public void SetFrontImageId(string driveId, string? name, string? query)
+    {
+        Slot.FrontId = driveId;
+        Slot.FrontName = name ?? Slot.FrontName;
+        Slot.FrontQuery = query;
+        Slot.CustomFrontImagePath = null;
+
+        DisplayName = PrettyName(!ShowingBack ? Slot.FrontName : Slot.BackName);
+
+        OnPropertyChanged(nameof(HasCustomImage));
+        OnPropertyChanged(nameof(CustomImageVisibility));
+        OnPropertyChanged(nameof(CurrentImageId));
+
+        Image = null;
+        ImageFailed = false;
+        _ = LoadImageAsync();
+    }
+
+    /// <summary>
+    /// Points this slot's per-card back override at a Drive-hosted image picked from the
+    /// mpcfill.com catalogue. A slot with no prior override gains one, which also makes the
+    /// flip button appear.
+    /// </summary>
+    public void SetBackImageId(string driveId, string? name, string? query)
+    {
+        Slot.BackId = driveId;
+        Slot.BackName = name ?? Slot.BackName;
+        Slot.BackQuery = query;
+
+        DisplayName = PrettyName(ShowingBack ? Slot.BackName : Slot.FrontName);
+
+        OnPropertyChanged(nameof(HasCustomBack));
+        OnPropertyChanged(nameof(FlipVisibility));
+        OnPropertyChanged(nameof(CurrentImageId));
+
+        if (ShowingBack)
+        {
+            Image = null;
+            ImageFailed = false;
+            _ = LoadImageAsync();
+        }
+    }
+
     public void UpdateIndex(int index)
     {
         SlotIndex = index;

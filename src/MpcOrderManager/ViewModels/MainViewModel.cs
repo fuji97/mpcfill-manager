@@ -71,6 +71,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>The order-level back can only be shown once a file has supplied one.</summary>
     public bool HasCardback => !string.IsNullOrWhiteSpace(CardbackId);
 
+    /// <summary>Searches mpcfill.com's catalogue for alternate art. See <see cref="MpcFillApiClient.SearchAsync"/>.</summary>
+    public Task<IReadOnlyList<string>> SearchImagesAsync(string query, CancellationToken cancellationToken = default) =>
+        _api.SearchAsync(query, cancellationToken: cancellationToken);
+
+    /// <summary>Full cardback catalogue from mpcfill.com. See <see cref="MpcFillApiClient.GetCardbacksAsync"/>.</summary>
+    public Task<IReadOnlyList<string>> GetCardbacksAsync(CancellationToken cancellationToken = default) =>
+        _api.GetCardbacksAsync(cancellationToken);
+
     public List<string> LoadedFiles { get; } = [];
 
     /// <summary>

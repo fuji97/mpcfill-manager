@@ -18,20 +18,10 @@
                     <DataTemplate x:DataType="views:CardbackPreview">
                         <StackPanel Width="220" Padding="6" Spacing="6">
                             <!-- 208x290 = real card ratio (1:1.3968); 10px radius = 3mm at this scale. -->
-                            <Grid Width="208" Height="290"
-                                  Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="10">
-                                <Border CornerRadius="10">
-                                    <Image Source="{x:Bind Image, Mode=OneWay}" Stretch="UniformToFill" />
-                                </Border>
-
-                                <ProgressRing IsActive="{x:Bind IsLoading, Mode=OneWay}" Width="24" Height="24"
-                                              HorizontalAlignment="Center" VerticalAlignment="Center" />
-
-                                <TextBlock Text="image unavailable"
-                                           HorizontalAlignment="Center" VerticalAlignment="Center"
-                                           Opacity="0.6" FontSize="12"
-                                           Visibility="{x:Bind FailedVisibility, Mode=OneWay}" />
-                            </Grid>
+                            <views:CardImage CardWidth="208" CardHeight="290" CardCornerRadius="10"
+                                              ImageSource="{x:Bind Image, Mode=OneWay}"
+                                              IsLoading="{x:Bind IsLoading, Mode=OneWay}"
+                                              IsFailed="{x:Bind ImageFailed, Mode=OneWay}" />
 
                             <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" FontSize="13" TextWrapping="Wrap" />
                             <TextBlock Text="{x:Bind UsageLabel}" FontSize="12" Opacity="0.7" TextWrapping="Wrap" />
