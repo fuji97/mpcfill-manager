@@ -102,9 +102,20 @@ dialog "Update image…" uses — an empty query just skips the auto-search on o
 their own.
 
 The `Expander` in `MainWindow.xaml` is content-sized (`HorizontalAlignment="Left"`, see the
-"central design decision" note above it) so a collapsed or empty group's header used to shrink to
-just its text width, looking visually broken next to populated groups. `Expander MinWidth="320"`
-fixes that floor.
+"central design decision" note above it), which used to make a collapsed or empty group's header
+shrink to just its text width next to populated groups. Fixed with a fixed `Width="1032"` on the
+`Expander` (matching the inner `GridView`'s own `MaxWidth="1032"`) so every header renders at the
+same width regardless of card count or expanded state; `HorizontalContentAlignment="Center"` on
+the `ListViewItem` style centers that fixed-width block in the leftover window space.
+
+Renaming (the header's pencil icon) rewrites `CardSlot.SourceFile` — which is why that property is
+a mutable `set`, not `init`, despite every other `CardSlot` field looking like it could be — on
+every card currently in the group, via `MainViewModel.RenameGroup`. It reuses the same collision
+check as `CreateGroup` and updates `_explicitGroups`/`LoadedFiles` in place so both explicit and
+file-loaded groups can be renamed uniformly. Because the group's identity key changes,
+`RebuildGroups()` treats the old key as stale and drops its `CardGroupViewModel` (per the stale-key
+cleanup this section already describes) while creating a fresh one under the new key — so a
+rename, like a delete+recreate, does **not** preserve `IsExpanded`.
 
 ### mpcfill.com integration
 
