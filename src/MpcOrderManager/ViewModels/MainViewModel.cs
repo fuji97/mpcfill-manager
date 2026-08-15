@@ -24,6 +24,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool HasCards { get; set; }
     [ObservableProperty] public partial bool ShowOnlyCustomBacks { get; set; }
 
+    /// <summary>
+    /// The last filters used in <see cref="Views.ImageSearchDialog"/>, persisted for the app
+    /// session so reopening the dialog restores them — reset only on app restart, never written
+    /// to disk. Not an [ObservableProperty]: nothing binds to it via x:Bind, it's read/written
+    /// directly by the dialog's code-behind.
+    /// </summary>
+    public SearchFilters CurrentSearchFilters { get; set; } = SearchFilters.Default;
+
     public MainViewModel(DispatcherQueue dispatcher)
     {
         _dispatcher = dispatcher;
@@ -80,12 +88,25 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public bool HasCardback => !string.IsNullOrWhiteSpace(CardbackId);
 
     /// <summary>Searches mpcfill.com's catalogue for alternate art. See <see cref="MpcFillApiClient.SearchAsync"/>.</summary>
-    public Task<IReadOnlyList<string>> SearchImagesAsync(string query, CancellationToken cancellationToken = default) =>
-        _api.SearchAsync(query, cancellationToken: cancellationToken);
+    public Task<IReadOnlyList<string>> SearchImagesAsync(
+        string query,
+        SearchFilters? filters = null,
+        CancellationToken cancellationToken = default) =>
+        _api.SearchAsync(query, filters?.CardType ?? "CARD", filters, cancellationToken);
 
     /// <summary>Full cardback catalogue from mpcfill.com. See <see cref="MpcFillApiClient.GetCardbacksAsync"/>.</summary>
-    public Task<IReadOnlyList<string>> GetCardbacksAsync(CancellationToken cancellationToken = default) =>
-        _api.GetCardbacksAsync(cancellationToken);
+    public Task<IReadOnlyList<string>> GetCardbacksAsync(
+        SearchFilters? filters = null,
+        CancellationToken cancellationToken = default) =>
+        _api.GetCardbacksAsync(filters, cancellationToken);
+
+    /// <summary>Source picker options. See <see cref="MpcFillApiClient.GetSourcesAsync"/>.</summary>
+    public Task<IReadOnlyList<SourceOption>> GetSourcesAsync(CancellationToken cancellationToken = default) =>
+        _api.GetSourcesAsync(cancellationToken);
+
+    /// <summary>Tag picker options. See <see cref="MpcFillApiClient.GetTagsAsync"/>.</summary>
+    public Task<IReadOnlyList<string>> GetTagsAsync(CancellationToken cancellationToken = default) =>
+        _api.GetTagsAsync(cancellationToken);
 
     public List<string> LoadedFiles { get; } = [];
 
@@ -301,6 +322,43 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Reindex();
         RebuildGroups();
         Status = $"Removed group \"{sourceFile}\" ({toRemove.Count} card(s)).";
+    }
+
+    /// <summary>
+    /// Renames a group, rewriting <see cref="CardSlot.SourceFile"/> on every card currently in it.
+    /// Returns false if <paramref name="newName"/> is blank, unchanged, or already in use by
+    /// another group. Note: the old group's <see cref="CardGroupViewModel"/> (and its
+    /// <see cref="CardGroupViewModel.IsExpanded"/> state) is dropped and a fresh one created under
+    /// the new key by <see cref="RebuildGroups"/> — a rename does not preserve expand/collapse state.
+    /// </summary>
+    public bool RenameGroup(string oldName, string newName)
+    {
+        newName = newName.Trim();
+        if (newName.Length == 0 || newName == oldName
+            || _groupsBySourceFile.ContainsKey(newName) || _explicitGroups.Contains(newName))
+        {
+            return false;
+        }
+
+        foreach (var card in Cards.Where(c => c.SourceFile == oldName))
+        {
+            card.Slot.SourceFile = newName;
+        }
+
+        if (_explicitGroups.Remove(oldName))
+        {
+            _explicitGroups.Add(newName);
+        }
+
+        var loadedIndex = LoadedFiles.IndexOf(oldName);
+        if (loadedIndex >= 0)
+        {
+            LoadedFiles[loadedIndex] = newName;
+        }
+
+        RebuildGroups();
+        Status = $"Renamed group \"{oldName}\" to \"{newName}\".";
+        return true;
     }
 
     /// <summary>Appends one new slot to the given group, picking a Drive image via <paramref name="driveId"/>.</summary>
