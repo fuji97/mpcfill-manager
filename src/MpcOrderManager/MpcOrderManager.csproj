@@ -21,6 +21,8 @@
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.4.0" />
     <!-- 8.4.1+ generates [ObservableProperty] partial properties, which CsWinRT needs (MVVMTK0045). -->
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <!-- Dual-thumb slider for the mpcfill search dialog's DPI range filter. -->
+    <PackageReference Include="CommunityToolkit.WinUI.Controls.RangeSelector" Version="8.1.240821" />
   </ItemGroup>
 
   <!--
