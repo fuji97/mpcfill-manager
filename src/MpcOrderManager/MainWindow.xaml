@@ -41,6 +41,8 @@
         <CommandBar Grid.Row="0" DefaultLabelPosition="Right" IsOpen="False" HorizontalAlignment="Left"
                     Background="Transparent">
             <AppBarButton Icon="OpenFile" Label="Open XML…" Click="OnOpenFiles" />
+            <AppBarButton Icon="NewFolder" Label="New group…" Click="OnCreateGroup"
+                          ToolTipService.ToolTip="Create an empty card group, the same as loading an XML file" />
             <AppBarButton Icon="Save" Label="Export XML…" Click="OnExport"
                           IsEnabled="{x:Bind ViewModel.HasCards, Mode=OneWay}" />
             <AppBarButton Icon="Download" Label="Export package…" Click="OnExportPackage"
@@ -81,8 +83,8 @@
 
                 <CheckBox Content="Foil" IsChecked="{x:Bind ViewModel.Foil, Mode=TwoWay}" VerticalAlignment="Center" />
 
-                <ToggleButton Content="Show backs"
-                              IsChecked="{x:Bind ViewModel.ShowOnlyCustomBacks, Mode=TwoWay}"
+                <ToggleSwitch Header="" OnContent="Show backs" OffContent="Show backs"
+                              IsOn="{x:Bind ViewModel.ShowOnlyCustomBacks, Mode=TwoWay}"
                               VerticalAlignment="Center"
                               ToolTipService.ToolTip="Show only the cards with a per-card back override" />
 
@@ -139,12 +141,29 @@
                         into a grid instead of forming one giant row.
                     -->
                     <Expander HorizontalAlignment="Left" HorizontalContentAlignment="Left"
+                              MinWidth="320"
                               IsExpanded="{x:Bind IsExpanded, Mode=TwoWay}">
                         <Expander.Header>
                             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                                 <TextBlock Text="{x:Bind SourceFile}" FontWeight="SemiBold" FontSize="14" />
                                 <TextBlock Text="{x:Bind CountText, Mode=OneWay}" Opacity="0.6" FontSize="12"
                                            VerticalAlignment="Center" />
+
+                                <!-- Tapped (not Click) so the tap doesn't bubble into the Expander's
+                                     own header toggle and flip IsExpanded at the same time. -->
+                                <Button Width="28" Height="28" Padding="0" CornerRadius="14"
+                                        Background="Transparent" BorderThickness="0"
+                                        Tapped="OnAddCardToGroupTapped"
+                                        ToolTipService.ToolTip="Add a card to this group">
+                                    <FontIcon Glyph="&#xE710;" FontSize="13" />
+                                </Button>
+                                <Button Width="28" Height="28" Padding="0" CornerRadius="14"
+                                        Background="Transparent" BorderThickness="0"
+                                        Tapped="OnDeleteGroupTapped"
+                                        ToolTipService.ToolTip="Delete this group and all its cards">
+                                    <FontIcon Glyph="&#xE74D;" FontSize="13"
+                                              Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+                                </Button>
                             </StackPanel>
                         </Expander.Header>
 

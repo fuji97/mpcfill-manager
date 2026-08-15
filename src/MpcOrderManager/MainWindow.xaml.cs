@@ -334,6 +334,79 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private async void OnCreateGroup(object sender, RoutedEventArgs e)
+    {
+        var nameBox = new TextBox { PlaceholderText = "Group name" };
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Content.XamlRoot,
+            Title = "New group",
+            Content = nameBox,
+            PrimaryButtonText = "Create",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        if (!ViewModel.CreateGroup(nameBox.Text))
+        {
+            ViewModel.Status = "Enter a group name that isn't already in use.";
+        }
+    }
+
+    private static CardGroupViewModel? GroupFor(object sender) =>
+        (sender as FrameworkElement)?.DataContext as CardGroupViewModel;
+
+    private void OnAddCardToGroupTapped(object sender, TappedRoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (GroupFor(sender) is { } group)
+        {
+            _ = AddCardToGroupAsync(group.SourceFile);
+        }
+    }
+
+    private async Task AddCardToGroupAsync(string sourceFile)
+    {
+        var dialog = new ImageSearchDialog(ViewModel, seedQuery: null) { XamlRoot = Content.XamlRoot };
+        var result = await dialog.ShowAsync();
+
+        if (result != ContentDialogResult.Primary || dialog.SelectedId is not { } selectedId)
+        {
+            return;
+        }
+
+        ViewModel.AddCardToGroup(sourceFile, selectedId, name: null, query: null);
+    }
+
+    private async void OnDeleteGroupTapped(object sender, TappedRoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (GroupFor(sender) is not { } group)
+        {
+            return;
+        }
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Content.XamlRoot,
+            Title = "Delete group?",
+            Content = $"This removes \"{group.SourceFile}\" and all {group.Cards.Count} card(s) in it.",
+            PrimaryButtonText = "Delete",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+        };
+
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        {
+            ViewModel.DeleteGroup(group.SourceFile);
+        }
+    }
+
     private async void OnViewCardback(object sender, RoutedEventArgs e)
     {
         if (!ViewModel.HasCardback)
