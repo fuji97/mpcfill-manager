@@ -7,9 +7,9 @@ namespace MpcOrderManager.Models;
 /// </summary>
 public sealed class CardSlot
 {
-    public required string FrontId { get; init; }
-    public required string FrontName { get; init; }
-    public string? FrontQuery { get; init; }
+    public required string FrontId { get; set; }
+    public required string FrontName { get; set; }
+    public string? FrontQuery { get; set; }
 
     /// <summary>Custom back image, or null when this slot uses the order's global cardback.</summary>
     public string? BackId { get; set; }

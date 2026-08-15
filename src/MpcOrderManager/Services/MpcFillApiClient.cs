@@ -39,6 +39,20 @@ public sealed class MpcFillApiClient(HttpClient? httpClient = null) : IDisposabl
     private readonly HttpClient _http = httpClient ?? new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
     private readonly bool _ownsHttp = httpClient is null;
 
+    private IReadOnlyList<SourceSetting>? _sourcesCache;
+    private readonly SemaphoreSlim _sourcesLock = new(1, 1);
+
+    /// <summary>Fixed filter defaults matching mpcfill.com's own frontend (see docs/mpcfill-api-research.md).</summary>
+    private static readonly FilterSettingsDto DefaultFilterSettings = new()
+    {
+        MinimumDpi = 0,
+        MaximumDpi = 1500,
+        MaximumSize = 30,
+        Languages = [],
+        IncludesTags = [],
+        ExcludesTags = [],
+    };
+
     public static string SmallThumbnailUrl(string driveId) =>
         $"https://drive.google.com/thumbnail?sz=w400-h400&id={driveId}";
 
@@ -93,8 +107,124 @@ public sealed class MpcFillApiClient(HttpClient? httpClient = null) : IDisposabl
         return new CardLookupResult(found, missing);
     }
 
+    /// <summary>
+    /// Searches mpcfill.com's catalogue for alternate art matching <paramref name="query"/>.
+    /// Returns the full ranked list of Drive ids in one call — the API has no server-side
+    /// pagination, so callers page over the result client-side.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> SearchAsync(
+        string query,
+        string cardType = "CARD",
+        CancellationToken cancellationToken = default)
+    {
+        var sources = await GetSourceSettingsAsync(cancellationToken).ConfigureAwait(false);
+
+        var request = new EditorSearchRequestDto
+        {
+            Queries = [new SearchQueryDto { Query = query, CardType = cardType }],
+            SearchSettings = BuildSearchSettings(sources),
+        };
+
+        var response = await _http.PostAsJsonAsync(
+            $"{BaseUrl}/2/editorSearch/",
+            request,
+            cancellationToken).ConfigureAwait(false);
+
+        response.EnsureSuccessStatusCode();
+
+        var payload = await response.Content
+            .ReadFromJsonAsync<EditorSearchResponseDto>(cancellationToken)
+            .ConfigureAwait(false);
+
+        // Keyed by the literal query text, then by card type — not by any id we control.
+        return payload?.Results is not null
+            && payload.Results.TryGetValue(query, out var byType)
+            && byType.TryGetValue(cardType, out var ids)
+            ? ids
+            : [];
+    }
+
+    /// <summary>
+    /// Returns every cardback id in mpcfill.com's catalogue. There is no query parameter —
+    /// this is the full list, same as <see cref="SearchAsync"/> pagination is client-side.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> GetCardbacksAsync(CancellationToken cancellationToken = default)
+    {
+        var sources = await GetSourceSettingsAsync(cancellationToken).ConfigureAwait(false);
+
+        var request = new CardbacksRequestDto { SearchSettings = BuildSearchSettings(sources) };
+
+        var response = await _http.PostAsJsonAsync(
+            $"{BaseUrl}/2/cardbacks/",
+            request,
+            cancellationToken).ConfigureAwait(false);
+
+        response.EnsureSuccessStatusCode();
+
+        var payload = await response.Content
+            .ReadFromJsonAsync<CardbacksResponseDto>(cancellationToken)
+            .ConfigureAwait(false);
+
+        return payload?.Cardbacks ?? [];
+    }
+
+    private static SearchSettingsDto BuildSearchSettings(IReadOnlyList<SourceSetting> sources) => new()
+    {
+        SearchTypeSettings = new SearchTypeSettingsDto { FuzzySearch = false, FilterCardbacks = false },
+        SourceSettings = new SourceSettingsDto
+        {
+            Sources = sources.Select(s => new object[] { s.Pk, s.Active }).ToList(),
+        },
+        FilterSettings = DefaultFilterSettings,
+    };
+
+    /// <summary>
+    /// Fetches and caches the "search everywhere" source list once per client instance —
+    /// <see cref="MainViewModel"/> owns one instance for the app session, so this is
+    /// effectively cached for the session without needing a static/singleton.
+    /// </summary>
+    private async Task<IReadOnlyList<SourceSetting>> GetSourceSettingsAsync(CancellationToken cancellationToken)
+    {
+        if (_sourcesCache is { } cached)
+        {
+            return cached;
+        }
+
+        await _sourcesLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (_sourcesCache is { } cachedAfterWait)
+            {
+                return cachedAfterWait;
+            }
+
+            var response = await _http
+                .GetAsync($"{BaseUrl}/2/sources/", cancellationToken)
+                .ConfigureAwait(false);
+
+            response.EnsureSuccessStatusCode();
+
+            var payload = await response.Content
+                .ReadFromJsonAsync<SourcesResponseDto>(cancellationToken)
+                .ConfigureAwait(false);
+
+            var sources = payload?.Results?.Values
+                .Select(s => new SourceSetting(s.Pk, true))
+                .ToList()
+                ?? [];
+
+            _sourcesCache = sources;
+            return sources;
+        }
+        finally
+        {
+            _sourcesLock.Release();
+        }
+    }
+
     public void Dispose()
     {
+        _sourcesLock.Dispose();
         if (_ownsHttp)
         {
             _http.Dispose();
@@ -105,5 +235,75 @@ public sealed class MpcFillApiClient(HttpClient? httpClient = null) : IDisposabl
     {
         [JsonPropertyName("results")]
         public Dictionary<string, MpcCardInfo>? Results { get; init; }
+    }
+
+    private readonly record struct SourceSetting(int Pk, bool Active);
+
+    private sealed record SearchQueryDto
+    {
+        [JsonPropertyName("query")] public string? Query { get; init; }
+        [JsonPropertyName("cardType")] public string CardType { get; init; } = "CARD";
+    }
+
+    private sealed record SearchTypeSettingsDto
+    {
+        [JsonPropertyName("fuzzySearch")] public bool FuzzySearch { get; init; }
+        [JsonPropertyName("filterCardbacks")] public bool FilterCardbacks { get; init; }
+    }
+
+    private sealed record SourceSettingsDto
+    {
+        [JsonPropertyName("sources")] public List<object[]> Sources { get; init; } = [];
+    }
+
+    private sealed record FilterSettingsDto
+    {
+        [JsonPropertyName("minimumDPI")] public int MinimumDpi { get; init; }
+        [JsonPropertyName("maximumDPI")] public int MaximumDpi { get; init; }
+        [JsonPropertyName("maximumSize")] public int MaximumSize { get; init; }
+        [JsonPropertyName("languages")] public List<string> Languages { get; init; } = [];
+        [JsonPropertyName("includesTags")] public List<string> IncludesTags { get; init; } = [];
+        [JsonPropertyName("excludesTags")] public List<string> ExcludesTags { get; init; } = [];
+    }
+
+    private sealed record SearchSettingsDto
+    {
+        [JsonPropertyName("searchTypeSettings")] public SearchTypeSettingsDto SearchTypeSettings { get; init; } = new();
+        [JsonPropertyName("sourceSettings")] public SourceSettingsDto SourceSettings { get; init; } = new();
+        [JsonPropertyName("filterSettings")] public FilterSettingsDto FilterSettings { get; init; } = new();
+    }
+
+    private sealed record EditorSearchRequestDto
+    {
+        [JsonPropertyName("queries")] public List<SearchQueryDto> Queries { get; init; } = [];
+        [JsonPropertyName("searchSettings")] public SearchSettingsDto SearchSettings { get; init; } = new();
+    }
+
+    /// <summary>Keyed by the literal query text, then by card type: {"Lightning Bolt": {"CARD": [ids...]}}.</summary>
+    private sealed record EditorSearchResponseDto
+    {
+        [JsonPropertyName("results")]
+        public Dictionary<string, Dictionary<string, List<string>>>? Results { get; init; }
+    }
+
+    private sealed record CardbacksRequestDto
+    {
+        [JsonPropertyName("searchSettings")] public SearchSettingsDto SearchSettings { get; init; } = new();
+    }
+
+    private sealed record CardbacksResponseDto
+    {
+        [JsonPropertyName("cardbacks")] public List<string>? Cardbacks { get; init; }
+    }
+
+    private sealed record SourceInfoDto
+    {
+        [JsonPropertyName("pk")] public int Pk { get; init; }
+    }
+
+    private sealed record SourcesResponseDto
+    {
+        [JsonPropertyName("results")]
+        public Dictionary<string, SourceInfoDto>? Results { get; init; }
     }
 }
