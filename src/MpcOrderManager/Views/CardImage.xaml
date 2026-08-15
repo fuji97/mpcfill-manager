@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="MpcOrderManager.Views.CardImage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <!--
+        Shared rendering for every place in the app that shows a card face: the main grid, the
+        image/cardback picker dialogs, the calibration tool, the card details dialog, the cardback
+        preview dialog and the cardback conflict dialog. All of them need the exact same MPC
+        print-bleed crop, so this exists to keep that logic (and its scale factors) in one place
+        instead of duplicated across seven near-identical XAML blocks.
+
+        Stretch="Uniform" (fit-and-letterbox), not UniformToFill: WinUI's UniformToFill crop was
+        confirmed (via the "Calibrate image crop…" dev tool, at ScaleX=ScaleY=1.0 i.e. with no
+        CompositeTransform at all) to NOT be reliably centered — that was the actual source of a
+        left/bottom-heavy border, not the crop math below. Uniform always centers the whole image
+        with no cropping, so the CompositeTransform zoom afterwards stays centered.
+
+        ScaleX/ScaleY default to 1.073/1.073, confirmed correct via that same calibration tool
+        against a real source scan (measured ~26-27px print-bleed margin per side on a 587x800
+        scan). They account for BOTH closing Uniform's own letterbox gap (the source's 587:800
+        ratio is wider than the card's 63:88mm ratio) AND cropping the bleed margin, so don't
+        rederive them from the bleed measurement alone without also accounting for the letterbox
+        term — see the fit-scale/content-region derivation from the session that produced this file.
+
+        A plain Border does NOT clip an oversized child to its bounds — CornerRadius only rounds
+        the Border's own background/stroke — so the explicit Clip below is what actually confines
+        the scaled-up image to the tile; without it, overflow bled out asymmetrically depending on
+        whatever sibling layout happened to absorb it.
+
+        CardWidth/CardHeight are used instead of the inherited Width/Height (FrameworkElement
+        already owns those names, and overriding their meaning here would be confusing) — the root
+        Grid is sized from these two instead so the whole control auto-sizes to its content.
+    -->
+    <Grid x:Name="RootGrid" Width="{x:Bind CardWidth, Mode=OneWay}" Height="{x:Bind CardHeight, Mode=OneWay}"
+          Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+          CornerRadius="{x:Bind CardCornerRadius, Mode=OneWay}">
+        <Border CornerRadius="{x:Bind CardCornerRadius, Mode=OneWay}">
+            <Border.Clip>
+                <RectangleGeometry Rect="{x:Bind ClipRect, Mode=OneWay}" />
+            </Border.Clip>
+            <Image Source="{x:Bind ImageSource, Mode=OneWay}" Stretch="Uniform"
+                   Width="{x:Bind CardWidth, Mode=OneWay}" Height="{x:Bind CardHeight, Mode=OneWay}"
+                   HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Image.RenderTransform>
+                    <CompositeTransform ScaleX="1.073" ScaleY="1.073"
+                                         CenterX="{x:Bind CenterX, Mode=OneWay}"
+                                         CenterY="{x:Bind CenterY, Mode=OneWay}" />
+                </Image.RenderTransform>
+            </Image>
+        </Border>
+
+        <ProgressRing IsActive="{x:Bind IsLoading, Mode=OneWay}" Width="{x:Bind SpinnerSize, Mode=OneWay}"
+                      Height="{x:Bind SpinnerSize, Mode=OneWay}"
+                      HorizontalAlignment="Center" VerticalAlignment="Center" />
+
+        <TextBlock Text="image unavailable"
+                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                   Opacity="0.6" FontSize="12"
+                   Visibility="{x:Bind FailedVisibility, Mode=OneWay}" />
+    </Grid>
+</UserControl>

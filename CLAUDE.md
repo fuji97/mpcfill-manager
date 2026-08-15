@@ -158,6 +158,34 @@ Opening a project **replaces** the current working set (unlike Open XML, which m
 whatever is already loaded) — confirmed via a dialog in `MainWindow.xaml.cs` when there are
 unsaved cards on screen already.
 
+### Card face rendering (`Views/CardImage.xaml`)
+
+Every place that shows a card face — the main grid, the image/cardback picker dialogs, the card
+details dialog, the cardback preview dialog, the cardback conflict dialog — uses the shared
+`CardImage` `UserControl` instead of duplicating an `Image`. It exists because getting this right
+took several rounds of visual debugging that would otherwise have to be repeated per call site:
+
+- **`Stretch="Uniform"`, never `UniformToFill`.** WinUI's `UniformToFill` crop was confirmed (via
+  the "Calibrate image crop…" dev tool, at `ScaleX=ScaleY=1.0` i.e. with no transform at all) to
+  **not** be reliably centered — that was the actual cause of a left/bottom-heavy border, not any
+  transform math. `Uniform` always fits-and-centers with no cropping, so a `CompositeTransform`
+  zoom applied afterward stays centered.
+- **MPC source scans carry a print-bleed margin** (measured ~26–27px per side on a 587×800 sample)
+  that needs cropping out to match what mpcfill.com's own frontend shows. `ScaleX="1.073"
+  ScaleY="1.073"` is the confirmed value — do not rederive it from the bleed measurement alone
+  without also accounting for `Uniform`'s own letterbox gap (the source's ~587:800 ratio is wider
+  than the card's real 63:88mm ratio), which the final value already folds in.
+- **A plain `Border` does not clip an oversized child.** `CornerRadius` on `Border` only rounds its
+  own background/stroke, not a child that overflows via `RenderTransform` — an explicit
+  `Border.Clip` (`RectangleGeometry` sized to the tile) is required, or overflow bleeds out
+  asymmetrically depending on whatever sibling layout happens to absorb it.
+- **The control's rounding property is `CardCornerRadius`, not `CornerRadius`.** `UserControl`
+  inherits `Control.CornerRadius`, so binding to the wrong name doesn't fail to build — it silently
+  binds to the unused inherited property (always 0) and the card renders with square corners.
+- `CropCalibrationDialog` is the standing dev tool for re-tuning the scale factor against a live
+  search result if a future source scan needs a different crop; it intentionally does **not** use
+  `CardImage` since its whole purpose is exposing adjustable sliders instead of the fixed value.
+
 ## WinUI 3 constraints in this repo
 
 These are non-obvious and have each already broken the build or the app:

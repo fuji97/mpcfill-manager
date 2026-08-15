@@ -27,21 +27,14 @@
             <ColumnDefinition Width="*" MinWidth="360" />
         </Grid.ColumnDefinitions>
 
-        <!-- Card image. 280x391 keeps the real 63x88mm card ratio (1:1.3968). -->
-        <Grid Grid.Column="0" Width="280" Height="391" VerticalAlignment="Top"
-              Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="12">
-            <Border CornerRadius="12">
-                <Image Source="{x:Bind Face.Image, Mode=OneWay}" Stretch="UniformToFill" />
-            </Border>
-
-            <ProgressRing IsActive="{x:Bind Face.IsLoading, Mode=OneWay}" Width="36" Height="36"
-                          HorizontalAlignment="Center" VerticalAlignment="Center" />
-
-            <TextBlock Text="image unavailable"
-                       HorizontalAlignment="Center" VerticalAlignment="Center"
-                       Opacity="0.6" FontSize="13"
-                       Visibility="{x:Bind Face.FailedVisibility, Mode=OneWay}" />
-        </Grid>
+        <!-- Card image. 280x391 keeps the real 63x88mm card ratio (1:1.3968). CardImage is the
+             shared control for every card face rendered anywhere in the app — see
+             Views/CardImage.xaml for the crop/clip logic. -->
+        <local:CardImage Grid.Column="0" CardWidth="280" CardHeight="391" CardCornerRadius="12"
+                          VerticalAlignment="Top"
+                          ImageSource="{x:Bind Face.Image, Mode=OneWay}"
+                          IsLoading="{x:Bind Face.IsLoading, Mode=OneWay}"
+                          IsFailed="{x:Bind Face.ImageFailed, Mode=OneWay}" />
 
         <!-- Metadata. Label/value rows on alternating backgrounds, matching mpcfill.com's own dialog. -->
         <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" MaxHeight="440">
