@@ -132,16 +132,16 @@
             <ListView.ItemTemplate>
                 <DataTemplate x:DataType="vm:CardGroupViewModel">
                     <!--
-                        The Expander is content-sized (Left/Left) rather than stretched, so a group
-                        with few cards wraps into a compact block instead of spreading a near-empty
-                        GridView across the whole window; HorizontalContentAlignment="Center" on the
-                        ListViewItem style above then centres that block within the leftover window
-                        space. GridView.MaxWidth caps wrapping at 5 tiles per row (204px each,
-                        including the item container's 4px right margin) so large groups still wrap
-                        into a grid instead of forming one giant row.
+                        The Expander has a fixed Width (matching the inner GridView's MaxWidth) so
+                        every group's header renders at identical width regardless of card count or
+                        expanded/collapsed state; HorizontalContentAlignment="Center" on the
+                        ListViewItem style above then centres that fixed-width block within the
+                        leftover window space. GridView.MaxWidth caps wrapping at 5 tiles per row
+                        (204px each, including the item container's 4px right margin) so large
+                        groups still wrap into a grid instead of forming one giant row.
                     -->
                     <Expander HorizontalAlignment="Left" HorizontalContentAlignment="Left"
-                              MinWidth="320"
+                              Width="1032"
                               IsExpanded="{x:Bind IsExpanded, Mode=TwoWay}">
                         <Expander.Header>
                             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
@@ -156,6 +156,12 @@
                                         Tapped="OnAddCardToGroupTapped"
                                         ToolTipService.ToolTip="Add a card to this group">
                                     <FontIcon Glyph="&#xE710;" FontSize="13" />
+                                </Button>
+                                <Button Width="28" Height="28" Padding="0" CornerRadius="14"
+                                        Background="Transparent" BorderThickness="0"
+                                        Tapped="OnRenameGroupTapped"
+                                        ToolTipService.ToolTip="Rename this group">
+                                    <FontIcon Glyph="&#xE70F;" FontSize="13" />
                                 </Button>
                                 <Button Width="28" Height="28" Padding="0" CornerRadius="14"
                                         Background="Transparent" BorderThickness="0"
