@@ -81,6 +81,31 @@ handlers in `MainWindow.xaml.cs` still operate on the real `CardSlotViewModel` i
 `CardGrid.SelectedItems`, so deleting while filtered removes from `Cards` correctly. Adding a new
 way to mutate `Cards` means checking whether `DisplayedCards` needs an explicit refresh too.
 
+### Groups are derived, except when they're not
+
+`MainViewModel.GroupedCards` is normally just `Cards` grouped by `CardSlotViewModel.SourceFile` —
+there is no independent "group" entity, so a group with zero cards would vanish on the next
+`RebuildGroups()`. The "New group…" toolbar button and the per-header add/delete buttons
+(`MainWindow.xaml`'s `Expander.Header`) need groups the user creates on purpose to survive being
+empty, so `MainViewModel` tracks their source-file names separately in `_explicitGroups` and
+`RebuildGroups()` re-adds an empty `CardGroupViewModel` for each one not already covered by actual
+cards. `EmptyStateVisibility` checks `GroupedCards.Count` (not just `HasCards`) for the same
+reason — otherwise the "No cards loaded" placeholder would render behind an empty explicit group,
+since both occupy `Grid.Row="2"`.
+
+An explicit group's name is deliberately **not** added to `LoadedFiles`/`order.SourceFiles` —
+that list is provenance for XML files actually opened, used only for the "Loaded N cards from M
+file(s)" status text and `.mpcproj`'s `<sourceFiles>`, and a created-not-loaded group isn't one.
+
+Adding a card via a group's `+` button reuses `ImageSearchDialog` with `seedQuery: null`, same
+dialog "Update image…" uses — an empty query just skips the auto-search on open; the user types
+their own.
+
+The `Expander` in `MainWindow.xaml` is content-sized (`HorizontalAlignment="Left"`, see the
+"central design decision" note above it) so a collapsed or empty group's header used to shrink to
+just its text width, looking visually broken next to populated groups. `Expander MinWidth="320"`
+fixes that floor.
+
 ### mpcfill.com integration
 
 Image URLs are derivable from the Google Drive id, so the grid renders with **no API call**:
