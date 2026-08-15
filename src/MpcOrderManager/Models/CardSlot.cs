@@ -16,8 +16,12 @@ public sealed class CardSlot
     public string? BackName { get; set; }
     public string? BackQuery { get; set; }
 
-    /// <summary>File this slot was loaded from, shown as a badge in the grid.</summary>
-    public string SourceFile { get; init; } = string.Empty;
+    /// <summary>
+    /// Group this slot belongs to — the file it was loaded from, or a user-chosen name for a
+    /// manually created group. Mutable (not init-only) so <see cref="MainViewModel"/> can rename a
+    /// group by rewriting it on every slot in that group; see RenameGroup.
+    /// </summary>
+    public string SourceFile { get; set; } = string.Empty;
 
     /// <summary>
     /// Absolute path to a user-supplied image replacing the front face, or null when the

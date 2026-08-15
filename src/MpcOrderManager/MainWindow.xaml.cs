@@ -383,6 +383,36 @@ public sealed partial class MainWindow : Window
         ViewModel.AddCardToGroup(sourceFile, selectedId, name: null, query: null);
     }
 
+    private async void OnRenameGroupTapped(object sender, TappedRoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (GroupFor(sender) is not { } group)
+        {
+            return;
+        }
+
+        var nameBox = new TextBox { PlaceholderText = "Group name", Text = group.SourceFile };
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Content.XamlRoot,
+            Title = "Rename group",
+            Content = nameBox,
+            PrimaryButtonText = "Rename",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        if (!ViewModel.RenameGroup(group.SourceFile, nameBox.Text))
+        {
+            ViewModel.Status = "Enter a group name that isn't already in use.";
+        }
+    }
+
     private async void OnDeleteGroupTapped(object sender, TappedRoutedEventArgs e)
     {
         e.Handled = true;
