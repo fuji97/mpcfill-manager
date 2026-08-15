@@ -131,6 +131,99 @@ public class MpcFillApiClientTests
     }
 
     [Fact]
+    public async Task SearchAsync_WithFilters_ForwardsEveryFilterField()
+    {
+        var handler = new FakeHandler();
+        handler.Respond = req => req.RequestUri!.AbsolutePath switch
+        {
+            "/2/sources/" => SourcesResponse(),
+            "/2/editorSearch/" => Json(new
+            {
+                results = new Dictionary<string, Dictionary<string, List<string>>>
+                {
+                    ["Goblin"] = new() { ["TOKEN"] = ["tok1"] },
+                },
+            }),
+            _ => throw new InvalidOperationException($"Unexpected request: {req.RequestUri}"),
+        };
+
+        var filters = new SearchFilters
+        {
+            CardType = "TOKEN",
+            MinimumDpi = 300,
+            MaximumDpi = 600,
+            MaximumSize = 10,
+            Languages = ["DE"],
+            IncludesTags = ["extended"],
+            ExcludesTags = ["nsfw"],
+            FuzzySearch = true,
+            FilterCardbacks = true,
+            ActiveSourcePks = [1],
+        };
+
+        using var client = MakeClient(handler);
+        var result = await client.SearchAsync("Goblin", "TOKEN", filters);
+
+        Assert.Equal(["tok1"], result);
+
+        var searchRequest = handler.Requests.Single(r => r.Path == "/2/editorSearch/");
+        using var doc = JsonDocument.Parse(searchRequest.Body!);
+        var settings = doc.RootElement.GetProperty("searchSettings");
+
+        var filterSettings = settings.GetProperty("filterSettings");
+        Assert.Equal(300, filterSettings.GetProperty("minimumDPI").GetInt32());
+        Assert.Equal(600, filterSettings.GetProperty("maximumDPI").GetInt32());
+        Assert.Equal(10, filterSettings.GetProperty("maximumSize").GetInt32());
+        Assert.Equal("DE", filterSettings.GetProperty("languages")[0].GetString());
+        Assert.Equal("extended", filterSettings.GetProperty("includesTags")[0].GetString());
+        Assert.Equal("nsfw", filterSettings.GetProperty("excludesTags")[0].GetString());
+
+        var typeSettings = settings.GetProperty("searchTypeSettings");
+        Assert.True(typeSettings.GetProperty("fuzzySearch").GetBoolean());
+        Assert.True(typeSettings.GetProperty("filterCardbacks").GetBoolean());
+
+        // Only pk 1 should be active; pk 2 must still be present but marked inactive.
+        var sources = settings.GetProperty("sourceSettings").GetProperty("sources");
+        Assert.Equal(2, sources.GetArrayLength());
+        var activeFlags = sources.EnumerateArray()
+            .ToDictionary(s => s[0].GetInt32(), s => s[1].GetBoolean());
+        Assert.True(activeFlags[1]);
+        Assert.False(activeFlags[2]);
+    }
+
+    [Fact]
+    public async Task GetSourcesAsync_ReturnsNameAndSourceType()
+    {
+        var handler = new FakeHandler { Respond = req => req.RequestUri!.AbsolutePath switch
+        {
+            "/2/sources/" => SourcesResponse(),
+            _ => throw new InvalidOperationException($"Unexpected request: {req.RequestUri}"),
+        }};
+
+        using var client = MakeClient(handler);
+        var sources = await client.GetSourcesAsync();
+
+        Assert.Equal(2, sources.Count);
+        Assert.Contains(sources, s => s.Pk == 1 && s.Name == "A" && s.SourceType == "Google Drive");
+        Assert.Contains(sources, s => s.Pk == 2 && s.Name == "B" && s.SourceType == "Google Drive");
+    }
+
+    [Fact]
+    public async Task GetTagsAsync_UnrecognisedEndpoint_ReturnsEmptyInsteadOfThrowing()
+    {
+        var handler = new FakeHandler { Respond = req => req.RequestUri!.AbsolutePath switch
+        {
+            "/2/tags/" => new HttpResponseMessage(HttpStatusCode.NotFound),
+            _ => throw new InvalidOperationException($"Unexpected request: {req.RequestUri}"),
+        }};
+
+        using var client = MakeClient(handler);
+        var tags = await client.GetTagsAsync();
+
+        Assert.Empty(tags);
+    }
+
+    [Fact]
     public async Task SourceSettings_IsFetchedOnceAndCached()
     {
         var handler = new FakeHandler();

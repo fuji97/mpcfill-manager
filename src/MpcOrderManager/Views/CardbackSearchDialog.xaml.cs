@@ -207,26 +207,26 @@ public sealed partial class CardbackSearchDialog : ContentDialog
         _state.CanGoPrevious = _pageIndex > 0;
         _state.CanGoNext = _pageIndex < PageCount - 1;
 
-        foreach (var tile in tiles)
+        // ImageCache self-throttles to 8 concurrent downloads and dedupes in-flight requests, so
+        // it's safe to fire every tile on the page at once instead of awaiting them one at a time.
+        var loads = tiles.Select(tile => LoadTileAsync(tile, token));
+        await Task.WhenAll(loads).ConfigureAwait(true);
+    }
+
+    private async Task LoadTileAsync(PickerTile tile, CancellationToken token)
+    {
+        var path = await _cache.GetThumbnailAsync(tile.DriveId, token).ConfigureAwait(true);
+        if (token.IsCancellationRequested)
         {
-            if (token.IsCancellationRequested)
-            {
-                return;
-            }
-
-            var path = await _cache.GetThumbnailAsync(tile.DriveId, token).ConfigureAwait(true);
-            if (token.IsCancellationRequested)
-            {
-                return;
-            }
-
-            if (path is not null)
-            {
-                tile.Image = new BitmapImage { DecodePixelWidth = 300, UriSource = new Uri(path) };
-            }
-
-            tile.IsLoading = false;
+            return;
         }
+
+        if (path is not null)
+        {
+            tile.Image = new BitmapImage { DecodePixelWidth = 300, UriSource = new Uri(path) };
+        }
+
+        tile.IsLoading = false;
     }
 
     /// <summary>

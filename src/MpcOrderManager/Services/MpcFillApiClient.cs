@@ -22,6 +22,32 @@ public sealed record CardLookupResult(
     IReadOnlyDictionary<string, MpcCardInfo> Found,
     IReadOnlyList<string> Missing);
 
+/// <summary>One card source (contributor) as returned by <c>/2/sources/</c>.</summary>
+public sealed record SourceOption(int Pk, string Name, string? SourceType);
+
+/// <summary>
+/// Every knob <c>/2/editorSearch/</c> and <c>/2/cardbacks/</c> accept besides the query text
+/// itself. See docs/mpcfill-api-research.md for the request shape this maps onto.
+/// </summary>
+public sealed record SearchFilters
+{
+    /// <summary>Matches mpcfill.com's own frontend defaults (constants.ts).</summary>
+    public static readonly SearchFilters Default = new();
+
+    public string CardType { get; init; } = "CARD";
+    public int MinimumDpi { get; init; } = 0;
+    public int MaximumDpi { get; init; } = 1500;
+    public int MaximumSize { get; init; } = 30;
+    public IReadOnlyList<string> Languages { get; init; } = [];
+    public IReadOnlyList<string> IncludesTags { get; init; } = [];
+    public IReadOnlyList<string> ExcludesTags { get; init; } = [];
+    public bool FuzzySearch { get; init; }
+    public bool FilterCardbacks { get; init; }
+
+    /// <summary>Null means "every known source is active" (today's behavior).</summary>
+    public IReadOnlyList<int>? ActiveSourcePks { get; init; }
+}
+
 /// <summary>
 /// Client for the mpcfill.com card API (reverse-engineered from the /explore page).
 ///
@@ -39,19 +65,11 @@ public sealed class MpcFillApiClient(HttpClient? httpClient = null) : IDisposabl
     private readonly HttpClient _http = httpClient ?? new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
     private readonly bool _ownsHttp = httpClient is null;
 
-    private IReadOnlyList<SourceSetting>? _sourcesCache;
+    private IReadOnlyList<SourceOption>? _sourcesCache;
     private readonly SemaphoreSlim _sourcesLock = new(1, 1);
 
-    /// <summary>Fixed filter defaults matching mpcfill.com's own frontend (see docs/mpcfill-api-research.md).</summary>
-    private static readonly FilterSettingsDto DefaultFilterSettings = new()
-    {
-        MinimumDpi = 0,
-        MaximumDpi = 1500,
-        MaximumSize = 30,
-        Languages = [],
-        IncludesTags = [],
-        ExcludesTags = [],
-    };
+    private IReadOnlyList<string>? _tagsCache;
+    private readonly SemaphoreSlim _tagsLock = new(1, 1);
 
     public static string SmallThumbnailUrl(string driveId) =>
         $"https://drive.google.com/thumbnail?sz=w400-h400&id={driveId}";
@@ -115,14 +133,16 @@ public sealed class MpcFillApiClient(HttpClient? httpClient = null) : IDisposabl
     public async Task<IReadOnlyList<string>> SearchAsync(
         string query,
         string cardType = "CARD",
+        SearchFilters? filters = null,
         CancellationToken cancellationToken = default)
     {
-        var sources = await GetSourceSettingsAsync(cancellationToken).ConfigureAwait(false);
+        filters ??= SearchFilters.Default;
+        var sources = await GetSourcesAsync(cancellationToken).ConfigureAwait(false);
 
         var request = new EditorSearchRequestDto
         {
             Queries = [new SearchQueryDto { Query = query, CardType = cardType }],
-            SearchSettings = BuildSearchSettings(sources),
+            SearchSettings = BuildSearchSettings(sources, filters),
         };
 
         var response = await _http.PostAsJsonAsync(
@@ -148,11 +168,14 @@ public sealed class MpcFillApiClient(HttpClient? httpClient = null) : IDisposabl
     /// Returns every cardback id in mpcfill.com's catalogue. There is no query parameter —
     /// this is the full list, same as <see cref="SearchAsync"/> pagination is client-side.
     /// </summary>
-    public async Task<IReadOnlyList<string>> GetCardbacksAsync(CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<string>> GetCardbacksAsync(
+        SearchFilters? filters = null,
+        CancellationToken cancellationToken = default)
     {
-        var sources = await GetSourceSettingsAsync(cancellationToken).ConfigureAwait(false);
+        filters ??= SearchFilters.Default;
+        var sources = await GetSourcesAsync(cancellationToken).ConfigureAwait(false);
 
-        var request = new CardbacksRequestDto { SearchSettings = BuildSearchSettings(sources) };
+        var request = new CardbacksRequestDto { SearchSettings = BuildSearchSettings(sources, filters) };
 
         var response = await _http.PostAsJsonAsync(
             $"{BaseUrl}/2/cardbacks/",
@@ -168,22 +191,43 @@ public sealed class MpcFillApiClient(HttpClient? httpClient = null) : IDisposabl
         return payload?.Cardbacks ?? [];
     }
 
-    private static SearchSettingsDto BuildSearchSettings(IReadOnlyList<SourceSetting> sources) => new()
+    private static SearchSettingsDto BuildSearchSettings(IReadOnlyList<SourceOption> sources, SearchFilters filters)
     {
-        SearchTypeSettings = new SearchTypeSettingsDto { FuzzySearch = false, FilterCardbacks = false },
-        SourceSettings = new SourceSettingsDto
+        var activePks = filters.ActiveSourcePks is { } pks ? new HashSet<int>(pks) : null;
+
+        return new SearchSettingsDto
         {
-            Sources = sources.Select(s => new object[] { s.Pk, s.Active }).ToList(),
-        },
-        FilterSettings = DefaultFilterSettings,
-    };
+            SearchTypeSettings = new SearchTypeSettingsDto
+            {
+                FuzzySearch = filters.FuzzySearch,
+                FilterCardbacks = filters.FilterCardbacks,
+            },
+            SourceSettings = new SourceSettingsDto
+            {
+                Sources = sources
+                    .Select(s => new object[] { s.Pk, activePks is null || activePks.Contains(s.Pk) })
+                    .ToList(),
+            },
+            FilterSettings = new FilterSettingsDto
+            {
+                MinimumDpi = filters.MinimumDpi,
+                MaximumDpi = filters.MaximumDpi,
+                MaximumSize = filters.MaximumSize,
+                Languages = filters.Languages.ToList(),
+                IncludesTags = filters.IncludesTags.ToList(),
+                ExcludesTags = filters.ExcludesTags.ToList(),
+            },
+        };
+    }
 
     /// <summary>
-    /// Fetches and caches the "search everywhere" source list once per client instance —
+    /// Fetches and caches the full source (contributor) list once per client instance —
     /// <see cref="MainViewModel"/> owns one instance for the app session, so this is
-    /// effectively cached for the session without needing a static/singleton.
+    /// effectively cached for the session without needing a static/singleton. Exposed publicly
+    /// so the search dialog can populate a source picker from the same cached list used to
+    /// build search requests.
     /// </summary>
-    private async Task<IReadOnlyList<SourceSetting>> GetSourceSettingsAsync(CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<SourceOption>> GetSourcesAsync(CancellationToken cancellationToken = default)
     {
         if (_sourcesCache is { } cached)
         {
@@ -209,7 +253,7 @@ public sealed class MpcFillApiClient(HttpClient? httpClient = null) : IDisposabl
                 .ConfigureAwait(false);
 
             var sources = payload?.Results?.Values
-                .Select(s => new SourceSetting(s.Pk, true))
+                .Select(s => new SourceOption(s.Pk, s.Name ?? s.Key ?? $"Source {s.Pk}", s.SourceType))
                 .ToList()
                 ?? [];
 
@@ -222,9 +266,62 @@ public sealed class MpcFillApiClient(HttpClient? httpClient = null) : IDisposabl
         }
     }
 
+    /// <summary>
+    /// Fetches and caches the full tag catalogue once per client instance, for the search
+    /// dialog's include/exclude tag pickers. Not covered by docs/mpcfill-api-research.md (only
+    /// <c>/2/editorSearch/</c>, <c>/2/cards/</c>, <c>/2/sources/</c> and <c>/2/cardbacks/</c> were
+    /// verified there), so a response shape mismatch is treated as "no tags available" rather
+    /// than surfaced as an error — tag filtering degrades to empty/disabled instead of breaking
+    /// the rest of the search dialog.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> GetTagsAsync(CancellationToken cancellationToken = default)
+    {
+        if (_tagsCache is { } cached)
+        {
+            return cached;
+        }
+
+        await _tagsLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (_tagsCache is { } cachedAfterWait)
+            {
+                return cachedAfterWait;
+            }
+
+            IReadOnlyList<string> tags;
+            try
+            {
+                var response = await _http
+                    .GetAsync($"{BaseUrl}/2/tags/", cancellationToken)
+                    .ConfigureAwait(false);
+
+                response.EnsureSuccessStatusCode();
+
+                var payload = await response.Content
+                    .ReadFromJsonAsync<TagsResponseDto>(cancellationToken)
+                    .ConfigureAwait(false);
+
+                tags = payload?.Results ?? [];
+            }
+            catch (Exception) when (cancellationToken.IsCancellationRequested is false)
+            {
+                tags = [];
+            }
+
+            _tagsCache = tags;
+            return tags;
+        }
+        finally
+        {
+            _tagsLock.Release();
+        }
+    }
+
     public void Dispose()
     {
         _sourcesLock.Dispose();
+        _tagsLock.Dispose();
         if (_ownsHttp)
         {
             _http.Dispose();
@@ -236,8 +333,6 @@ public sealed class MpcFillApiClient(HttpClient? httpClient = null) : IDisposabl
         [JsonPropertyName("results")]
         public Dictionary<string, MpcCardInfo>? Results { get; init; }
     }
-
-    private readonly record struct SourceSetting(int Pk, bool Active);
 
     private sealed record SearchQueryDto
     {
@@ -299,11 +394,20 @@ public sealed class MpcFillApiClient(HttpClient? httpClient = null) : IDisposabl
     private sealed record SourceInfoDto
     {
         [JsonPropertyName("pk")] public int Pk { get; init; }
+        [JsonPropertyName("key")] public string? Key { get; init; }
+        [JsonPropertyName("name")] public string? Name { get; init; }
+        [JsonPropertyName("sourceType")] public string? SourceType { get; init; }
     }
 
     private sealed record SourcesResponseDto
     {
         [JsonPropertyName("results")]
         public Dictionary<string, SourceInfoDto>? Results { get; init; }
+    }
+
+    private sealed record TagsResponseDto
+    {
+        [JsonPropertyName("results")]
+        public List<string>? Results { get; init; }
     }
 }

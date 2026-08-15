@@ -146,6 +146,42 @@ truncated image that later runs treat as cached. It keeps two separate caches: `
 for grid tiles) and `full/` (`GetFullImageAsync`, print resolution). **Package export must use the
 `full/` one** — thumbnails are far too small to print.
 
+### Search filters (`ImageSearchDialog`) and the mpcfill.com filter API
+
+`MpcFillApiClient.SearchAsync`/`GetCardbacksAsync` accept an optional `SearchFilters` record —
+card type, DPI range, max file size, language, include/exclude tags, fuzzy search, and which
+sources are active. Every field maps 1:1 onto the real `/2/editorSearch/` request shape documented
+in `docs/mpcfill-api-research.md`; omitting `filters` (or passing `null`) falls back to
+`SearchFilters.Default`, which reproduces the old hardcoded behavior (search everywhere, DPI
+0–1500, 30 MB cap, no language/tag restriction) — this is what keeps `CropCalibrationDialog`'s
+existing no-filters call compiling and behaving unchanged.
+
+`MainViewModel.CurrentSearchFilters` persists the last filters used **for the app session only**
+(reset on restart, never written to disk) so reopening `ImageSearchDialog` mid-session restores
+them; `ImageSearchDialog.SeedFiltersFromViewModel()` reads it on construction and
+`BuildFiltersFromControls()` writes back to it on every search.
+
+Sources and tags are populated from `MpcFillApiClient.GetSourcesAsync`/`GetTagsAsync`, both cached
+for the client's lifetime the same way the old private source-only cache worked — `SourceInfoDto`
+now also captures `name`/`key`/`sourceType` (previously discarded, keeping only `pk`) so the
+Sources flyout has display names to show. **`/2/tags/` is unverified** against a live request
+(not covered by `docs/mpcfill-api-research.md`, unlike the other four endpoints); `GetTagsAsync`
+treats any fetch/parse failure as "no tags," not an error, so a wrong response shape degrades the
+tag pickers to empty rather than breaking the rest of the dialog.
+
+The DPI range control is `CommunityToolkit.WinUI.Controls.RangeSelector` (package
+`CommunityToolkit.WinUI.Controls.RangeSelector`, xmlns `using:CommunityToolkit.WinUI.Controls`) —
+WinUI 3 has no built-in dual-thumb slider. Its properties are `RangeStart`/`RangeEnd` (the
+user-selected sub-range), not `Minimum`/`Maximum` (the slider's absolute bounds, fixed 0–1500
+here); the change event is `ValueChanged` with `RangeChangedEventArgs`. Include/exclude tags reuse
+the same checkbox-flyout pattern as the Sources picker (`TagCheckItem`, mirroring
+`SourceCheckItem`) rather than free-text entry, so both stay validated against the real tag list.
+
+Thumbnail loading in `ImageSearchDialog`/`CardbackSearchDialog` fires every tile on a page
+concurrently (`Task.WhenAll`) instead of awaiting one at a time — `ImageCache` already
+self-throttles to 8 concurrent downloads and dedupes in-flight requests per id (see below), so the
+sequential `await` in the loop was a pure serialization bug, not a necessary safeguard.
+
 ### Package export and the desktop tool's image lookup
 
 `OrderPackageExporter` writes `order.xml` + a `cards/` folder that the mpc-autofill *desktop tool*
