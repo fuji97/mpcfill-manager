@@ -58,6 +58,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private readonly Dictionary<string, CardGroupViewModel> _groupsBySourceFile = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// Source-file names for groups the user created explicitly (via <see cref="CreateGroup"/>)
+    /// rather than by loading an XML. Kept separately from <see cref="_groupsBySourceFile"/>
+    /// because <see cref="RebuildGroups"/> otherwise drops any group with zero cards in it — an
+    /// explicit group must survive being empty until the user deletes it.
+    /// </summary>
+    private readonly HashSet<string> _explicitGroups = new(StringComparer.Ordinal);
+
     /// <summary>Shared with previews outside the grid so they hit the same on-disk thumbnails.</summary>
     public ImageCache ImageCache => _imageCache;
 
@@ -119,7 +127,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     // root of a Window (a Window is not a FrameworkElement).
     public Visibility MissingVisibility => HasMissing ? Visibility.Visible : Visibility.Collapsed;
 
-    public Visibility EmptyStateVisibility => HasCards ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility EmptyStateVisibility =>
+        HasCards || GroupedCards.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
 
     /// <summary>
     /// Loads orders and merges them. When the files disagree on the global cardback the
@@ -255,6 +264,54 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         Reindex();
         Status = $"{Quantity} card(s) remaining.";
+    }
+
+    /// <summary>
+    /// Creates a new, initially empty group — the same unit of organisation as loading an XML
+    /// file, just with no cards in it yet. Returns false if <paramref name="name"/> is blank or
+    /// already in use by another group.
+    /// </summary>
+    public bool CreateGroup(string name)
+    {
+        name = name.Trim();
+        if (name.Length == 0 || _groupsBySourceFile.ContainsKey(name) || _explicitGroups.Contains(name))
+        {
+            return false;
+        }
+
+        _explicitGroups.Add(name);
+        RebuildGroups();
+        Status = $"Created group \"{name}\".";
+        return true;
+    }
+
+    /// <summary>Removes every card in the group and, if it was created via <see cref="CreateGroup"/>, the group itself.</summary>
+    public void DeleteGroup(string sourceFile)
+    {
+        var toRemove = Cards.Where(c => c.SourceFile == sourceFile).ToList();
+        foreach (var card in toRemove)
+        {
+            card.CancelLoad();
+            Cards.Remove(card);
+        }
+
+        _explicitGroups.Remove(sourceFile);
+        LoadedFiles.Remove(sourceFile);
+
+        Reindex();
+        RebuildGroups();
+        Status = $"Removed group \"{sourceFile}\" ({toRemove.Count} card(s)).";
+    }
+
+    /// <summary>Appends one new slot to the given group, picking a Drive image via <paramref name="driveId"/>.</summary>
+    public void AddCardToGroup(string sourceFile, string driveId, string? name, string? query)
+    {
+        var slot = new CardSlot { FrontId = driveId, FrontName = name ?? driveId, FrontQuery = query, SourceFile = sourceFile };
+        Cards.Add(new CardSlotViewModel(slot, Cards.Count, _imageCache, _dispatcher));
+
+        Reindex();
+        Status = $"Added a card to \"{sourceFile}\".";
+        _ = ValidateAgainstApiAsync();
     }
 
     /// <summary>
@@ -418,28 +475,41 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         foreach (var group in groups)
         {
             seen.Add(group.Key);
-
-            if (!_groupsBySourceFile.TryGetValue(group.Key, out var groupVm))
-            {
-                groupVm = new CardGroupViewModel(group.Key);
-                _groupsBySourceFile[group.Key] = groupVm;
-            }
-
-            groupVm.Cards.Clear();
-            foreach (var card in group.Items)
-            {
-                groupVm.Cards.Add(card);
-            }
-
-            GroupedCards.Add(groupVm);
+            GroupedCards.Add(GetOrCreateGroupVm(group.Key, group.Items));
         }
 
-        // Drop groups for source files no longer present, so IsExpanded state doesn't pile up
-        // forever across a long session of loading/deleting different files.
+        // Explicit groups (created via CreateGroup) survive having zero cards; everything else
+        // is dropped once its last card is gone so IsExpanded state doesn't pile up forever
+        // across a long session of loading/deleting different files.
+        foreach (var explicitKey in _explicitGroups.Where(k => !seen.Contains(k)))
+        {
+            seen.Add(explicitKey);
+            GroupedCards.Add(GetOrCreateGroupVm(explicitKey, []));
+        }
+
         foreach (var staleKey in _groupsBySourceFile.Keys.Where(k => !seen.Contains(k)).ToList())
         {
             _groupsBySourceFile.Remove(staleKey);
         }
+
+        OnPropertyChanged(nameof(EmptyStateVisibility));
+    }
+
+    private CardGroupViewModel GetOrCreateGroupVm(string sourceFile, IReadOnlyList<CardSlotViewModel> items)
+    {
+        if (!_groupsBySourceFile.TryGetValue(sourceFile, out var groupVm))
+        {
+            groupVm = new CardGroupViewModel(sourceFile);
+            _groupsBySourceFile[sourceFile] = groupVm;
+        }
+
+        groupVm.Cards.Clear();
+        foreach (var card in items)
+        {
+            groupVm.Cards.Add(card);
+        }
+
+        return groupVm;
     }
 
     partial void OnShowOnlyCustomBacksChanged(bool value) => RefreshDisplayedCards();
