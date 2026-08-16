@@ -5,7 +5,8 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="Calibrate image crop"
     PrimaryButtonText="Close"
-    DefaultButton="Primary">
+    DefaultButton="Primary"
+    CornerRadius="8">
 
     <ContentDialog.Resources>
         <x:Double x:Key="ContentDialogMaxWidth">900</x:Double>

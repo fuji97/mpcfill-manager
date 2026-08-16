@@ -141,6 +141,7 @@
                         groups still wrap into a grid instead of forming one giant row.
                     -->
                     <Expander HorizontalAlignment="Left" HorizontalContentAlignment="Left"
+                              VerticalContentAlignment="Center"
                               Width="1032"
                               IsExpanded="{x:Bind IsExpanded, Mode=TwoWay}">
                         <Expander.Header>

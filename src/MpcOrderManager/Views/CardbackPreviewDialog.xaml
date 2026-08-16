@@ -6,7 +6,8 @@
     xmlns:views="using:MpcOrderManager.Views"
     Title="Card back"
     CloseButtonText="Close"
-    DefaultButton="Close">
+    DefaultButton="Close"
+    CornerRadius="8">
 
     <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="560">
         <StackPanel Spacing="12">
