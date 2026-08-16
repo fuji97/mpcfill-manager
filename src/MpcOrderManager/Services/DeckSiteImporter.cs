@@ -24,23 +24,11 @@ public sealed record DeckImportResult(string SiteName, string DeckText);
 /// search), just implemented directly against each site's own public export/API endpoint instead
 /// of a backend scraping service, since mpcfill.com's live API has no equivalent endpoint.
 ///
-/// Moxfield is deliberately unsupported: its `/v2/decks/all/{id}` API requires a private,
-/// Moxfield-issued User-Agent granted only after manually emailing their support for per-tool
-/// approval (see github.com/chilli-axe/mpc-autofill/issues/265) — there is no self-service key,
-/// and no unauthenticated export/embedded-data alternative was found. Detected explicitly so the
-/// dialog can surface that as a clear message rather than a generic "unrecognised URL" failure.
+/// Moxfield's public v3 endpoint returns its card lists under `boards`; commanders and mainboard
+/// cards are imported, while sideboard and maybeboard cards are deliberately ignored.
 /// </summary>
 public static partial class DeckSiteImporter
 {
-    /// <summary>
-    /// Environment variable name for a Moxfield-issued User-Agent, once one has been obtained by
-    /// emailing support@moxfield.com and been approved for this app (see the type-level remarks —
-    /// there is no self-service key, and Moxfield actively blocks unapproved requests with 403s
-    /// even on its plain deck page, not just the API). Set this variable and Moxfield import
-    /// starts working with no further code changes needed.
-    /// </summary>
-    public const string MoxfieldUserAgentEnvironmentVariable = "MPCFILL_MOXFIELD_USER_AGENT";
-
     [GeneratedRegex(@"archidekt\.com/decks/([^/?#]+)", RegexOptions.IgnoreCase)]
     private static partial Regex ArchidektPattern();
 
@@ -108,9 +96,7 @@ public static partial class DeckSiteImporter
     };
 
     /// <summary>
-    /// Fetches and normalizes a deck to plain "quantity name" lines. Throws
-    /// <see cref="NotSupportedException"/> for <see cref="DeckSite.Moxfield"/> — see the type-level
-    /// remarks for why that site can't be supported without a manually-approved credential.
+    /// Fetches and normalizes a deck to plain "quantity name" lines.
     /// </summary>
     public static async Task<DeckImportResult> FetchAsync(
         HttpClient http, DeckSiteMatch match, CancellationToken cancellationToken = default)
@@ -128,19 +114,8 @@ public static partial class DeckSiteImporter
 
     private static async Task<string> FetchMoxfieldAsync(HttpClient http, string deckId, CancellationToken ct)
     {
-        var userAgent = Environment.GetEnvironmentVariable(MoxfieldUserAgentEnvironmentVariable);
-        if (string.IsNullOrWhiteSpace(userAgent))
-        {
-            throw new NotSupportedException(
-                "Moxfield isn't supported yet — its deck API requires a private access token that "
-                + "Moxfield only grants after manually emailing support@moxfield.com for approval, "
-                + "with no self-service option. Once you have one, set the "
-                + $"{MoxfieldUserAgentEnvironmentVariable} environment variable to it. Until then, "
-                + "export the deck as text from Moxfield yourself and paste it into Text import.");
-        }
-
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.moxfield.com/v2/decks/all/{deckId}");
-        request.Headers.UserAgent.ParseAdd(userAgent);
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api2.moxfield.com/v3/decks/all/{deckId}");
+        request.Headers.Accept.ParseAdd("application/json");
 
         using var response = await http.SendAsync(request, ct).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
@@ -149,24 +124,61 @@ public static partial class DeckSiteImporter
         using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);
 
         var lines = new List<string>();
-        if (doc.RootElement.TryGetProperty("mainboard", out var mainboard))
+        if (doc.RootElement.TryGetProperty("boards", out var boards))
         {
-            foreach (var entry in mainboard.EnumerateObject())
-            {
-                var quantity = entry.Value.TryGetProperty("quantity", out var q) ? q.GetInt32() : 1;
-                var name = entry.Value.TryGetProperty("card", out var card)
-                    && card.TryGetProperty("name", out var n)
-                    ? n.GetString()
-                    : entry.Name;
-
-                if (!string.IsNullOrWhiteSpace(name))
-                {
-                    lines.Add($"{quantity}x {name}");
-                }
-            }
+            AddMoxfieldBoard(boards, "commanders", lines);
+            AddMoxfieldBoard(boards, "mainboard", lines);
+        }
+        else
+        {
+            // Keep accepting Moxfield's older flat response shape in case a cached/proxied
+            // response is supplied by a caller.
+            AddMoxfieldCards(doc.RootElement, "commanders", lines);
+            AddMoxfieldCards(doc.RootElement, "mainboard", lines);
         }
 
         return string.Join('\n', lines);
+    }
+
+    private static void AddMoxfieldBoard(JsonElement boards, string boardName, List<string> lines)
+    {
+        if (boards.TryGetProperty(boardName, out var board)
+            && board.TryGetProperty("cards", out var cards))
+        {
+            AddMoxfieldCardEntries(cards, lines);
+        }
+    }
+
+    private static void AddMoxfieldCards(JsonElement root, string boardName, List<string> lines)
+    {
+        if (root.TryGetProperty(boardName, out var cards))
+        {
+            AddMoxfieldCardEntries(cards, lines);
+        }
+    }
+
+    private static void AddMoxfieldCardEntries(JsonElement cards, List<string> lines)
+    {
+        if (cards.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        foreach (var entry in cards.EnumerateObject())
+        {
+            var quantity = entry.Value.TryGetProperty("quantity", out var q) && q.TryGetInt32(out var parsedQuantity)
+                ? parsedQuantity
+                : 1;
+            var name = entry.Value.TryGetProperty("card", out var card)
+                && card.TryGetProperty("name", out var n)
+                ? n.GetString()
+                : entry.Name;
+
+            if (quantity > 0 && !string.IsNullOrWhiteSpace(name))
+            {
+                lines.Add($"{quantity}x {name}");
+            }
+        }
     }
 
     private static async Task<string> FetchArchidektAsync(HttpClient http, string deckId, CancellationToken ct)
