@@ -25,16 +25,34 @@ public sealed class CardSlot
 
     /// <summary>
     /// Absolute path to a user-supplied image replacing the front face, or null when the
-    /// front comes from Google Drive. Set via "Custom image" in the grid's context menu.
-    /// The file is copied into the exported package's <c>cards/</c> folder and the entry is
-    /// written with <c>&lt;sourceType&gt;Local File&lt;/sourceType&gt;</c>, so the desktop
-    /// tool uses it verbatim instead of trying to download <see cref="FrontId"/>.
+    /// front comes from Google Drive. Set via "Custom image" in the grid's context menu, which
+    /// always pairs it with an explicit placeholder (<see cref="ApplyCustomImage"/>) — the user
+    /// picks what this image "pretends to be" every time, rather than inheriting whatever front
+    /// the slot happened to have before. The file is copied into the exported package's
+    /// <c>cards/</c> folder and the entry is written with
+    /// <c>&lt;sourceType&gt;Local File&lt;/sourceType&gt;</c>, so the desktop tool uses it
+    /// verbatim instead of trying to download <see cref="FrontId"/>.
     /// </summary>
     public string? CustomFrontImagePath { get; set; }
 
     public bool HasCustomBack => !string.IsNullOrWhiteSpace(BackId);
 
     public bool HasCustomFrontImage => !string.IsNullOrWhiteSpace(CustomFrontImagePath);
+
+    /// <summary>
+    /// Points the front at a local file and, together, the placeholder identity it "pretends to
+    /// be" — the id/name/query shown elsewhere in the app (search metadata, exported file name,
+    /// what the slot reverts to if the custom image is later cleared). Kept UI-free so it can be
+    /// unit-tested directly; <see cref="ViewModels.CardSlotViewModel.SetCustomImageWithPlaceholder"/>
+    /// is the WinUI-facing wrapper that also handles notification/reload side effects.
+    /// </summary>
+    public void ApplyCustomImage(string path, string placeholderId, string? placeholderName, string? placeholderQuery)
+    {
+        CustomFrontImagePath = path;
+        FrontId = placeholderId;
+        FrontName = string.IsNullOrWhiteSpace(placeholderName) ? placeholderId : placeholderName;
+        FrontQuery = placeholderQuery;
+    }
 
     public CardSlot Clone() => new()
     {

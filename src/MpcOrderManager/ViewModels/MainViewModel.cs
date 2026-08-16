@@ -18,6 +18,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string Status { get; set; } = "Open one or more MPC Autofill order XML files to begin.";
     [ObservableProperty] public partial bool IsBusy { get; set; }
     [ObservableProperty] public partial string? CardbackId { get; set; }
+    [ObservableProperty] public partial string? CustomCardbackImagePath { get; set; }
+    [ObservableProperty] public partial string? CardbackName { get; set; }
+    [ObservableProperty] public partial string? CardbackQuery { get; set; }
     [ObservableProperty] public partial string Stock { get; set; } = OrderDetails.DefaultStock;
     [ObservableProperty] public partial bool Foil { get; set; }
     [ObservableProperty] public partial int MissingCount { get; set; }
@@ -77,6 +80,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>Shared with previews outside the grid so they hit the same on-disk thumbnails.</summary>
     public ImageCache ImageCache => _imageCache;
 
+    /// <summary>Shared client instance, exposed so batch import can build its own resolver against it.</summary>
+    public MpcFillApiClient Api => _api;
+
     /// <summary>
     /// Metadata for a Drive id as last reported by mpcfill.com, or null if it hasn't been
     /// looked up yet (or the id isn't recognised by the API).
@@ -86,6 +92,22 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>The order-level back can only be shown once a file has supplied one.</summary>
     public bool HasCardback => !string.IsNullOrWhiteSpace(CardbackId);
+
+    /// <summary>True when the global back is a user-supplied local image rather than a Drive id.</summary>
+    public bool HasCustomCardback => !string.IsNullOrWhiteSpace(CustomCardbackImagePath);
+
+    /// <summary>
+    /// Points the global back at a local file and, together, the placeholder identity it
+    /// "pretends to be" — mirrors <see cref="CardSlotViewModel.SetCustomImageWithPlaceholder"/>
+    /// for the order-level back.
+    /// </summary>
+    public void SetCustomCardback(string path, string placeholderId, string? placeholderName, string? placeholderQuery)
+    {
+        CustomCardbackImagePath = path;
+        CardbackId = placeholderId;
+        CardbackName = string.IsNullOrWhiteSpace(placeholderName) ? placeholderId : placeholderName;
+        CardbackQuery = placeholderQuery;
+    }
 
     /// <summary>Searches mpcfill.com's catalogue for alternate art. See <see cref="MpcFillApiClient.SearchAsync"/>.</summary>
     public Task<IReadOnlyList<string>> SearchImagesAsync(
@@ -210,9 +232,21 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            var merged = OrderMerger.Merge(orders, chosen, new OrderDetails { Stock = Stock, Foil = Foil });
+            MpcOrder merged;
+            try
+            {
+                merged = OrderMerger.Merge(orders, chosen, new OrderDetails { Stock = Stock, Foil = Foil });
+            }
+            catch (UnsupportedCardbackMergeException ex)
+            {
+                Status = $"Cannot merge: {ex.Message}";
+                return;
+            }
 
             CardbackId = merged.CardbackId;
+            CustomCardbackImagePath = merged.CustomCardbackImagePath;
+            CardbackName = merged.CardbackName;
+            CardbackQuery = merged.CardbackQuery;
             ReplaceCards(merged.Slots);
 
             LoadedFiles.Clear();
@@ -373,6 +407,44 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
+    /// Appends one new slot to the given group with a custom local front image and its required
+    /// placeholder identity — mirrors <see cref="AddCardToGroup"/>'s Drive-picker overload.
+    /// </summary>
+    public void AddCardToGroup(string sourceFile, string customImagePath, string placeholderId, string? placeholderName, string? placeholderQuery)
+    {
+        var slot = new CardSlot { FrontId = placeholderId, FrontName = placeholderId, SourceFile = sourceFile };
+        slot.ApplyCustomImage(customImagePath, placeholderId, placeholderName, placeholderQuery);
+        Cards.Add(new CardSlotViewModel(slot, Cards.Count, _imageCache, _dispatcher));
+
+        Reindex();
+        Status = $"Added a card to \"{sourceFile}\".";
+        _ = ValidateAgainstApiAsync();
+    }
+
+    /// <summary>
+    /// Appends every resolved slot from a batch import to one group in a single pass — unlike
+    /// <see cref="AddCardToGroup"/>, does not call <see cref="ValidateAgainstApiAsync"/> per card.
+    /// The search work has already happened in the batch import dialog before this is called.
+    /// </summary>
+    public void ImportBatch(string sourceFile, IReadOnlyList<CardSlot> resolvedSlots)
+    {
+        if (resolvedSlots.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var slot in resolvedSlots)
+        {
+            slot.SourceFile = sourceFile;
+            Cards.Add(new CardSlotViewModel(slot, Cards.Count, _imageCache, _dispatcher));
+        }
+
+        Reindex();
+        Status = $"Imported {resolvedSlots.Count} card(s) into \"{sourceFile}\".";
+        _ = ValidateAgainstApiAsync();
+    }
+
+    /// <summary>
     /// Saves the current working set as a self-contained <c>.mpcproj</c> — order data plus
     /// copies of every custom image in use, so reloading it never depends on the original
     /// source files or custom images still being at their original paths.
@@ -383,6 +455,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             Order = BuildCurrentOrder(),
             SourceFilePaths = LoadedFilePaths,
+            EmptyExplicitGroups = _explicitGroups.Where(g => !Cards.Any(c => c.SourceFile == g)).ToList(),
         };
 
         await Task.Run(() => ProjectSerializer.Save(project, path)).ConfigureAwait(true);
@@ -399,12 +472,28 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             var order = project.Order;
 
             CardbackId = order.CardbackId;
+            CustomCardbackImagePath = order.CustomCardbackImagePath;
+            CardbackName = order.CardbackName;
+            CardbackQuery = order.CardbackQuery;
             Stock = order.Details.Stock;
             Foil = order.Details.Foil;
+
+            // _explicitGroups must be populated before ReplaceCards, since replacing Cards
+            // triggers RebuildGroups synchronously via CollectionChanged, and an empty explicit
+            // group only survives that rebuild if it's already known.
+            _explicitGroups.Clear();
+            foreach (var group in project.EmptyExplicitGroups)
+            {
+                _explicitGroups.Add(group);
+            }
+
             ReplaceCards(order.Slots);
 
+            // Groups come from each slot's own SourceFile (restored by ProjectSerializer.Load
+            // from its <groups> sidecar), not order.SourceFiles — Parse stamps that with just
+            // the project's own file name, which is provenance only, not group membership.
             LoadedFiles.Clear();
-            LoadedFiles.AddRange(order.SourceFiles);
+            LoadedFiles.AddRange(order.Slots.Select(s => s.SourceFile).Distinct(StringComparer.Ordinal));
             LoadedFilePaths.Clear();
             LoadedFilePaths.AddRange(project.SourceFilePaths);
 
@@ -466,6 +555,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var order = new MpcOrder
         {
             CardbackId = CardbackId,
+            CustomCardbackImagePath = CustomCardbackImagePath,
+            CardbackName = CardbackName,
+            CardbackQuery = CardbackQuery,
             Details = { Stock = Stock, Foil = Foil },
         };
 
@@ -583,6 +675,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     partial void OnStockChanged(string value) => OnPropertyChanged(nameof(SummaryText));
 
     partial void OnCardbackIdChanged(string? value) => OnPropertyChanged(nameof(HasCardback));
+
+    partial void OnCustomCardbackImagePathChanged(string? value) => OnPropertyChanged(nameof(HasCustomCardback));
 
     partial void OnMissingCountChanged(int value)
     {

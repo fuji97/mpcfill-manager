@@ -161,4 +161,86 @@ public class OrderPackageExporterTests : IDisposable
         var slot = Assert.Single(reloaded.Slots);
         Assert.Equal("Kept Card.png", slot.FrontId);
     }
+
+    /// <summary>
+    /// A custom global back stays plain text like an ordinary Drive id — just holding the
+    /// sanitized local filename instead — since the desktop tool resolves Local-File entries by
+    /// filename regardless of front/back, and no sourceType marker is added to &lt;cardback&gt;.
+    /// </summary>
+    [Fact]
+    public void CustomCardbackIsWrittenAsPlainFilename()
+    {
+        var custom = NewFile("my-back.png");
+        var order = new MpcOrder();
+        order.ApplyCustomCardback(custom, "BACKDRIVE", "Placeholder Back", "placeholder query");
+
+        var cardback = OrderXmlSerializer.Build(order).Root!.Element("cardback")!;
+
+        Assert.Null(cardback.Element("id"));
+        Assert.Equal("Placeholder Back.png", cardback.Value);
+    }
+
+    /// <summary>Export must copy the order's custom back into cards/ alongside slot fronts.</summary>
+    [Fact]
+    public async Task ExportIncludesBothCustomFrontAndCustomCardback()
+    {
+        var frontCustom = NewFile("front.png", "FRONT-CONTENT");
+        var backCustom = NewFile("back.png", "BACK-CONTENT");
+
+        var order = new MpcOrder();
+        order.Slots.Add(Slot("A", "Front Card.png", frontCustom));
+        order.ApplyCustomCardback(backCustom, "BACKDRIVE", "Back Card", null);
+
+        var destination = Path.Combine(_root, "package-both");
+        var result = await new OrderPackageExporter().ExportAsync(order, destination);
+
+        Assert.Equal(2, result.CustomImages);
+        Assert.True(File.Exists(
+            Path.Combine(destination, OrderPackageExporter.CardsFolderName, "Front Card.png")));
+        Assert.True(File.Exists(
+            Path.Combine(destination, OrderPackageExporter.CardsFolderName, "Back Card.png")));
+    }
+
+    /// <summary>
+    /// A front and the custom cardback that sanitize to the same file name must not collide —
+    /// the shared filename-uniqueness set disambiguates them exactly like two colliding fronts
+    /// would, so both images land intact in cards/ under distinct names.
+    /// </summary>
+    [Fact]
+    public async Task CustomCardbackNameCollisionWithFrontIsDisambiguated()
+    {
+        var frontCustom = NewFile("front.png", "FRONT-CONTENT");
+        var backCustom = NewFile("back.png", "BACK-CONTENT");
+
+        var order = new MpcOrder();
+        order.Slots.Add(Slot("A", "Same Name.png", frontCustom));
+        order.ApplyCustomCardback(backCustom, "BACKDRIVE", "Same Name", null);
+
+        var destination = Path.Combine(_root, "package-collision");
+        var result = await new OrderPackageExporter().ExportAsync(order, destination);
+
+        Assert.Equal(2, result.CustomImages);
+        var cardsDir = Path.Combine(destination, OrderPackageExporter.CardsFolderName);
+        var files = Directory.GetFiles(cardsDir);
+        Assert.Equal(2, files.Length);
+
+        var contents = files.Select(File.ReadAllText).OrderBy(c => c).ToList();
+        Assert.Equal(["BACK-CONTENT", "FRONT-CONTENT"], contents);
+    }
+
+    [Fact]
+    public async Task ExportCopiesCustomCardbackIntoCardsFolder()
+    {
+        var backCustom = NewFile("back.png", "BACK-CONTENT");
+        var order = new MpcOrder();
+        order.ApplyCustomCardback(backCustom, "BACKDRIVE", "My Back", null);
+
+        var destination = Path.Combine(_root, "package-back");
+        var result = await new OrderPackageExporter().ExportAsync(order, destination);
+
+        Assert.Equal(1, result.CustomImages);
+        var copied = Path.Combine(destination, OrderPackageExporter.CardsFolderName, "My Back.png");
+        Assert.True(File.Exists(copied));
+        Assert.Equal("BACK-CONTENT", File.ReadAllText(copied));
+    }
 }

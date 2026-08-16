@@ -3,24 +3,40 @@ using MpcOrderManager.Models;
 namespace MpcOrderManager.Services;
 
 /// <summary>A distinct global cardback found while merging, and which files use it.</summary>
-public sealed record CardbackOption(string CardbackId, IReadOnlyList<string> UsedByFiles)
+public sealed record CardbackOption(
+    string CardbackId,
+    IReadOnlyList<string> UsedByFiles,
+    string? CustomCardbackImagePath = null)
 {
     public int FileCount => UsedByFiles.Count;
+
+    public bool HasCustomCardback => !string.IsNullOrWhiteSpace(CustomCardbackImagePath);
 }
+
+/// <summary>
+/// Thrown by <see cref="OrderMerger.Merge"/> when an order using a custom local cardback would
+/// lose the merge's cardback conflict — there is no way to express "this card's back is a custom
+/// local image" as a per-slot override (<see cref="CardSlot.BackId"/> is Drive-id-only), so
+/// silently falling back would risk a card printing with the wrong art.
+/// </summary>
+public sealed class UnsupportedCardbackMergeException(string message) : Exception(message);
 
 public static class OrderMerger
 {
     /// <summary>
     /// Distinct global cardbacks across the given orders. More than one entry means the
-    /// caller must ask the user which to keep before merging.
+    /// caller must ask the user which to keep before merging. Grouped by (id, custom image path)
+    /// rather than id alone, so two orders with different custom-local backs that happen to
+    /// share a placeholder id are never treated as "the same option".
     /// </summary>
     public static IReadOnlyList<CardbackOption> FindCardbackOptions(IEnumerable<MpcOrder> orders) =>
         orders
             .Where(o => !string.IsNullOrWhiteSpace(o.CardbackId))
-            .GroupBy(o => o.CardbackId!)
+            .GroupBy(o => (o.CardbackId!, o.CustomCardbackImagePath))
             .Select(g => new CardbackOption(
-                g.Key,
-                g.SelectMany(o => o.SourceFiles).Distinct().ToList()))
+                g.Key.Item1,
+                g.SelectMany(o => o.SourceFiles).Distinct().ToList(),
+                g.Key.CustomCardbackImagePath))
             .ToList();
 
     /// <summary>
@@ -39,7 +55,34 @@ public static class OrderMerger
     {
         ArgumentNullException.ThrowIfNull(orders);
 
+        // An order whose custom local cardback would lose this merge has no lossless per-slot
+        // fallback (CardSlot.BackId is Drive-id-only) — refuse rather than risk the wrong art
+        // silently printing on a card. This mirrors the "cardback safety property" already
+        // enforced below for ordinary Drive-id conflicts.
+        foreach (var order in orders)
+        {
+            if (order.HasCustomCardback && order.CardbackId != chosenCardbackId)
+            {
+                var files = string.Join(", ", order.SourceFiles);
+                throw new UnsupportedCardbackMergeException(
+                    $"'{files}' uses a custom local card back, which can't be preserved as a "
+                    + "per-card override. Pick that order's back as the merge target, or remove "
+                    + "it from the merge.");
+            }
+        }
+
         var merged = new MpcOrder { CardbackId = chosenCardbackId };
+
+        // The winning order's custom cardback (if any) carries over onto the merged order —
+        // found by matching chosenCardbackId back to its source order, since callers only pass
+        // the chosen id/string, not the full CardbackOption.
+        var winner = orders.FirstOrDefault(o => o.HasCustomCardback && o.CardbackId == chosenCardbackId);
+        if (winner is not null)
+        {
+            merged.CustomCardbackImagePath = winner.CustomCardbackImagePath;
+            merged.CardbackName = winner.CardbackName;
+            merged.CardbackQuery = winner.CardbackQuery;
+        }
 
         if (details is not null)
         {

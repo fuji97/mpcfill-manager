@@ -358,6 +358,19 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private async void OnBatchImport(object sender, RoutedEventArgs e)
+    {
+        var dialog = new BatchImportDialog(ViewModel, Hwnd) { XamlRoot = Content.XamlRoot };
+        var result = await dialog.ShowAsync();
+
+        if (result != ContentDialogResult.Primary || dialog.ResolvedSlots.Count == 0)
+        {
+            return;
+        }
+
+        ViewModel.ImportBatch(dialog.GroupName, dialog.ResolvedSlots);
+    }
+
     private static CardGroupViewModel? GroupFor(object sender) =>
         (sender as FrameworkElement)?.DataContext as CardGroupViewModel;
 
@@ -372,7 +385,7 @@ public sealed partial class MainWindow : Window
 
     private async Task AddCardToGroupAsync(string sourceFile)
     {
-        var dialog = new ImageSearchDialog(ViewModel, seedQuery: null) { XamlRoot = Content.XamlRoot };
+        var dialog = new ImageSearchDialog(ViewModel, seedQuery: null, Hwnd) { XamlRoot = Content.XamlRoot };
         var result = await dialog.ShowAsync();
 
         if (result != ContentDialogResult.Primary || dialog.SelectedId is not { } selectedId)
@@ -380,7 +393,14 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        ViewModel.AddCardToGroup(sourceFile, selectedId, name: null, query: null);
+        if (dialog.PendingCustomImagePath is { } localPath)
+        {
+            ViewModel.AddCardToGroup(sourceFile, localPath, selectedId, placeholderName: null, placeholderQuery: null);
+        }
+        else
+        {
+            ViewModel.AddCardToGroup(sourceFile, selectedId, name: null, query: null);
+        }
     }
 
     private async void OnRenameGroupTapped(object sender, TappedRoutedEventArgs e)
@@ -569,7 +589,7 @@ public sealed partial class MainWindow : Window
             ? card.Slot.BackQuery ?? card.Slot.BackName
             : card.Slot.FrontQuery ?? card.Slot.FrontName;
 
-        var dialog = new ImageSearchDialog(ViewModel, seedQuery) { XamlRoot = Content.XamlRoot };
+        var dialog = new ImageSearchDialog(ViewModel, seedQuery, Hwnd) { XamlRoot = Content.XamlRoot };
         var result = await dialog.ShowAsync();
 
         if (result != ContentDialogResult.Primary || dialog.SelectedId is not { } selectedId)
@@ -577,9 +597,16 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        // A per-slot back override has no local-image concept (scope keeps CardSlot.BackId
+        // Drive-id-only) — a local file picked while flipped to the back is silently not
+        // supported, so fall through to treating the search result as an ordinary Drive pick.
         if (card.ShowingBack)
         {
             card.SetBackImageId(selectedId, name: null, query: seedQuery);
+        }
+        else if (dialog.PendingCustomImagePath is { } localPath)
+        {
+            card.SetCustomImageWithPlaceholder(localPath, selectedId, placeholderName: null, placeholderQuery: seedQuery);
         }
         else
         {
@@ -592,7 +619,7 @@ public sealed partial class MainWindow : Window
 
     private async void OnChangeCardback(object sender, RoutedEventArgs e)
     {
-        var dialog = new CardbackSearchDialog(ViewModel) { XamlRoot = Content.XamlRoot };
+        var dialog = new CardbackSearchDialog(ViewModel, Hwnd) { XamlRoot = Content.XamlRoot };
         var result = await dialog.ShowAsync();
 
         if (result != ContentDialogResult.Primary || dialog.SelectedId is not { } selectedId)
@@ -600,7 +627,20 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        ViewModel.CardbackId = selectedId;
+        if (dialog.PendingCustomImagePath is { } localPath)
+        {
+            ViewModel.SetCustomCardback(localPath, selectedId, placeholderName: null, placeholderQuery: null);
+        }
+        else
+        {
+            // A plain Drive pick must override any previously-set custom back, mirroring how
+            // SetFrontImageId clears a slot's custom front image.
+            ViewModel.CustomCardbackImagePath = null;
+            ViewModel.CardbackName = null;
+            ViewModel.CardbackQuery = null;
+            ViewModel.CardbackId = selectedId;
+        }
+
         ViewModel.Status = "Card back updated.";
         _ = ViewModel.ValidateAgainstApiAsync();
     }
@@ -632,7 +672,20 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        card.SetCustomImage(file.Path);
+        var seedQuery = card.Slot.FrontQuery ?? card.Slot.FrontName;
+        var dialog = new ImageSearchDialog(ViewModel, seedQuery, Hwnd, initialLocalFilePath: file.Path)
+        {
+            XamlRoot = Content.XamlRoot,
+        };
+        var result = await dialog.ShowAsync();
+
+        if (result != ContentDialogResult.Primary || dialog.SelectedId is not { } selectedId)
+        {
+            ViewModel.Status = "Custom image cancelled — no placeholder was chosen.";
+            return;
+        }
+
+        card.SetCustomImageWithPlaceholder(file.Path, selectedId, placeholderName: null, placeholderQuery: seedQuery);
         ViewModel.Status = $"Slot {card.SlotLabel} now uses {Path.GetFileName(file.Path)}.";
     }
 

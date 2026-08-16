@@ -16,10 +16,13 @@ namespace MpcOrderManager.Services;
 /// fetches those itself from <c>order.xml</c> on its own first run, so duplicating that work
 /// would just mean downloading the whole deck twice (once into <see cref="ImageCache"/> for
 /// on-screen previews, once again into the package). Only custom local images need shipping,
-/// since they have no Drive id for the tool to fall back to. The tool resolves images as
-/// <c>&lt;working dir&gt;/cards/&lt;sanitised name&gt;</c> and skips downloading anything already
-/// present there; custom images additionally get <c>&lt;sourceType&gt;Local File&lt;/sourceType&gt;</c>
-/// in the XML so the tool never looks at Drive for them at all.
+/// since they have no Drive id for the tool to fall back to — this includes the order's custom
+/// global back (<see cref="MpcOrder.CustomCardbackImagePath"/>), not just slot fronts. The tool
+/// resolves images as <c>&lt;working dir&gt;/cards/&lt;sanitised name&gt;</c> and skips
+/// downloading anything already present there; custom front images additionally get
+/// <c>&lt;sourceType&gt;Local File&lt;/sourceType&gt;</c> in the XML so the tool never looks at
+/// Drive for them at all, while a custom back is written as a plain filename the same way it
+/// resolves from <c>cards/</c> regardless of face.
 /// </summary>
 public sealed class OrderPackageExporter
 {
@@ -88,10 +91,10 @@ public sealed class OrderPackageExporter
     internal sealed record WorkItem(string FileName, string? SourcePath);
 
     /// <summary>
-    /// One entry per distinct custom (locally supplied) front image in the order, named the
-    /// same way a full package export would — shared with <see cref="ProjectSerializer"/> so a
-    /// saved project's <c>images/</c> folder uses identical file names to a package's
-    /// <c>cards/</c> folder.
+    /// One entry per distinct custom (locally supplied) image in the order — slot fronts plus
+    /// the order's custom global back, if set — named the same way a full package export would.
+    /// Shared with <see cref="ProjectSerializer"/> so a saved project's <c>images/</c> folder
+    /// uses identical file names to a package's <c>cards/</c> folder.
     /// </summary>
     internal static List<WorkItem> CustomImageWorkList(MpcOrder order, HashSet<string> taken)
     {
@@ -113,6 +116,12 @@ public sealed class OrderPackageExporter
                 seenCustom[slot.CustomFrontImagePath!] = name;
                 items.Add(new WorkItem(name, slot.CustomFrontImagePath));
             }
+        }
+
+        if (order.HasCustomCardback)
+        {
+            var backName = FilenameSanitizer.MakeUnique(OrderXmlSerializer.LocalFileName(order), taken);
+            items.Add(new WorkItem(backName, order.CustomCardbackImagePath));
         }
 
         return items;

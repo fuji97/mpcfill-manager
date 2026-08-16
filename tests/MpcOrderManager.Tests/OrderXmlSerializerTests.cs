@@ -161,4 +161,49 @@ public class OrderXmlSerializerTests
         Assert.Equal(1, order.Quantity);
         Assert.False(order.Slots[0].HasCustomBack);
     }
+
+    /// <summary>With no custom cardback, &lt;cardback&gt; stays plain text — unchanged from before this feature.</summary>
+    [Fact]
+    public void Build_PlainCardbackId_StaysPlainText()
+    {
+        var order = new MpcOrder { CardbackId = "BACK1" };
+        order.Slots.Add(new CardSlot { FrontId = "AAA", FrontName = "Alpha.png" });
+
+        var cardback = OrderXmlSerializer.Build(order).Root!.Element("cardback")!;
+
+        Assert.False(cardback.HasElements);
+        Assert.Equal("BACK1", cardback.Value);
+    }
+
+    /// <summary>A custom local cardback is exported as plain text holding the sanitized filename.</summary>
+    [Fact]
+    public void Build_CustomCardback_WritesPlainSanitizedFilename()
+    {
+        var order = new MpcOrder();
+        order.ApplyCustomCardback(@"C:\temp\my-back.png", "BACKDRIVE", "Placeholder Back", "query");
+        order.Slots.Add(new CardSlot { FrontId = "AAA", FrontName = "Alpha.png" });
+
+        var cardback = OrderXmlSerializer.Build(order).Root!.Element("cardback")!;
+
+        Assert.False(cardback.HasElements);
+        Assert.Equal("Placeholder Back.png", cardback.Value);
+    }
+
+    /// <summary>
+    /// Parse never resolves a custom cardback's local path back from plain XML — same rule as
+    /// a custom front image, since a bare filename isn't a real path outside a .mpcproj.
+    /// </summary>
+    [Fact]
+    public void Parse_NeverResolvesCustomCardbackImagePath()
+    {
+        var order = new MpcOrder();
+        order.ApplyCustomCardback(@"C:\temp\my-back.png", "BACKDRIVE", "Placeholder Back", "query");
+        order.Slots.Add(new CardSlot { FrontId = "AAA", FrontName = "Alpha.png" });
+
+        var reloaded = OrderXmlSerializer.Parse(OrderXmlSerializer.Build(order), "test");
+
+        Assert.Equal("Placeholder Back.png", reloaded.CardbackId);
+        Assert.Null(reloaded.CustomCardbackImagePath);
+        Assert.False(reloaded.HasCustomCardback);
+    }
 }

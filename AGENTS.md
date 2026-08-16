@@ -1,0 +1,1 @@
+C:/Git/personal/mpcfill-manager/CLAUDE.md
