@@ -52,7 +52,7 @@
             <PivotItem Header="URL">
                 <StackPanel Spacing="8">
                     <TextBlock Opacity="0.7" FontSize="12" TextWrapping="Wrap"
-                               Text="One link per line: a Google Drive file share link (folder links aren't supported), or a public deck URL from Archidekt, Scryfall, CubeCobra, or TappedOut. Moxfield isn't supported — its API requires a credential only Moxfield can issue by manual approval; export the deck as text yourself and use Text import instead." />
+                               Text="One link per line: a Google Drive file share link (folder links aren't supported), or a public deck URL from Archidekt, Scryfall, CubeCobra, TappedOut, or Moxfield." />
                 </StackPanel>
             </PivotItem>
         </Pivot>
