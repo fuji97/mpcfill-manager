@@ -34,14 +34,32 @@ public class DeckSiteImporterTests
     }
 
     [Fact]
-    public async Task FetchAsync_Moxfield_ThrowsNotSupportedWithExplanation()
+    public async Task FetchAsync_Moxfield_UsesV3ApiAndImportsCommandersAndMainboard()
     {
-        using var http = new HttpClient();
-        var match = new DeckSiteMatch(DeckSite.Moxfield, "abc123");
+        const string json = """
+            {
+              "boards": {
+                "commanders": { "cards": {
+                  "commander-id": { "quantity": 1, "card": { "name": "Atraxa, Praetors' Voice" } }
+                } },
+                "mainboard": { "cards": {
+                  "sol-ring-id": { "quantity": 1, "card": { "name": "Sol Ring" } },
+                  "island-id": { "quantity": 3, "card": { "name": "Island" } }
+                } },
+                "sideboard": { "cards": {
+                  "side-id": { "quantity": 1, "card": { "name": "Negate" } }
+                } }
+              }
+            }
+            """;
+        var handler = new StubHttpHandler(json);
+        using var http = new HttpClient(handler);
 
-        var ex = await Assert.ThrowsAsync<NotSupportedException>(() => DeckSiteImporter.FetchAsync(http, match));
+        var result = await DeckSiteImporter.FetchAsync(http, new DeckSiteMatch(DeckSite.Moxfield, "abc123"));
 
-        Assert.Contains("Moxfield", ex.Message);
+        Assert.Equal("https://api2.moxfield.com/v3/decks/all/abc123", handler.RequestUri?.ToString());
+        Assert.Equal("Moxfield", result.SiteName);
+        Assert.Equal("1x Atraxa, Praetors' Voice\n1x Sol Ring\n3x Island", result.DeckText);
     }
 
     [Theory]
@@ -53,5 +71,19 @@ public class DeckSiteImporterTests
     public void DisplayName_KnownSites_ReturnsExpectedName(DeckSite site, string expected)
     {
         Assert.Equal(expected, DeckSiteImporter.DisplayName(site));
+    }
+
+    private sealed class StubHttpHandler(string responseBody) : HttpMessageHandler
+    {
+        public Uri? RequestUri { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            RequestUri = request.RequestUri;
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent(responseBody),
+            });
+        }
     }
 }
