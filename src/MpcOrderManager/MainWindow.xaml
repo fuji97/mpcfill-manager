@@ -138,20 +138,20 @@
                         every group's header renders at identical width regardless of card count or
                         expanded/collapsed state; HorizontalContentAlignment="Center" on the
                         ListViewItem style above then centres that fixed-width block within the
-                        leftover window space. GridView.MaxWidth caps wrapping at 5 tiles per row
-                        (204px each, including the item container's 4px right margin) so large
-                        groups still wrap into a grid instead of forming one giant row.
+                        leftover window space. The 1060px GridView leaves room for 5 tiles per row
+                        (204px each, including the item container's 4px right margin) plus padding
+                        and the vertical scrollbar, and is centered inside the wider Expander.
                     -->
-                    <Expander HorizontalAlignment="Left" HorizontalContentAlignment="Left"
+                    <Expander HorizontalAlignment="Left" HorizontalContentAlignment="Stretch"
                               VerticalContentAlignment="Center"
                               Width="1132"
                               IsExpanded="{x:Bind IsExpanded, Mode=TwoWay}">
                         <Expander.Header>
                             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                                <TextBlock Text="{x:Bind SourceFile}" FontWeight="SemiBold" FontSize="14" />
+                                <TextBlock Text="{x:Bind SourceFile}" FontWeight="SemiBold" FontSize="14"
+                                           VerticalAlignment="Center" />
                                 <TextBlock Text="{x:Bind CountText, Mode=OneWay}" Opacity="0.6" FontSize="12"
                                            VerticalAlignment="Center" />
-
                                 <!-- Tapped (not Click) so the tap doesn't bubble into the Expander's
                                      own header toggle and flip IsExpanded at the same time. -->
                                 <Button Width="28" Height="28" Padding="0" CornerRadius="14"
@@ -179,7 +179,8 @@
                         <!-- GridView virtualises by default, which is what keeps 850+ tiles smooth. -->
                         <GridView Padding="12,12,0,0"
                                   Background="Transparent"
-                                  MaxWidth="1132"
+                                  Width="1060"
+                                  HorizontalAlignment="Center"
                                   ItemsSource="{x:Bind Cards, Mode=OneWay}"
                                   SelectionMode="None"
                                   IsItemClickEnabled="False"
