@@ -44,10 +44,18 @@ public sealed partial class ImageCropControl : UserControl
         {
             var info = await ImageSharpImage.IdentifyAsync(sourcePath).ConfigureAwait(true);
             _sourceSize = new Size(info.Width, info.Height);
-            _state.MinimumZoom = ImageCropper.MinimumScale(info.Width, info.Height);
+            var minimumZoom = ImageCropper.MinimumScale(info.Width, info.Height);
+            var wholeImageScale = 100 / minimumZoom;
+
+            // Whole-image fit only reaches the source edges. Add a visible 10% print margin so
+            // the action really generates bleed on every constrained edge, and keep
+            // another useful range beyond it for manual framing. Even an already-card-shaped
+            // source therefore has a slider that extends well past 100%.
+            _state.FitWithBleedScale = wholeImageScale * 1.10;
+            _state.MaximumScale = Math.Max(150, _state.FitWithBleedScale * 1.25);
             _state.CenterX = ImageCropper.DefaultRegion.CenterX;
             _state.CenterY = ImageCropper.DefaultRegion.CenterY;
-            _state.Zoom = ImageCropper.DefaultRegion.Scale;
+            _state.Scale = 100;
             PreviewImage.Source = new BitmapImage(new Uri(sourcePath));
             _state.StatusText = $"{info.Width} × {info.Height} px · drag or scroll to adjust";
             UpdateDisplay();
@@ -72,7 +80,7 @@ public sealed partial class ImageCropControl : UserControl
         try
         {
             ImageCropper.ApplyCrop(_sourcePath, destinationPath,
-                new CropRegion(_state.CenterX, _state.CenterY, _state.Zoom));
+                new CropRegion(_state.CenterX, _state.CenterY, ScaleToZoom(_state.Scale)));
             return true;
         }
         catch (Exception)
@@ -90,6 +98,7 @@ public sealed partial class ImageCropControl : UserControl
         }
 
         ClampCenter();
+        var zoom = ScaleToZoom(_state.Scale);
         var coverScale = Math.Max(FrameWidth / _sourceSize.Width, FrameHeight / _sourceSize.Height);
         var renderedWidth = _sourceSize.Width * coverScale;
         var renderedHeight = _sourceSize.Height * coverScale;
@@ -98,17 +107,19 @@ public sealed partial class ImageCropControl : UserControl
 
         // CompositeTransform scales around the frame center and then translates. Multiplying the
         // centering delta by Zoom keeps the chosen source point under the frame center.
-        _state.DisplayTranslateX = (FrameCenterX - pointX) * _state.Zoom;
-        _state.DisplayTranslateY = (FrameCenterY - pointY) * _state.Zoom;
-        _state.ZoomLabel = $"{_state.Zoom * 100:0}%";
-        _state.IsAddingBleed = _state.Zoom < 0.999;
+        _state.DisplayZoom = zoom;
+        _state.DisplayTranslateX = (FrameCenterX - pointX) * zoom;
+        _state.DisplayTranslateY = (FrameCenterY - pointY) * zoom;
+        _state.ScaleLabel = $"{_state.Scale:0}%";
+        _state.IsAddingBleed = _state.Scale > 100.5;
     }
 
     private void ClampCenter()
     {
         var (baseWidth, baseHeight) = LargestAspectRect(_sourceSize.Width, _sourceSize.Height);
-        var windowWidth = baseWidth / _state.Zoom;
-        var windowHeight = baseHeight / _state.Zoom;
+        var zoom = ScaleToZoom(_state.Scale);
+        var windowWidth = baseWidth / zoom;
+        var windowHeight = baseHeight / zoom;
         _state.CenterX = ClampCenterAxis(_state.CenterX, windowWidth, _sourceSize.Width);
         _state.CenterY = ClampCenterAxis(_state.CenterY, windowHeight, _sourceSize.Height);
     }
@@ -132,14 +143,16 @@ public sealed partial class ImageCropControl : UserControl
             : (width, width / ImageCropper.AspectRatio);
     }
 
-    private void OnZoomChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e) =>
+    private static double ScaleToZoom(double scale) => 100 / Math.Max(scale, 1);
+
+    private void OnScaleChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e) =>
         UpdateDisplay();
 
     private void OnPointerWheelChanged(object sender, PointerRoutedEventArgs e)
     {
         var delta = e.GetCurrentPoint((UIElement)sender).Properties.MouseWheelDelta;
-        _state.Zoom = Math.Clamp(_state.Zoom + (delta > 0 ? 0.1 : -0.1),
-            _state.MinimumZoom, ZoomSlider.Maximum);
+        _state.Scale = Math.Clamp(_state.Scale + (delta > 0 ? -5 : 5),
+            ScaleSlider.Minimum, _state.MaximumScale);
         UpdateDisplay();
         e.Handled = true;
     }
@@ -162,7 +175,7 @@ public sealed partial class ImageCropControl : UserControl
 
         var position = e.GetCurrentPoint((UIElement)sender).Position;
         var coverScale = Math.Max(FrameWidth / _sourceSize.Width, FrameHeight / _sourceSize.Height);
-        var displayScale = coverScale * _state.Zoom;
+        var displayScale = coverScale * ScaleToZoom(_state.Scale);
         _state.CenterX = _centerXAtDragStart - (position.X - _dragStart.X) / displayScale / _sourceSize.Width;
         _state.CenterY = _centerYAtDragStart - (position.Y - _dragStart.Y) / displayScale / _sourceSize.Height;
         UpdateDisplay();
@@ -181,7 +194,7 @@ public sealed partial class ImageCropControl : UserControl
     {
         _state.CenterX = 0.5;
         _state.CenterY = 0.5;
-        _state.Zoom = 1;
+        _state.Scale = 100;
         UpdateDisplay();
     }
 
@@ -189,7 +202,7 @@ public sealed partial class ImageCropControl : UserControl
     {
         _state.CenterX = 0.5;
         _state.CenterY = 0.5;
-        _state.Zoom = _state.MinimumZoom;
+        _state.Scale = _state.FitWithBleedScale;
         UpdateDisplay();
     }
 
@@ -198,22 +211,26 @@ public sealed partial class ImageCropControl : UserControl
         private bool _isLoading;
         private bool _isAddingBleed;
         private string _statusText = string.Empty;
-        private string _zoomLabel = "100%";
+        private string _scaleLabel = "100%";
         private double _centerX = 0.5;
         private double _centerY = 0.5;
-        private double _zoom = 1;
-        private double _minimumZoom = 0.1;
+        private double _scale = 100;
+        private double _maximumScale = 100;
+        private double _fitWithBleedScale = 110;
+        private double _displayZoom = 1;
         private double _displayTranslateX;
         private double _displayTranslateY;
 
         public bool IsLoading { get => _isLoading; set => SetProperty(ref _isLoading, value); }
         public bool IsAddingBleed { get => _isAddingBleed; set => SetProperty(ref _isAddingBleed, value); }
         public string StatusText { get => _statusText; set => SetProperty(ref _statusText, value); }
-        public string ZoomLabel { get => _zoomLabel; set => SetProperty(ref _zoomLabel, value); }
+        public string ScaleLabel { get => _scaleLabel; set => SetProperty(ref _scaleLabel, value); }
         public double CenterX { get => _centerX; set => SetProperty(ref _centerX, value); }
         public double CenterY { get => _centerY; set => SetProperty(ref _centerY, value); }
-        public double Zoom { get => _zoom; set => SetProperty(ref _zoom, value); }
-        public double MinimumZoom { get => _minimumZoom; set => SetProperty(ref _minimumZoom, value); }
+        public double Scale { get => _scale; set => SetProperty(ref _scale, value); }
+        public double MaximumScale { get => _maximumScale; set => SetProperty(ref _maximumScale, value); }
+        public double FitWithBleedScale { get => _fitWithBleedScale; set => SetProperty(ref _fitWithBleedScale, value); }
+        public double DisplayZoom { get => _displayZoom; set => SetProperty(ref _displayZoom, value); }
         public double DisplayTranslateX { get => _displayTranslateX; set => SetProperty(ref _displayTranslateX, value); }
         public double DisplayTranslateY { get => _displayTranslateY; set => SetProperty(ref _displayTranslateY, value); }
     }
