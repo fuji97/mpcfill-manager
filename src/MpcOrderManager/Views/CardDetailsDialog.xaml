@@ -6,7 +6,8 @@
     xmlns:local="using:MpcOrderManager.Views"
     Title="Card Details"
     CloseButtonText="Close"
-    DefaultButton="Close">
+    DefaultButton="Close"
+    CornerRadius="8">
 
     <!--
         The visible dialog "card" is drawn by the default template's BackgroundElement

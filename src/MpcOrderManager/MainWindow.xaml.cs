@@ -237,16 +237,16 @@ public sealed partial class MainWindow : Window
             var result = await ViewModel.ExportPackageAsync(folder.Path);
 
             var message =
-                $"Wrote {OrderPackageExporter.OrderFileName} and {result.DownloadedImages + result.CustomImages} "
+                $"Wrote {OrderPackageExporter.OrderFileName} and {result.CustomImages} custom "
                 + $"image(s) to:\n{result.Directory}\n\n"
-                + "Run the mpc-autofill desktop tool from this folder — it will pick up the images "
-                + "without downloading them again.";
+                + "Run the mpc-autofill desktop tool from this folder — it will download the "
+                + "remaining Drive-backed images itself and pick up the custom ones without "
+                + "re-downloading them.";
 
             if (result.HasFailures)
             {
-                message += $"\n\n{result.FailedImages} image(s) could not be retrieved "
-                           + "(dead Drive links, or a custom file that has since moved). "
-                           + "The tool will try to download those itself.";
+                message += $"\n\n{result.FailedImages} custom image(s) could not be copied "
+                           + "(the file has likely moved or been deleted since it was chosen).";
             }
 
             await ShowMessageAsync("Package exported", message);
