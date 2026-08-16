@@ -9,6 +9,7 @@
     CloseButtonText="Cancel"
     DefaultButton="Primary"
     IsPrimaryButtonEnabled="False"
+    PrimaryButtonClick="OnPrimaryButtonClick"
     CornerRadius="8">
 
     <ContentDialog.Resources>
@@ -17,11 +18,18 @@
         <x:Double x:Key="ContentDialogMaxHeight">1200</x:Double>
     </ContentDialog.Resources>
 
-    <!-- GridArea has a fixed size computed once in code-behind (SizeDialogToWindow), from the
-         window size alone — never from the tile content — so repopulating PageTiles on every
-         page turn can't feed back into a resize. Row 3 (pagination) sits below the grid, outside
-         any scrollable region, so it's always reachable. -->
-    <Grid RowSpacing="12">
+    <!-- Two top-level children occupying the same space: the ordinary catalogue UI, and (only
+         while cropping a freshly-picked local file) ImageCropControl in its place. Cropping swaps
+         content within this single ContentDialog rather than opening a second ContentDialog for
+         it — WinUI 3 only allows one open at a time, and nesting one inside another's still-open
+         ShowAsync throws and crashes an unpackaged app (no global unhandled-exception handler
+         here). -->
+    <Grid>
+        <!-- GridArea has a fixed size computed once in code-behind (SizeDialogToWindow), from the
+             window size alone — never from the tile content — so repopulating PageTiles on every
+             page turn can't feed back into a resize. Row 3 (pagination) sits below the grid,
+             outside any scrollable region, so it's always reachable. -->
+        <Grid RowSpacing="12" Visibility="{x:Bind State.CatalogueAreaVisibility, Mode=OneWay}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -95,5 +103,8 @@
             <TextBlock Text="{x:Bind State.PageLabel, Mode=OneWay}" VerticalAlignment="Center" />
             <Button Content="Next" Click="OnNextPage" IsEnabled="{x:Bind State.CanGoNext, Mode=OneWay}" />
         </StackPanel>
+        </Grid>
+
+        <views:ImageCropControl x:Name="CropControl" Visibility="{x:Bind State.CropAreaVisibility, Mode=OneWay}" />
     </Grid>
 </ContentDialog>
