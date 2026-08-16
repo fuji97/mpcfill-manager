@@ -15,11 +15,12 @@ public sealed partial class CardbackPreview : ObservableObject
     [ObservableProperty] public partial bool IsLoading { get; set; } = true;
     [ObservableProperty] public partial bool ImageFailed { get; set; }
 
-    public CardbackPreview(string cardbackId, string title, string usageLabel)
+    public CardbackPreview(string cardbackId, string title, string usageLabel, string? customImagePath = null)
     {
         CardbackId = cardbackId;
         Title = title;
         UsageLabel = usageLabel;
+        CustomImagePath = customImagePath;
     }
 
     public string CardbackId { get; }
@@ -27,6 +28,9 @@ public sealed partial class CardbackPreview : ObservableObject
     public string Title { get; }
 
     public string UsageLabel { get; }
+
+    /// <summary>Absolute path to a local file, or null when this back is Drive-hosted.</summary>
+    public string? CustomImagePath { get; }
 
     // Exposed as Visibility because x:Bind converters are unavailable in this template.
     public Visibility FailedVisibility => ImageFailed ? Visibility.Visible : Visibility.Collapsed;
@@ -67,7 +71,8 @@ public sealed partial class CardbackPreviewDialog : ContentDialog
             backs.Add(new CardbackPreview(
                 globalId,
                 "Order card back",
-                $"Used by {usingGlobal} of {viewModel.Cards.Count} card(s)"));
+                $"Used by {usingGlobal} of {viewModel.Cards.Count} card(s)",
+                viewModel.CustomCardbackImagePath));
         }
 
         return backs;
@@ -77,6 +82,28 @@ public sealed partial class CardbackPreviewDialog : ContentDialog
     {
         foreach (var back in Backs)
         {
+            // A custom local back is already on disk — read it directly, no cache or network
+            // involved, mirroring CardSlotViewModel.LoadImageAsync's custom-front branch.
+            if (back.CustomImagePath is { } customPath)
+            {
+                dispatcher.TryEnqueue(() =>
+                {
+                    if (File.Exists(customPath))
+                    {
+                        var bitmap = new BitmapImage { DecodePixelWidth = 400 };
+                        bitmap.UriSource = new Uri(customPath);
+                        back.Image = bitmap;
+                    }
+                    else
+                    {
+                        back.ImageFailed = true;
+                    }
+
+                    back.IsLoading = false;
+                });
+                continue;
+            }
+
             var path = await _cache.GetThumbnailAsync(back.CardbackId);
 
             dispatcher.TryEnqueue(() =>

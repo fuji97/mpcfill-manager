@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+This file provides guidance to AI agents when working with code in this repository.
 
 ## Commands
 
@@ -69,6 +69,17 @@ silently changes which back it prints with. `CardbackIntegrityTests` asserts thi
 sample corpus — treat it as a load-bearing invariant, not an incidental test.
 
 Merging **keeps duplicates**: two 100-card orders always merge to 200 cards.
+
+An order using a **custom local cardback** (`MpcOrder.HasCustomCardback`) has no lossless way to
+express "this card's back is a custom local image" as a per-slot override — `CardSlot.BackId` is
+Drive-id-only, and stays that way (per-slot local backs are out of scope). So if such an order loses
+the merge's cardback conflict, `OrderMerger.Merge` **throws `UnsupportedCardbackMergeException`**
+instead of falling back to `copy.BackId = order.CardbackId`, which would silently point the card at
+whatever Drive id the custom back's *placeholder* happened to be — printing the wrong art. This is
+the same safety property extended to the one case it can't otherwise preserve.
+`FindCardbackOptions` groups by `(CardbackId, CustomCardbackImagePath)`, not `CardbackId` alone, so
+two orders whose custom backs happen to share a placeholder id are never collapsed into "the same
+option."
 
 ### The grid never binds directly to `Cards`
 
@@ -203,20 +214,60 @@ running the real Python implementation.
 Note `sanitize` NFKD-decomposes: `"カード"` comes back as `ト` + a combining dakuten, so a sanitised
 name can differ from its input while rendering identically.
 
+### Custom local images require an explicit placeholder
+
+A slot's front (`CardSlot.CustomFrontImagePath`) or the order's global back
+(`MpcOrder.CustomCardbackImagePath`) can point at a user-supplied local file instead of a Drive
+image. Setting one is **never a bare file pick** — it's always paired with a placeholder identity
+(a Drive id/name/query the local image "pretends to be"), via `CardSlot.ApplyCustomImage`/
+`MpcOrder.ApplyCustomCardback`. This placeholder is not cosmetic: it's what `CardDetailsDialog`/
+`GetCardInfo` show as the card's identity, what `OrderXmlSerializer.LocalFileName` derives the
+exported filename from, and what the slot/order reverts to if the custom image is later cleared.
+Before this existed, `SetCustomImage` silently kept whatever front id a slot happened to have —
+deliberately closed off so two different custom images can never end up sharing a stale or
+accidental identity.
+
+The UI enforces this by making the picker dialogs (`ImageSearchDialog` for fronts,
+`CardbackSearchDialog` for the global back) double as the placeholder picker: a "Use a local file
+instead…" button opens a `FileOpenPicker`, then the **same dialog** switches into local-file mode
+and repurposes its existing search/catalogue grid to choose the placeholder — there is no separate
+dialog class for this. `PendingCustomImagePath` on the dialog signals local-file mode to the
+caller; cancelling before a placeholder is chosen means nothing is applied. `MainWindow.xaml.cs`'s
+`OnSetCustomImage` pre-supplies the file via `ImageSearchDialog`'s `initialLocalFilePath`
+constructor parameter so the dialog opens already in placeholder mode for that entry point, while
+`OnUpdateImage`'s dialog can switch into it mid-search via the in-dialog button.
+
+A per-slot **back** override (`CardSlot.BackId`, set while flipped to a card's back face) stays
+Drive-id-only — only the *global* back supports a custom local image. Picking a local file while
+flipped to a back face in `OnUpdateImage` is therefore not honored; only the front branch checks
+`dialog.PendingCustomImagePath`.
+
+The global back's custom image is exported the same simple way as a custom front: `<cardback>`
+stays plain text (just the sanitized local filename, run through `LocalFileName(MpcOrder)`), with
+no `sourceType`/`name`/`query` children added — unlike `<fronts><card>`, which does carry
+`<sourceType>Local File</sourceType>` for the same case. This was a deliberate simplicity choice:
+the desktop tool resolves *any* Local-File entry (front or back) from `cards/` by filename alone
+and never needs the placeholder itself, so there was no reason to add unverified new XML structure
+just for symmetry with fronts. The placeholder's name/query still needs *somewhere* to round-trip
+for in-app use, though — that's `.mpcproj`-only, via `ProjectSerializer`'s `<cardbackPlaceholder>`
+sidecar (see below), since plain `order.xml` has no room for it and doesn't need it.
+
 ### Save/load project (`.mpcproj`)
 
 `ProjectSerializer` reads/writes a self-contained project file — a zip containing `project.xml`
 (the same `<order>` element `OrderXmlSerializer.Build` produces, wrapped in `<project>` plus a
 `<sourceFiles>` provenance list) and an `images/` folder holding **copies of every custom front
-image** in use. This is deliberately *not* just `order.xml` with paths: the whole point is that
-reopening a project never depends on the original source XMLs or custom image files still
-existing at their original locations — `ProjectSerializerTests` pins this by deleting the source
-image after save and asserting load still succeeds.
+image** in use, plus the order's custom global back image, if set. This is deliberately *not* just
+`order.xml` with paths: the whole point is that reopening a project never depends on the original
+source XMLs or custom image files still existing at their original locations —
+`ProjectSerializerTests` pins this by deleting the source image after save and asserting load
+still succeeds.
 
 Drive-backed images are **not** embedded — they stay addressed by id and re-fetch through
 `ImageCache` on load, same as opening plain XML. Embedding is custom-images-only, via
 `OrderPackageExporter.CustomImageWorkList` (extracted out of `OrderPackageExporter` so both it and
-`ProjectSerializer` dedupe/name custom images identically).
+`ProjectSerializer` dedupe/name custom images identically; it now also emits a `WorkItem` for
+`MpcOrder.CustomCardbackImagePath` when set).
 
 **`OrderXmlSerializer.Parse` intentionally does *not* resolve `<sourceType>Local File</sourceType>`
 entries back into `CardSlot.CustomFrontImagePath`** — that was tried and reverted because
@@ -225,6 +276,14 @@ opposite behavior (the bare filename is deliberately not treated as a real path 
 plain `order.xml`). `ProjectSerializer.Load` instead reads `<sourceType>`/`<id>` directly off the
 raw XML itself to find which slots need an image extracted from `images/`, leaving the shared
 serializer's behavior untouched for everyone else.
+
+A custom global back has no `<sourceType>` marker to key off (see above — `<cardback>` deliberately
+stays plain text even for a local image), so `ProjectSerializer.Load` distinguishes "local
+filename" from "real Drive id" differently than it does for fronts: it checks whether `<cardback>`'s
+exact text matches an entry actually present under `images/` in *this* archive. The placeholder's
+name/query — which never fits in plain `<cardback>` text — round-trips separately via a
+`<cardbackPlaceholder name="..." query="..."/>` sidecar element, written only when
+`HasCustomCardback` is true, alongside `<groups>`/`<emptyExplicitGroups>`.
 
 Opening a project **replaces** the current working set (unlike Open XML, which merges into
 whatever is already loaded) — confirmed via a dialog in `MainWindow.xaml.cs` when there are

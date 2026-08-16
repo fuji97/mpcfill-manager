@@ -23,6 +23,10 @@
     <Compile Include="../MpcOrderManager/Services/FilenameSanitizer.cs" Link="Services/FilenameSanitizer.cs" />
     <Compile Include="../MpcOrderManager/Services/OrderPackageExporter.cs" Link="Services/OrderPackageExporter.cs" />
     <Compile Include="../MpcOrderManager/Services/ProjectSerializer.cs" Link="Services/ProjectSerializer.cs" />
+    <Compile Include="../MpcOrderManager/Services/BatchImportParser.cs" Link="Services/BatchImportParser.cs" />
+    <Compile Include="../MpcOrderManager/Services/BatchImportResolver.cs" Link="Services/BatchImportResolver.cs" />
+    <Compile Include="../MpcOrderManager/Services/BatchImportUrlResolver.cs" Link="Services/BatchImportUrlResolver.cs" />
+    <Compile Include="../MpcOrderManager/Services/DeckSiteImporter.cs" Link="Services/DeckSiteImporter.cs" />
   </ItemGroup>
 
 </Project>

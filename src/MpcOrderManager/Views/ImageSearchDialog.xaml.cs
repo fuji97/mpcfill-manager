@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Imaging;
 using MpcOrderManager.Services;
 using MpcOrderManager.ViewModels;
+using Windows.Storage.Pickers;
 using Windows.System;
 
 namespace MpcOrderManager.Views;
@@ -17,6 +18,13 @@ namespace MpcOrderManager.Views;
 /// is pre-seeded from the card's current name/query but is freely editable, since mpcfill.com is
 /// a search-driven catalogue and the user may want a wholly different card, not just another
 /// print of the current one.
+///
+/// Also doubles as the required placeholder picker for a custom local image: "Use a local file
+/// instead…" (or an <paramref name="initialLocalFilePath"/> passed at construction) switches the
+/// dialog into local-file mode, where the same search/select flow below is repurposed to choose
+/// which card the local file "pretends to be" rather than to pick a Drive image directly. The
+/// primary button then surfaces both <see cref="PendingCustomImagePath"/> and
+/// <see cref="SelectedId"/>/query, and the caller applies them together.
 /// </summary>
 public sealed partial class ImageSearchDialog : ContentDialog
 {
@@ -48,6 +56,7 @@ public sealed partial class ImageSearchDialog : ContentDialog
 
     private readonly MainViewModel _viewModel;
     private readonly ImageCache _cache;
+    private readonly nint _hwnd;
 
     private IReadOnlyList<string> _allIds = [];
     private int _pageIndex;
@@ -56,12 +65,13 @@ public sealed partial class ImageSearchDialog : ContentDialog
 
     private readonly Notifier _state = new();
 
-    public ImageSearchDialog(MainViewModel viewModel, string? seedQuery)
+    public ImageSearchDialog(MainViewModel viewModel, string? seedQuery, nint hwnd, string? initialLocalFilePath = null)
     {
         InitializeComponent();
 
         _viewModel = viewModel;
         _cache = viewModel.ImageCache;
+        _hwnd = hwnd;
 
         _state.StatusText = "Search for a card to see alternate art.";
         _state.PageLabel = "Page 0 of 0";
@@ -71,6 +81,7 @@ public sealed partial class ImageSearchDialog : ContentDialog
         _state.ExcludeTagsSummary = "Exclude tags";
 
         QueryBox.Text = seedQuery ?? string.Empty;
+        PendingCustomImagePath = initialLocalFilePath;
 
         foreach (var (label, _) in LanguageOptions)
         {
@@ -78,6 +89,11 @@ public sealed partial class ImageSearchDialog : ContentDialog
         }
 
         SeedFiltersFromViewModel();
+
+        if (PendingCustomImagePath is not null)
+        {
+            EnterLocalFileMode();
+        }
 
         Loaded += (_, _) =>
         {
@@ -104,6 +120,36 @@ public sealed partial class ImageSearchDialog : ContentDialog
                 XamlRoot.Changed -= OnXamlRootChanged;
             }
         };
+    }
+
+    /// <summary>The local file path picked via "Use a local file instead…", or null in the ordinary Drive-picker flow.</summary>
+    public string? PendingCustomImagePath { get; private set; }
+
+    private void EnterLocalFileMode()
+    {
+        PrimaryButtonText = "Use as placeholder";
+        _state.StatusText = "Search for the card this local image should pretend to be.";
+        _state.IsInLocalFileMode = true;
+    }
+
+    private async void OnUseLocalFileClicked(object sender, RoutedEventArgs e)
+    {
+        var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.PicturesLibrary };
+        foreach (var ext in (string[])[".png", ".jpg", ".jpeg", ".webp", ".bmp"])
+        {
+            picker.FileTypeFilter.Add(ext);
+        }
+
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, _hwnd);
+
+        var file = await picker.PickSingleFileAsync();
+        if (file is null)
+        {
+            return;
+        }
+
+        PendingCustomImagePath = file.Path;
+        EnterLocalFileMode();
     }
 
     /// <summary>Restores the last filters used this session (see <see cref="MainViewModel.CurrentSearchFilters"/>).</summary>
@@ -500,9 +546,16 @@ public sealed partial class ImageSearchDialog : ContentDialog
         private string _dpiRangeLabel = "DPI range (0–1500)";
         private string _includeTagsSummary = "Include tags";
         private string _excludeTagsSummary = "Exclude tags";
+        private bool _isInLocalFileMode;
 
         public bool IsSearching { get => _isSearching; set => SetProperty(ref _isSearching, value); }
         public string StatusText { get => _statusText; set => SetProperty(ref _statusText, value); }
+
+        public bool IsInLocalFileMode
+        {
+            get => _isInLocalFileMode;
+            set => SetProperty(ref _isInLocalFileMode, value);
+        }
         public bool CanGoPrevious { get => _canGoPrevious; set => SetProperty(ref _canGoPrevious, value); }
         public bool CanGoNext { get => _canGoNext; set => SetProperty(ref _canGoNext, value); }
         public string PageLabel { get => _pageLabel; set => SetProperty(ref _pageLabel, value); }

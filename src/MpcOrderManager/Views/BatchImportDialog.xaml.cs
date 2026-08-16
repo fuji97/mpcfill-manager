@@ -1,0 +1,263 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using MpcOrderManager.Models;
+using MpcOrderManager.Services;
+using MpcOrderManager.ViewModels;
+using Windows.Storage.Pickers;
+
+namespace MpcOrderManager.Views;
+
+/// <summary>
+/// Imports many cards at once from pasted text, CSV, or Google Drive file share links. Unlike
+/// <see cref="ImageSearchDialog"/>, there is no per-line confirmation grid — every line is
+/// auto-resolved to its top search result (or, for CSV/Drive links, an exact pinned id), and the
+/// user reviews/corrects the outcome afterward in the main card grid, same as any other loaded
+/// group. Follows the same caller-commits pattern as <see cref="ImageSearchDialog"/>: this dialog
+/// only exposes <see cref="GroupName"/>/<see cref="ResolvedSlots"/>, the caller applies them via
+/// <see cref="MainViewModel.ImportBatch"/> after <c>ShowAsync()</c> returns Primary.
+/// </summary>
+public sealed partial class BatchImportDialog : ContentDialog
+{
+    private readonly MainViewModel _viewModel;
+    private readonly nint _hwnd;
+    private readonly Notifier _state = new();
+
+    public BatchImportDialog(MainViewModel viewModel, nint hwnd)
+    {
+        InitializeComponent();
+
+        _viewModel = viewModel;
+        _hwnd = hwnd;
+
+        foreach (var name in _viewModel.GroupedCards.Select(g => g.SourceFile))
+        {
+            GroupBox.Items.Add(name);
+        }
+    }
+
+    public string GroupName { get; private set; } = string.Empty;
+
+    public IReadOnlyList<CardSlot> ResolvedSlots { get; private set; } = [];
+
+    private string? ResolveGroupName()
+    {
+        var newName = NewGroupBox.Text.Trim();
+        if (newName.Length > 0)
+        {
+            return newName;
+        }
+
+        return GroupBox.SelectedItem as string;
+    }
+
+    private async void OnPreviewClicked(object sender, RoutedEventArgs e)
+    {
+        var groupName = ResolveGroupName();
+        if (string.IsNullOrWhiteSpace(groupName))
+        {
+            _state.StatusText = "Enter a new group name or pick an existing one first.";
+            IsPrimaryButtonEnabled = false;
+            return;
+        }
+
+        _state.IsResolving = true;
+        IsPrimaryButtonEnabled = false;
+
+        try
+        {
+            var mode = ModePivot.SelectedIndex;
+            var warnings = new List<string>();
+
+            if (mode == 2)
+            {
+                await ResolveUrlsAsync(groupName, warnings).ConfigureAwait(true);
+            }
+            else
+            {
+                await ResolveTextOrCsvAsync(mode, groupName, warnings).ConfigureAwait(true);
+            }
+        }
+        finally
+        {
+            _state.IsResolving = false;
+        }
+    }
+
+    private async Task ResolveTextOrCsvAsync(int mode, string groupName, List<string> warnings)
+    {
+        var input = InputBox.Text;
+        var parseResult = mode == 0 ? BatchImportParser.ParseText(input) : BatchImportParser.ParseCsv(input);
+        warnings.AddRange(parseResult.Warnings);
+
+        if (parseResult.Lines.Count == 0)
+        {
+            GroupName = string.Empty;
+            ResolvedSlots = [];
+            IsPrimaryButtonEnabled = false;
+            _state.StatusText = warnings.Count > 0
+                ? string.Join(" ", warnings)
+                : "Nothing to import — paste some lines first.";
+            return;
+        }
+
+        var resolver = new BatchImportResolver(_viewModel.Api);
+        var resolveResult = await resolver
+            .ResolveAsync(parseResult.Lines, _viewModel.CurrentSearchFilters, groupName)
+            .ConfigureAwait(true);
+
+        GroupName = groupName;
+        ResolvedSlots = resolveResult.Resolved.Select(r => r.Slot).ToList();
+        IsPrimaryButtonEnabled = ResolvedSlots.Count > 0;
+
+        var summary = $"{resolveResult.Resolved.Count} of {parseResult.Lines.Count} line(s) resolved.";
+        if (resolveResult.Unresolved.Count > 0)
+        {
+            summary += $" {resolveResult.Unresolved.Count} not found: "
+                + string.Join(", ", resolveResult.Unresolved.Take(10).Select(u => u.Source.FrontQuery));
+        }
+
+        if (warnings.Count > 0)
+        {
+            summary += " " + string.Join(" ", warnings);
+        }
+
+        _state.StatusText = summary;
+    }
+
+    /// <summary>
+    /// Handles the URL mode: each line is either a Google Drive file share link (resolved
+    /// directly to a pinned <see cref="CardSlot.FrontId"/>, no search needed) or a public deck
+    /// URL from a supported site (Archidekt/Scryfall/CubeCobra/TappedOut, and Moxfield once a
+    /// User-Agent is configured — see <see cref="DeckSiteImporter"/>), which is fetched, flattened
+    /// to plain "quantity name" text, and resolved through the same
+    /// <see cref="BatchImportParser"/>/<see cref="BatchImportResolver"/> pipeline as Text mode.
+    /// </summary>
+    private async Task ResolveUrlsAsync(string groupName, List<string> warnings)
+    {
+        var lines = InputBox.Text.Split('\n')
+            .Select(l => l.Trim().TrimEnd('\r'))
+            .Where(l => l.Length > 0)
+            .ToList();
+
+        if (lines.Count == 0)
+        {
+            GroupName = string.Empty;
+            ResolvedSlots = [];
+            IsPrimaryButtonEnabled = false;
+            _state.StatusText = "Paste some links first.";
+            return;
+        }
+
+        var slots = new List<CardSlot>();
+        var deckTextLines = new List<string>();
+        var unresolvedCount = 0;
+
+        foreach (var url in lines)
+        {
+            if (BatchImportUrlResolver.IsFolderLink(url))
+            {
+                unresolvedCount++;
+                warnings.Add(
+                    "Folder links aren't supported — this would need a Google Drive API key this "
+                    + "app doesn't have. Paste individual file links, or use Text/CSV import instead.");
+                continue;
+            }
+
+            var driveId = BatchImportUrlResolver.TryExtractFileId(url);
+            if (driveId is not null)
+            {
+                slots.Add(new CardSlot { FrontId = driveId, FrontName = driveId, SourceFile = groupName });
+                continue;
+            }
+
+            var deckMatch = DeckSiteImporter.Match(url);
+            if (deckMatch is null)
+            {
+                unresolvedCount++;
+                warnings.Add($"Not a recognised Drive file link or supported deck URL: \"{url}\".");
+                continue;
+            }
+
+            try
+            {
+                var deck = await DeckSiteImporter.FetchAsync(_viewModel.Api.Http, deckMatch).ConfigureAwait(true);
+                deckTextLines.Add(deck.DeckText);
+            }
+            catch (NotSupportedException ex)
+            {
+                unresolvedCount++;
+                warnings.Add(ex.Message);
+            }
+            catch (HttpRequestException ex)
+            {
+                unresolvedCount++;
+                warnings.Add($"Could not fetch {DeckSiteImporter.DisplayName(deckMatch.Site)} deck: {ex.Message}");
+            }
+        }
+
+        var driveLinkCount = slots.Count;
+
+        if (deckTextLines.Count > 0)
+        {
+            var parseResult = BatchImportParser.ParseText(string.Join('\n', deckTextLines));
+            warnings.AddRange(parseResult.Warnings);
+
+            if (parseResult.Lines.Count > 0)
+            {
+                var resolver = new BatchImportResolver(_viewModel.Api);
+                var resolveResult = await resolver
+                    .ResolveAsync(parseResult.Lines, _viewModel.CurrentSearchFilters, groupName)
+                    .ConfigureAwait(true);
+
+                slots.AddRange(resolveResult.Resolved.Select(r => r.Slot));
+                unresolvedCount += resolveResult.Unresolved.Count;
+            }
+        }
+
+        GroupName = groupName;
+        ResolvedSlots = slots;
+        IsPrimaryButtonEnabled = slots.Count > 0;
+
+        var summary = deckTextLines.Count > 0
+            ? $"{slots.Count} card(s) resolved ({driveLinkCount} from Drive link(s), {slots.Count - driveLinkCount} from deck link(s))."
+            : $"{slots.Count} of {lines.Count} link(s) resolved.";
+
+        if (unresolvedCount > 0)
+        {
+            summary += $" {unresolvedCount} entr{(unresolvedCount == 1 ? "y" : "ies")} could not be used.";
+        }
+
+        if (warnings.Count > 0)
+        {
+            summary += " " + string.Join(" ", warnings.Distinct());
+        }
+
+        _state.StatusText = summary;
+    }
+
+    private async void OnLoadCsvFileClicked(object sender, RoutedEventArgs e)
+    {
+        var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
+        picker.FileTypeFilter.Add(".csv");
+
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, _hwnd);
+
+        var file = await picker.PickSingleFileAsync();
+        if (file is null)
+        {
+            return;
+        }
+
+        InputBox.Text = await Windows.Storage.FileIO.ReadTextAsync(file);
+    }
+
+    public sealed class Notifier : ObservableObject
+    {
+        private bool _isResolving;
+        private string _statusText = "Paste your cards, then press Preview.";
+
+        public bool IsResolving { get => _isResolving; set => SetProperty(ref _isResolving, value); }
+        public string StatusText { get => _statusText; set => SetProperty(ref _statusText, value); }
+    }
+}
