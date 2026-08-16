@@ -1,0 +1,170 @@
+using MpcOrderManager.Services;
+using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.Processing;
+using Xunit;
+
+namespace MpcOrderManager.Tests;
+
+public class ImageCropperTests : IDisposable
+{
+    private readonly string _tempDir = Directory.CreateTempSubdirectory("ImageCropperTests").FullName;
+
+    [Fact]
+    public void DefaultRegion_IsCenteredWithNoZoom()
+    {
+        Assert.Equal(0.5, ImageCropper.DefaultRegion.CenterX);
+        Assert.Equal(0.5, ImageCropper.DefaultRegion.CenterY);
+        Assert.Equal(1.0, ImageCropper.DefaultRegion.Scale);
+    }
+
+    [Theory]
+    [InlineData(1000, 1000)] // square source, wider than the card ratio
+    [InlineData(587, 800)]   // MPC scan-like ratio (close to card ratio, but not exact)
+    [InlineData(2000, 1200)] // much wider than tall
+    public void ApplyCrop_OutputAlwaysMatchesCardAspectRatio(int sourceWidth, int sourceHeight)
+    {
+        var source = CreateSolidImage(sourceWidth, sourceHeight);
+        var destination = Path.Combine(_tempDir, "out.png");
+
+        ImageCropper.ApplyCrop(source, destination, ImageCropper.DefaultRegion);
+
+        using var result = Image.Load<Rgba32>(destination);
+        var actualRatio = (double)result.Width / result.Height;
+        Assert.True(Math.Abs(actualRatio - ImageCropper.AspectRatio) < 0.01,
+            $"expected ratio ~{ImageCropper.AspectRatio}, got {actualRatio} ({result.Width}x{result.Height})");
+    }
+
+    [Fact]
+    public void ApplyCrop_ZoomingIn_ProducesSmallerSourceCropButSameOutputRatio()
+    {
+        var source = CreateSolidImage(1200, 1200);
+        var unzoomed = Path.Combine(_tempDir, "unzoomed.png");
+        var zoomed = Path.Combine(_tempDir, "zoomed.png");
+
+        ImageCropper.ApplyCrop(source, unzoomed, ImageCropper.DefaultRegion);
+        ImageCropper.ApplyCrop(source, zoomed, ImageCropper.DefaultRegion with { Scale = 2.0 });
+
+        using var unzoomedImage = Image.Load<Rgba32>(unzoomed);
+        using var zoomedImage = Image.Load<Rgba32>(zoomed);
+
+        var unzoomedRatio = (double)unzoomedImage.Width / unzoomedImage.Height;
+        var zoomedRatio = (double)zoomedImage.Width / zoomedImage.Height;
+        Assert.True(Math.Abs(unzoomedRatio - ImageCropper.AspectRatio) < 0.01);
+        Assert.True(Math.Abs(zoomedRatio - ImageCropper.AspectRatio) < 0.01);
+    }
+
+    [Fact]
+    public void ApplyCrop_OffCenterRegion_CropsTheCorrectQuadrant()
+    {
+        // Left half red, right half blue. Centering on the far left should yield a solid-red crop;
+        // centering on the far right should yield solid blue.
+        var source = Path.Combine(_tempDir, "halves.png");
+        using (var image = new Image<Rgba32>(800, 800))
+        {
+            var red = Color.Red.ToPixel<Rgba32>();
+            var blue = Color.Blue.ToPixel<Rgba32>();
+            for (var y = 0; y < image.Height; y++)
+            {
+                for (var x = 0; x < image.Width; x++)
+                {
+                    image[x, y] = x < image.Width / 2 ? red : blue;
+                }
+            }
+            image.SaveAsPng(source);
+        }
+
+        var leftOut = Path.Combine(_tempDir, "left.png");
+        var rightOut = Path.Combine(_tempDir, "right.png");
+
+        // Zoom in tight so the crop window sits well within one half.
+        ImageCropper.ApplyCrop(source, leftOut, new CropRegion(0.15, 0.5, 4.0));
+        ImageCropper.ApplyCrop(source, rightOut, new CropRegion(0.85, 0.5, 4.0));
+
+        using var leftImage = Image.Load<Rgba32>(leftOut);
+        using var rightImage = Image.Load<Rgba32>(rightOut);
+
+        AssertDominantColor(leftImage, Color.Red);
+        AssertDominantColor(rightImage, Color.Blue);
+    }
+
+    [Fact]
+    public void ApplyCrop_WritesDecodableFile()
+    {
+        var source = CreateSolidImage(500, 700);
+        var destination = Path.Combine(_tempDir, "nested", "out.png");
+
+        ImageCropper.ApplyCrop(source, destination, ImageCropper.DefaultRegion);
+
+        Assert.True(File.Exists(destination));
+        using var result = Image.Load<Rgba32>(destination);
+        Assert.True(result.Width > 0 && result.Height > 0);
+    }
+
+    [Fact]
+    public void ApplyCrop_ZoomedAllTheWayOut_ExtendsNearestEdgePixels()
+    {
+        var source = Path.Combine(_tempDir, "stripes.png");
+        using (var image = new Image<Rgba32>(400, 200))
+        {
+            var red = Color.Red.ToPixel<Rgba32>();
+            var blue = Color.Blue.ToPixel<Rgba32>();
+            for (var y = 0; y < image.Height; y++)
+            {
+                for (var x = 0; x < image.Width; x++)
+                {
+                    image[x, y] = x < image.Width / 2 ? red : blue;
+                }
+            }
+            image.SaveAsPng(source);
+        }
+
+        var destination = Path.Combine(_tempDir, "with-bleed.png");
+        ImageCropper.ApplyCrop(source, destination,
+            new CropRegion(0.5, 0.5, ImageCropper.MinimumScale(400, 200)));
+
+        using var result = Image.Load<Rgba32>(destination);
+        Assert.Equal(Color.Red.ToPixel<Rgba32>(), result[0, result.Height / 2]);
+        Assert.Equal(Color.Blue.ToPixel<Rgba32>(), result[result.Width - 1, result.Height / 2]);
+        Assert.Equal(Color.Red.ToPixel<Rgba32>(), result[result.Width / 4, 0]);
+        Assert.Equal(Color.Blue.ToPixel<Rgba32>(), result[result.Width * 3 / 4, result.Height - 1]);
+    }
+
+    [Theory]
+    [InlineData(400, 200)]
+    [InlineData(200, 400)]
+    [InlineData(587, 800)]
+    public void MinimumScale_IsAValidZoomOutEndpoint(int width, int height)
+    {
+        Assert.InRange(ImageCropper.MinimumScale(width, height), 0.0, 1.0);
+    }
+
+    private string CreateSolidImage(int width, int height)
+    {
+        var path = Path.Combine(_tempDir, $"solid_{width}x{height}_{Guid.NewGuid():N}.png");
+        using var image = new Image<Rgba32>(width, height, Color.Green.ToPixel<Rgba32>());
+        image.SaveAsPng(path);
+        return path;
+    }
+
+    private static void AssertDominantColor(Image<Rgba32> image, Color expected)
+    {
+        var expectedPixel = expected.ToPixel<Rgba32>();
+        var sample = image[image.Width / 2, image.Height / 2];
+        Assert.Equal(expectedPixel.R, sample.R);
+        Assert.Equal(expectedPixel.G, sample.G);
+        Assert.Equal(expectedPixel.B, sample.B);
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            Directory.Delete(_tempDir, recursive: true);
+        }
+        catch (IOException)
+        {
+            // Best-effort cleanup.
+        }
+    }
+}

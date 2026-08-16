@@ -672,8 +672,16 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        var destinationPath = CustomImagePaths.NewCroppedFilePath();
+        var cropDialog = new ImageCropDialog(file.Path, destinationPath) { XamlRoot = Content.XamlRoot };
+        var cropResult = await cropDialog.ShowAsync();
+        if (cropResult != ContentDialogResult.Primary || cropDialog.CroppedImagePath is not { } croppedPath)
+        {
+            return;
+        }
+
         var seedQuery = card.Slot.FrontQuery ?? card.Slot.FrontName;
-        var dialog = new ImageSearchDialog(ViewModel, seedQuery, Hwnd, initialLocalFilePath: file.Path)
+        var dialog = new ImageSearchDialog(ViewModel, seedQuery, Hwnd, initialLocalFilePath: croppedPath)
         {
             XamlRoot = Content.XamlRoot,
         };
@@ -685,7 +693,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        card.SetCustomImageWithPlaceholder(file.Path, selectedId, placeholderName: null, placeholderQuery: seedQuery);
+        card.SetCustomImageWithPlaceholder(croppedPath, selectedId, placeholderName: null, placeholderQuery: seedQuery);
         ViewModel.Status = $"Slot {card.SlotLabel} now uses {Path.GetFileName(file.Path)}.";
     }
 

@@ -128,9 +128,19 @@ public sealed partial class ImageSearchDialog : ContentDialog
     private void EnterLocalFileMode()
     {
         PrimaryButtonText = "Use as placeholder";
+        // No placeholder is chosen yet at this point (a fresh search grid, nothing selected) —
+        // re-disable until OnSelectionChanged picks a result, mirroring the plain Drive-picker
+        // flow's own IsPrimaryButtonEnabled="False" starting state.
+        IsPrimaryButtonEnabled = SelectedId is not null;
         _state.StatusText = "Search for the card this local image should pretend to be.";
         _state.IsInLocalFileMode = true;
     }
+
+    // Set while ImageCropControl is standing in for the search grid (between "Use a local file
+    // instead…" and the crop being accepted), so OnPrimaryButtonClick knows to apply the crop
+    // instead of treating the click as "use selected image".
+    private string? _pendingCropSourcePath;
+    private string? _pendingCropDestinationPath;
 
     private async void OnUseLocalFileClicked(object sender, RoutedEventArgs e)
     {
@@ -148,8 +158,53 @@ public sealed partial class ImageSearchDialog : ContentDialog
             return;
         }
 
-        PendingCustomImagePath = file.Path;
+        _pendingCropSourcePath = file.Path;
+        _pendingCropDestinationPath = CustomImagePaths.NewCroppedFilePath();
+
+        PrimaryButtonText = "Use this crop";
+        IsPrimaryButtonEnabled = true;
+        _state.IsCropping = true;
+        await CropControl.LoadAsync(file.Path);
+    }
+
+    /// <summary>
+    /// Applies the pending crop and enters local-file (placeholder-search) mode. Called from
+    /// OnPrimaryButtonClick while IsCropping is true, instead of nesting a second ContentDialog —
+    /// WinUI 3 only allows one ContentDialog open at a time, and this dialog is already open.
+    /// </summary>
+    private bool TryApplyPendingCrop()
+    {
+        if (_pendingCropSourcePath is null || _pendingCropDestinationPath is null)
+        {
+            return false;
+        }
+
+        if (!CropControl.ApplyCrop(_pendingCropDestinationPath))
+        {
+            // ApplyCrop already set CropControl.State.StatusText with the error; stay in
+            // cropping mode so the user sees it and can retry or pick a different file.
+            return false;
+        }
+
+        PendingCustomImagePath = _pendingCropDestinationPath;
+        _pendingCropSourcePath = null;
+        _pendingCropDestinationPath = null;
+
+        _state.IsCropping = false;
         EnterLocalFileMode();
+        return true;
+    }
+
+    private void OnPrimaryButtonClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)
+    {
+        if (_state.IsCropping)
+        {
+            // Applying the crop is synchronous (ImageCropper.ApplyCrop) and just re-enters
+            // local-file mode on success — the dialog should stay open either way, so always
+            // cancel this click and let the user press the (now re-labeled) Primary button again.
+            args.Cancel = true;
+            TryApplyPendingCrop();
+        }
     }
 
     /// <summary>Restores the last filters used this session (see <see cref="MainViewModel.CurrentSearchFilters"/>).</summary>
@@ -547,6 +602,7 @@ public sealed partial class ImageSearchDialog : ContentDialog
         private string _includeTagsSummary = "Include tags";
         private string _excludeTagsSummary = "Exclude tags";
         private bool _isInLocalFileMode;
+        private bool _isCropping;
 
         public bool IsSearching { get => _isSearching; set => SetProperty(ref _isSearching, value); }
         public string StatusText { get => _statusText; set => SetProperty(ref _statusText, value); }
@@ -556,6 +612,27 @@ public sealed partial class ImageSearchDialog : ContentDialog
             get => _isInLocalFileMode;
             set => SetProperty(ref _isInLocalFileMode, value);
         }
+
+        /// <summary>
+        /// True while ImageCropControl is standing in for the search grid, between "Use a local
+        /// file instead…" and the crop being accepted or cancelled. Drives
+        /// SearchAreaVisibility/CropAreaVisibility together so exactly one of the two is shown.
+        /// </summary>
+        public bool IsCropping
+        {
+            get => _isCropping;
+            set
+            {
+                if (SetProperty(ref _isCropping, value))
+                {
+                    OnPropertyChanged(nameof(SearchAreaVisibility));
+                    OnPropertyChanged(nameof(CropAreaVisibility));
+                }
+            }
+        }
+
+        public Visibility SearchAreaVisibility => IsCropping ? Visibility.Collapsed : Visibility.Visible;
+        public Visibility CropAreaVisibility => IsCropping ? Visibility.Visible : Visibility.Collapsed;
         public bool CanGoPrevious { get => _canGoPrevious; set => SetProperty(ref _canGoPrevious, value); }
         public bool CanGoNext { get => _canGoNext; set => SetProperty(ref _canGoNext, value); }
         public string PageLabel { get => _pageLabel; set => SetProperty(ref _pageLabel, value); }

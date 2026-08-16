@@ -8,6 +8,11 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- Decode/crop/resize/encode for the local-image crop tool; pure managed code, no UI dependency. -->
+    <PackageReference Include="SixLabors.ImageSharp" Version="3.1.12" />
+  </ItemGroup>
+
   <!--
     The models and services live physically under src/MpcOrderManager so the app folder
     stays the natural place to read the code, but they compile into this UI-free library
@@ -21,6 +26,8 @@
     <Compile Include="../MpcOrderManager/Services/MpcFillApiClient.cs" Link="Services/MpcFillApiClient.cs" />
     <Compile Include="../MpcOrderManager/Services/ImageCache.cs" Link="Services/ImageCache.cs" />
     <Compile Include="../MpcOrderManager/Services/FilenameSanitizer.cs" Link="Services/FilenameSanitizer.cs" />
+    <Compile Include="../MpcOrderManager/Services/ImageCropper.cs" Link="Services/ImageCropper.cs" />
+    <Compile Include="../MpcOrderManager/Services/CustomImagePaths.cs" Link="Services/CustomImagePaths.cs" />
     <Compile Include="../MpcOrderManager/Services/OrderPackageExporter.cs" Link="Services/OrderPackageExporter.cs" />
     <Compile Include="../MpcOrderManager/Services/ProjectSerializer.cs" Link="Services/ProjectSerializer.cs" />
     <Compile Include="../MpcOrderManager/Services/BatchImportParser.cs" Link="Services/BatchImportParser.cs" />
