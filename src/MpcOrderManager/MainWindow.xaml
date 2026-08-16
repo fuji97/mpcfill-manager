@@ -144,7 +144,7 @@
                     -->
                     <Expander HorizontalAlignment="Left" HorizontalContentAlignment="Left"
                               VerticalContentAlignment="Center"
-                              Width="1032"
+                              Width="1132"
                               IsExpanded="{x:Bind IsExpanded, Mode=TwoWay}">
                         <Expander.Header>
                             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
@@ -179,7 +179,7 @@
                         <!-- GridView virtualises by default, which is what keeps 850+ tiles smooth. -->
                         <GridView Padding="12,12,0,0"
                                   Background="Transparent"
-                                  MaxWidth="1032"
+                                  MaxWidth="1132"
                                   ItemsSource="{x:Bind Cards, Mode=OneWay}"
                                   SelectionMode="None"
                                   IsItemClickEnabled="False"
