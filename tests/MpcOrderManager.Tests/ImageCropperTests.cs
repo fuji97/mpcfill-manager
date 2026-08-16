@@ -139,6 +139,59 @@ public class ImageCropperTests : IDisposable
         Assert.InRange(ImageCropper.MinimumScale(width, height), 0.0, 1.0);
     }
 
+    [Fact]
+    public void ApplyCrop_AllowsScaleBeyondWholeImageFit()
+    {
+        var source = CreateSolidImage(630, 880);
+        var destination = Path.Combine(_tempDir, "extra-bleed.png");
+        var wholeImageFit = ImageCropper.MinimumScale(630, 880);
+
+        ImageCropper.ApplyCrop(source, destination,
+            new CropRegion(0.5, 0.5, wholeImageFit / 1.10));
+
+        using var result = Image.Load<Rgba32>(destination);
+        Assert.Equal(Color.Green.ToPixel<Rgba32>(), result[0, 0]);
+        Assert.Equal(Color.Green.ToPixel<Rgba32>(), result[result.Width - 1, result.Height - 1]);
+    }
+
+    [Fact]
+    public void ApplyCrop_ExtraBleed_FillsTransparentRoundedCornersFromVisibleArtwork()
+    {
+        var source = Path.Combine(_tempDir, "transparent-corners.png");
+        using (var image = new Image<Rgba32>(100, 140))
+        {
+            var artwork = Color.Purple.ToPixel<Rgba32>();
+            var antialiasFringe = new Rgba32(0, 0, 0, 8);
+            for (var y = 9; y < 131; y++)
+            {
+                for (var x = 9; x < 91; x++)
+                {
+                    image[x, y] = antialiasFringe;
+                }
+            }
+            for (var y = 10; y < 130; y++)
+            {
+                for (var x = 10; x < 90; x++)
+                {
+                    image[x, y] = artwork;
+                }
+            }
+            image.SaveAsPng(source);
+        }
+
+        var destination = Path.Combine(_tempDir, "filled-corners.png");
+        var wholeImageFit = ImageCropper.MinimumScale(100, 140);
+        ImageCropper.ApplyCrop(source, destination,
+            new CropRegion(0.5, 0.5, wholeImageFit / 1.20));
+
+        using var result = Image.Load<Rgba32>(destination);
+        var expected = Color.Purple.ToPixel<Rgba32>();
+        Assert.Equal(expected, result[0, 0]);
+        Assert.Equal(expected, result[result.Width - 1, 0]);
+        Assert.Equal(expected, result[0, result.Height - 1]);
+        Assert.Equal(expected, result[result.Width - 1, result.Height - 1]);
+    }
+
     private string CreateSolidImage(int width, int height)
     {
         var path = Path.Combine(_tempDir, $"solid_{width}x{height}_{Guid.NewGuid():N}.png");

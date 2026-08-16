@@ -51,7 +51,10 @@ public static class ImageCropper
 
         // Values below 1 reveal more of the source. At the furthest-out scale the whole source is
         // visible and any remaining print area is filled by extending its nearest edge pixels.
-        var scale = Math.Max(region.Scale, MinimumScale(image.Width, image.Height));
+        // MinimumScale is the whole-image-fit landmark used by the UI, not a hard export limit.
+        // Lower zoom values intentionally frame beyond every source edge so real extra bleed can
+        // be generated. Keep only a defensive non-zero floor for programmatic callers.
+        var scale = Math.Max(region.Scale, 0.01);
         var windowWidth = cropWidth / scale;
         var windowHeight = cropHeight / scale;
 
@@ -95,6 +98,7 @@ public static class ImageCropper
         double sourceHeight, int outputWidth, int outputHeight)
     {
         var output = new Image<Rgba32>(outputWidth, outputHeight);
+        var transparentEdgeFallbacks = new Dictionary<(int X, int Y, int StepX, int StepY), Rgba32>();
         output.ProcessPixelRows(source, (destinationAccessor, sourceAccessor) =>
         {
             for (var outputY = 0; outputY < outputHeight; outputY++)
@@ -108,7 +112,55 @@ public static class ImageCropper
                 {
                     var sourcePixelX = sourceX + (outputX + 0.5) * sourceWidth / outputWidth - 0.5;
                     var x = Math.Clamp((int)Math.Round(sourcePixelX), 0, source.Width - 1);
-                    destinationRow[outputX] = sourceRow[x];
+                    var pixel = sourceRow[x];
+
+                    // Rounded PNG artwork commonly has transparent corner pixels. Blindly
+                    // clamping an out-of-bounds sample to (0,0), for example, extends that
+                    // transparency into a large empty corner even though the adjacent top and
+                    // side bleeds are correct. Walk inward from only the crossed edge(s) until
+                    // visible artwork is reached. Cache boundary results because every pixel in
+                    // an extended strip resolves through the same small set of edge coordinates.
+                    var stepX = sourcePixelX < 0 ? 1 : sourcePixelX >= source.Width ? -1 : 0;
+                    var stepY = sourcePixelY < 0 ? 1 : sourcePixelY >= source.Height ? -1 : 0;
+                    // Treat the low-alpha antialias fringe around a rounded corner as empty too.
+                    // Stopping at the first A=1 pixel merely stretches that dark fringe into a
+                    // quarter-circle artifact across the generated corner.
+                    if (pixel.A < 240 && (stepX != 0 || stepY != 0))
+                    {
+                        var key = (x, y, stepX, stepY);
+                        if (!transparentEdgeFallbacks.TryGetValue(key, out pixel))
+                        {
+                            var searchX = x;
+                            var searchY = y;
+                            while (pixel.A < 240)
+                            {
+                                var nextX = searchX + stepX;
+                                var nextY = searchY + stepY;
+                                if ((uint)nextX >= (uint)source.Width ||
+                                    (uint)nextY >= (uint)source.Height ||
+                                    (nextX == searchX && nextY == searchY))
+                                {
+                                    break;
+                                }
+
+                                searchX = nextX;
+                                searchY = nextY;
+                                pixel = sourceAccessor.GetRowSpan(searchY)[searchX];
+                            }
+
+                            transparentEdgeFallbacks[key] = pixel;
+                        }
+
+                        // Generated print bleed must be opaque. The selected source color may be
+                        // an almost-opaque antialias pixel at the threshold, so discard its alpha
+                        // after choosing the visible artwork color.
+                        if (pixel.A >= 240)
+                        {
+                            pixel.A = 255;
+                        }
+                    }
+
+                    destinationRow[outputX] = pixel;
                 }
             }
         });
