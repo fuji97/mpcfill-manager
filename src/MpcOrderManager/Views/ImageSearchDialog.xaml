@@ -31,17 +31,31 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="8">
             <TextBox x:Name="QueryBox" Width="500" PlaceholderText="Search mpcfill.com…"
                      KeyDown="OnQueryBoxKeyDown" />
             <Button x:Name="SearchButton" Content="Search" Click="OnSearchClicked" />
+            <Button x:Name="LocalFileButton" Content="Use a local file instead…" Click="OnUseLocalFileClicked" />
         </StackPanel>
+
+        <!-- Shown only once a local file has been picked (LocalFileModeVisibility), replacing
+             the free-text search prompt with an explanation that a selection here now chooses
+             the placeholder identity the local image "pretends to be", not the image itself. -->
+        <InfoBar Grid.Row="1" IsOpen="{x:Bind State.IsInLocalFileMode, Mode=OneWay}"
+                 Severity="Informational" IsClosable="False"
+                 Title="Choose a placeholder"
+                 Message="Search and pick the card this local image should pretend to be. Its search result never overwrites your file — only its identity is used.">
+            <InfoBar.ActionButton>
+                <Button Content="Change file…" Click="OnUseLocalFileClicked" />
+            </InfoBar.ActionButton>
+        </InfoBar>
 
         <!-- Filters never auto-search — RunSearchAsync reads current control values only when
              the user presses Search/Enter, same trigger as before this section existed. -->
-        <Expander Grid.Row="1" Header="Filters" HorizontalAlignment="Stretch"
+        <Expander Grid.Row="2" Header="Filters" HorizontalAlignment="Stretch"
                    HorizontalContentAlignment="Left">
             <Grid ColumnSpacing="24" RowSpacing="12" Padding="4">
                 <Grid.ColumnDefinitions>
@@ -156,7 +170,7 @@
             </Grid>
         </Expander>
 
-        <Grid x:Name="GridArea" Grid.Row="2">
+        <Grid x:Name="GridArea" Grid.Row="3">
             <ProgressRing IsActive="{x:Bind State.IsSearching, Mode=OneWay}" Width="32" Height="32" />
 
             <TextBlock Text="{x:Bind State.StatusText, Mode=OneWay}"
@@ -201,7 +215,7 @@
             </GridView>
         </Grid>
 
-        <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+        <StackPanel Grid.Row="4" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
             <Button Content="Previous" Click="OnPreviousPage" IsEnabled="{x:Bind State.CanGoPrevious, Mode=OneWay}" />
             <TextBlock Text="{x:Bind State.PageLabel, Mode=OneWay}" VerticalAlignment="Center" />
             <Button Content="Next" Click="OnNextPage" IsEnabled="{x:Bind State.CanGoNext, Mode=OneWay}" />

@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
 using MpcOrderManager.Services;
 using MpcOrderManager.ViewModels;
+using Windows.Storage.Pickers;
 
 namespace MpcOrderManager.Views;
 
@@ -13,6 +14,11 @@ namespace MpcOrderManager.Views;
 /// Browses mpcfill.com's full cardback catalogue and lets the user pick one to become the
 /// order's global default back. There is no search box — the cardbacks endpoint has no query
 /// parameter, it always returns the full catalogue.
+///
+/// Also doubles as the required placeholder picker for a custom local back image: "Use a local
+/// file instead…" switches the dialog into local-file mode, where the same catalogue grid below
+/// is repurposed to choose which card back the local file "pretends to be" rather than to pick a
+/// Drive image directly — mirroring <see cref="ImageSearchDialog"/>'s equivalent front-image flow.
 /// </summary>
 public sealed partial class CardbackSearchDialog : ContentDialog
 {
@@ -24,6 +30,7 @@ public sealed partial class CardbackSearchDialog : ContentDialog
 
     private readonly MainViewModel _viewModel;
     private readonly ImageCache _cache;
+    private readonly nint _hwnd;
 
     private IReadOnlyList<string> _allIds = [];
     private int _pageIndex;
@@ -32,12 +39,13 @@ public sealed partial class CardbackSearchDialog : ContentDialog
 
     private readonly Notifier _state = new();
 
-    public CardbackSearchDialog(MainViewModel viewModel)
+    public CardbackSearchDialog(MainViewModel viewModel, nint hwnd)
     {
         InitializeComponent();
 
         _viewModel = viewModel;
         _cache = viewModel.ImageCache;
+        _hwnd = hwnd;
 
         _state.IsLoading = true;
         _state.StatusText = "Loading card backs…";
@@ -63,6 +71,31 @@ public sealed partial class CardbackSearchDialog : ContentDialog
                 XamlRoot.Changed -= OnXamlRootChanged;
             }
         };
+    }
+
+    /// <summary>The local file path picked via "Use a local file instead…", or null in the ordinary Drive-picker flow.</summary>
+    public string? PendingCustomImagePath { get; private set; }
+
+    private async void OnUseLocalFileClicked(object sender, RoutedEventArgs e)
+    {
+        var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.PicturesLibrary };
+        foreach (var ext in (string[])[".png", ".jpg", ".jpeg", ".webp", ".bmp"])
+        {
+            picker.FileTypeFilter.Add(ext);
+        }
+
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, _hwnd);
+
+        var file = await picker.PickSingleFileAsync();
+        if (file is null)
+        {
+            return;
+        }
+
+        PendingCustomImagePath = file.Path;
+        PrimaryButtonText = "Use as placeholder";
+        _state.StatusText = "Pick the card back this local image should pretend to be.";
+        _state.IsInLocalFileMode = true;
     }
 
     // XamlRoot.Changed fires for the app window's actual resize, not for our own dialog-content
@@ -243,12 +276,19 @@ public sealed partial class CardbackSearchDialog : ContentDialog
         private bool _canGoNext;
         private string _pageLabel = string.Empty;
         private Visibility _emptyResultsVisibility;
+        private bool _isInLocalFileMode;
 
         public bool IsLoading { get => _isLoading; set => SetProperty(ref _isLoading, value); }
         public string StatusText { get => _statusText; set => SetProperty(ref _statusText, value); }
         public bool CanGoPrevious { get => _canGoPrevious; set => SetProperty(ref _canGoPrevious, value); }
         public bool CanGoNext { get => _canGoNext; set => SetProperty(ref _canGoNext, value); }
         public string PageLabel { get => _pageLabel; set => SetProperty(ref _pageLabel, value); }
+
+        public bool IsInLocalFileMode
+        {
+            get => _isInLocalFileMode;
+            set => SetProperty(ref _isInLocalFileMode, value);
+        }
 
         public Visibility EmptyResultsVisibility
         {

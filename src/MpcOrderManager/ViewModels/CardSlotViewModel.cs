@@ -71,8 +71,10 @@ public sealed partial class CardSlotViewModel : ObservableObject
     public Visibility SelectionVisibility => IsSelected ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>
-    /// Points this slot's front at a file on disk. The tile reloads from that file, and export
-    /// copies it into the package rather than downloading <see cref="CardSlot.FrontId"/>.
+    /// Clears this slot's custom front image, reverting to whatever placeholder id/name/query it
+    /// already had — clearing is a revert, not a new placeholder choice, so no placeholder
+    /// parameter is needed here. To set a custom image, see
+    /// <see cref="SetCustomImageWithPlaceholder"/>, which requires one.
     /// </summary>
     public void SetCustomImage(string? path)
     {
@@ -84,6 +86,29 @@ public sealed partial class CardSlotViewModel : ObservableObject
         OnPropertyChanged(nameof(CustomImageVisibility));
 
         // Force a reload so the tile shows the new source immediately.
+        Image = null;
+        ImageFailed = false;
+        _ = LoadImageAsync();
+    }
+
+    /// <summary>
+    /// Points this slot's front at a file on disk, together with the placeholder identity it
+    /// "pretends to be" — the id/name/query shown elsewhere in the app (search metadata, the
+    /// exported file name, what the slot reverts to if the custom image is later cleared). The
+    /// placeholder is required every time a custom image is attached, rather than silently
+    /// inheriting whatever front the slot had before, so two different custom images never end
+    /// up sharing a stale or accidental identity. Export copies the file into the package rather
+    /// than downloading <see cref="CardSlot.FrontId"/>.
+    /// </summary>
+    public void SetCustomImageWithPlaceholder(string path, string placeholderId, string? placeholderName, string? placeholderQuery)
+    {
+        Slot.ApplyCustomImage(path, placeholderId, placeholderName, placeholderQuery);
+        DisplayName = PrettyName(!ShowingBack ? Path.GetFileName(path) : Slot.BackName);
+
+        OnPropertyChanged(nameof(HasCustomImage));
+        OnPropertyChanged(nameof(CustomImageVisibility));
+        OnPropertyChanged(nameof(CurrentImageId));
+
         Image = null;
         ImageFailed = false;
         _ = LoadImageAsync();

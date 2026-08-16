@@ -180,7 +180,14 @@ public static class OrderXmlSerializer
             root.Add(backs);
         }
 
-        if (!string.IsNullOrWhiteSpace(order.CardbackId))
+        if (order.HasCustomCardback)
+        {
+            // Same treatment as a Local-File front: <cardback> stays plain text, holding the
+            // sanitized local filename instead of a Drive id. The desktop tool resolves it from
+            // cards/ by filename regardless of front/back, so no sourceType marker is needed here.
+            root.Add(new XElement("cardback", LocalFileName(order)));
+        }
+        else if (!string.IsNullOrWhiteSpace(order.CardbackId))
         {
             root.Add(new XElement("cardback", order.CardbackId));
         }
@@ -199,18 +206,28 @@ public static class OrderXmlSerializer
     /// Derived from the card's display name so the folder is browsable, falling back to the
     /// original file's name, and always run through the tool's own sanitiser.
     /// </summary>
-    public static string LocalFileName(CardSlot slot)
+    public static string LocalFileName(CardSlot slot) =>
+        LocalFileNameFor(slot.CustomFrontImagePath, slot.FrontName);
+
+    /// <summary>
+    /// File name used for the order's custom global back inside the package's <c>cards/</c>
+    /// folder. Mirrors <see cref="LocalFileName(CardSlot)"/> but for the order-level back.
+    /// </summary>
+    public static string LocalFileName(MpcOrder order) =>
+        LocalFileNameFor(order.CustomCardbackImagePath, order.CardbackName);
+
+    private static string LocalFileNameFor(string? customImagePath, string? displayName)
     {
-        var extension = Path.GetExtension(slot.CustomFrontImagePath);
+        var extension = Path.GetExtension(customImagePath);
         if (string.IsNullOrWhiteSpace(extension))
         {
             extension = ".png";
         }
 
-        var stem = Path.GetFileNameWithoutExtension(slot.FrontName);
+        var stem = Path.GetFileNameWithoutExtension(displayName);
         if (string.IsNullOrWhiteSpace(stem))
         {
-            stem = Path.GetFileNameWithoutExtension(slot.CustomFrontImagePath) ?? "custom";
+            stem = Path.GetFileNameWithoutExtension(customImagePath) ?? "custom";
         }
 
         return FilenameSanitizer.Sanitize(stem + extension);

@@ -71,6 +71,10 @@ public sealed class MpcFillApiClient(HttpClient? httpClient = null) : IDisposabl
     private IReadOnlyList<string>? _tagsCache;
     private readonly SemaphoreSlim _tagsLock = new(1, 1);
 
+    /// <summary>Shared HTTP client, exposed so batch import's deck-site fetchers reuse the same
+    /// connection pool/timeout instead of creating their own <see cref="HttpClient"/>.</summary>
+    public HttpClient Http => _http;
+
     public static string SmallThumbnailUrl(string driveId) =>
         $"https://drive.google.com/thumbnail?sz=w400-h400&id={driveId}";
 

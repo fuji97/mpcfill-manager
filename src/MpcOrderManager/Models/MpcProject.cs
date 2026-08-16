@@ -11,4 +11,12 @@ public sealed class MpcProject
     public required MpcOrder Order { get; init; }
 
     public List<string> SourceFilePaths { get; init; } = [];
+
+    /// <summary>
+    /// Names of groups the user created explicitly (via "New group…") that currently hold no
+    /// cards. Mirrors <c>MainViewModel._explicitGroups</c> — without this, an empty explicit
+    /// group has no cards to carry its name through <see cref="Order"/>'s slots and would
+    /// silently vanish on save/reload.
+    /// </summary>
+    public List<string> EmptyExplicitGroups { get; init; } = [];
 }

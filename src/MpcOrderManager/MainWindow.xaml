@@ -43,6 +43,8 @@
             <AppBarButton Icon="OpenFile" Label="Open XML…" Click="OnOpenFiles" />
             <AppBarButton Icon="NewFolder" Label="New group…" Click="OnCreateGroup"
                           ToolTipService.ToolTip="Create an empty card group, the same as loading an XML file" />
+            <AppBarButton Icon="ImportAll" Label="Batch import…" Click="OnBatchImport"
+                          ToolTipService.ToolTip="Import many cards at once from pasted text, CSV, or Drive links" />
             <AppBarButton Icon="Save" Label="Export XML…" Click="OnExport"
                           IsEnabled="{x:Bind ViewModel.HasCards, Mode=OneWay}" />
             <AppBarButton Icon="Download" Label="Export package…" Click="OnExportPackage"
