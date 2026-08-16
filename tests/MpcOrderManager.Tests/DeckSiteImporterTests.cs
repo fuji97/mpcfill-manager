@@ -62,6 +62,48 @@ public class DeckSiteImporterTests
         Assert.Equal("1x Atraxa, Praetors' Voice\n1x Sol Ring\n3x Island", result.DeckText);
     }
 
+    [Fact]
+    public async Task FetchAsync_Moxfield_RetriesTooManyRequestsUsingRetryAfter()
+    {
+        const string json = """
+            { "boards": { "mainboard": { "cards": {
+              "sol-ring-id": { "quantity": 1, "card": { "name": "Sol Ring" } }
+            } } } }
+            """;
+        var handler = new SequenceHttpHandler(
+            new HttpResponseMessage(System.Net.HttpStatusCode.TooManyRequests)
+            {
+                Headers = { RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.Zero) },
+            },
+            new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(json) });
+        using var http = new HttpClient(handler);
+
+        var result = await DeckSiteImporter.FetchAsync(http, new DeckSiteMatch(DeckSite.Moxfield, "abc123"));
+
+        Assert.Equal(2, handler.RequestCount);
+        Assert.Equal(System.Net.HttpVersion.Version11, handler.RequestVersion);
+        Assert.Equal(HttpVersionPolicy.RequestVersionExact, handler.RequestVersionPolicy);
+        Assert.Equal("1x Sol Ring", result.DeckText);
+    }
+
+    [Fact]
+    public async Task FetchAsync_Moxfield_DoesNotRetryBeyondMoxfieldsRequestedWait()
+    {
+        var handler = new SequenceHttpHandler(
+            new HttpResponseMessage(System.Net.HttpStatusCode.TooManyRequests)
+            {
+                Headers = { RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromMinutes(31)) },
+            });
+        using var http = new HttpClient(handler);
+
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(
+            () => DeckSiteImporter.FetchAsync(http, new DeckSiteMatch(DeckSite.Moxfield, "abc123")));
+
+        Assert.Equal(System.Net.HttpStatusCode.TooManyRequests, exception.StatusCode);
+        Assert.Equal(1, handler.RequestCount);
+        Assert.Contains("31 minute(s)", exception.Message);
+    }
+
     [Theory]
     [InlineData(DeckSite.Archidekt, "Archidekt")]
     [InlineData(DeckSite.Scryfall, "Scryfall")]
@@ -84,6 +126,23 @@ public class DeckSiteImporterTests
             {
                 Content = new StringContent(responseBody),
             });
+        }
+    }
+
+    private sealed class SequenceHttpHandler(params HttpResponseMessage[] responses) : HttpMessageHandler
+    {
+        private readonly Queue<HttpResponseMessage> _responses = new(responses);
+
+        public int RequestCount { get; private set; }
+        public Version? RequestVersion { get; private set; }
+        public HttpVersionPolicy? RequestVersionPolicy { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            RequestCount++;
+            RequestVersion = request.Version;
+            RequestVersionPolicy = request.VersionPolicy;
+            return Task.FromResult(_responses.Dequeue());
         }
     }
 }

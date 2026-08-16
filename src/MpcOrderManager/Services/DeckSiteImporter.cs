@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -29,6 +30,9 @@ public sealed record DeckImportResult(string SiteName, string DeckText);
 /// </summary>
 public static partial class DeckSiteImporter
 {
+    private const int MoxfieldMaxAttempts = 4;
+    private static readonly TimeSpan MoxfieldMaximumRetryDelay = TimeSpan.FromSeconds(30);
+
     [GeneratedRegex(@"archidekt\.com/decks/([^/?#]+)", RegexOptions.IgnoreCase)]
     private static partial Regex ArchidektPattern();
 
@@ -114,10 +118,19 @@ public static partial class DeckSiteImporter
 
     private static async Task<string> FetchMoxfieldAsync(HttpClient http, string deckId, CancellationToken ct)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api2.moxfield.com/v3/decks/all/{deckId}");
-        request.Headers.Accept.ParseAdd("application/json");
+        using var response = await SendMoxfieldRequestWithRetryAsync(http, deckId, ct).ConfigureAwait(false);
+        if (response.StatusCode == HttpStatusCode.TooManyRequests)
+        {
+            var retryAfter = GetMoxfieldRetryAfterDelay(response);
+            var retryMessage = retryAfter is { } delay && delay > MoxfieldMaximumRetryDelay
+                ? $" Moxfield asked to wait approximately {FormatRetryDelay(delay)} before retrying."
+                : "";
+            throw new HttpRequestException(
+                "Moxfield is still rate-limiting requests after several retries." + retryMessage,
+                inner: null,
+                statusCode: response.StatusCode);
+        }
 
-        using var response = await http.SendAsync(request, ct).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
 
         using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
@@ -139,6 +152,71 @@ public static partial class DeckSiteImporter
 
         return string.Join('\n', lines);
     }
+
+    /// <summary>
+    /// Moxfield throttles its public endpoint occasionally, especially when a batch contains
+    /// several deck links. Respect its retry instruction when supplied and otherwise back off
+    /// briefly before trying the idempotent GET again.
+    /// </summary>
+    private static async Task<HttpResponseMessage> SendMoxfieldRequestWithRetryAsync(
+        HttpClient http,
+        string deckId,
+        CancellationToken ct)
+    {
+        for (var attempt = 1; attempt <= MoxfieldMaxAttempts; attempt++)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api2.moxfield.com/v3/decks/all/{deckId}");
+            // HTTPie sends HTTP/1.1 for this endpoint. Request it explicitly: Moxfield's
+            // Cloudflare edge can make different bot-management decisions for HTTP/2 clients.
+            request.Version = HttpVersion.Version11;
+            request.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
+            request.Headers.Accept.ParseAdd("application/json");
+
+            var response = await http.SendAsync(request, ct).ConfigureAwait(false);
+            if (response.StatusCode != HttpStatusCode.TooManyRequests || attempt == MoxfieldMaxAttempts)
+            {
+                return response;
+            }
+
+            var retryAfter = GetMoxfieldRetryAfterDelay(response);
+            if (retryAfter is { } specifiedDelay && specifiedDelay > MoxfieldMaximumRetryDelay)
+            {
+                return response;
+            }
+
+            response.Dispose();
+
+            var fallbackDelay = TimeSpan.FromSeconds(Math.Pow(2, attempt - 1));
+            var delay = retryAfter is { } retryDelay
+                ? retryDelay
+                : fallbackDelay;
+            await Task.Delay(delay > MoxfieldMaximumRetryDelay ? MoxfieldMaximumRetryDelay : delay, ct)
+                .ConfigureAwait(false);
+        }
+
+        throw new InvalidOperationException("The Moxfield retry loop completed without a response.");
+    }
+
+    private static TimeSpan? GetMoxfieldRetryAfterDelay(HttpResponseMessage response)
+    {
+        var retryAfter = response.Headers.RetryAfter;
+        if (retryAfter?.Delta is { } delay)
+        {
+            return delay <= TimeSpan.Zero ? TimeSpan.Zero : delay;
+        }
+
+        if (retryAfter?.Date is { } retryDate)
+        {
+            var delayUntilDate = retryDate - DateTimeOffset.UtcNow;
+            return delayUntilDate <= TimeSpan.Zero ? TimeSpan.Zero : delayUntilDate;
+        }
+
+        return null;
+    }
+
+    private static string FormatRetryDelay(TimeSpan delay) => delay.TotalHours >= 1
+        ? $"{Math.Ceiling(delay.TotalHours)} hour(s)"
+        : $"{Math.Ceiling(delay.TotalMinutes)} minute(s)";
 
     private static void AddMoxfieldBoard(JsonElement boards, string boardName, List<string> lines)
     {
