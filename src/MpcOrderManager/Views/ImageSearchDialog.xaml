@@ -9,7 +9,8 @@
     PrimaryButtonText="Use selected image"
     CloseButtonText="Cancel"
     DefaultButton="Primary"
-    IsPrimaryButtonEnabled="False">
+    IsPrimaryButtonEnabled="False"
+    CornerRadius="8">
 
     <ContentDialog.Resources>
         <!-- The dialog element's own Width/MaxWidth are ignored by the default template, which

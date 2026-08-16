@@ -9,34 +9,36 @@ namespace MpcOrderManager.Services;
 /// &lt;package&gt;/
 ///     order.xml
 ///     cards/
-///         Mana Vault (1AbC…).png     &lt;- pre-populated Drive images
-///         My Custom Alter.png        &lt;- user-supplied replacements
+///         My Custom Alter.png        &lt;- user-supplied replacements only
 /// </code>
 ///
-/// The tool resolves images as <c>&lt;working dir&gt;/cards/&lt;sanitised name&gt;</c> and skips
-/// downloading anything already present there, so shipping the folder alongside the XML turns an
-/// export into an offline, ready-to-run project. Custom images additionally get
-/// <c>&lt;sourceType&gt;Local File&lt;/sourceType&gt;</c> in the XML so the tool never looks at Drive
-/// for them at all.
+/// Drive-backed images are deliberately **not** downloaded here — the desktop tool already
+/// fetches those itself from <c>order.xml</c> on its own first run, so duplicating that work
+/// would just mean downloading the whole deck twice (once into <see cref="ImageCache"/> for
+/// on-screen previews, once again into the package). Only custom local images need shipping,
+/// since they have no Drive id for the tool to fall back to. The tool resolves images as
+/// <c>&lt;working dir&gt;/cards/&lt;sanitised name&gt;</c> and skips downloading anything already
+/// present there; custom images additionally get <c>&lt;sourceType&gt;Local File&lt;/sourceType&gt;</c>
+/// in the XML so the tool never looks at Drive for them at all.
 /// </summary>
-public sealed class OrderPackageExporter(ImageCache imageCache)
+public sealed class OrderPackageExporter
 {
     public const string CardsFolderName = "cards";
     public const string OrderFileName = "order.xml";
 
     public sealed record Progress(int Completed, int Total, string CurrentItem);
 
-    public sealed record Result(string Directory, int CustomImages, int DownloadedImages, int FailedImages)
+    public sealed record Result(string Directory, int CustomImages, int FailedImages)
     {
         public bool HasFailures => FailedImages > 0;
     }
 
     /// <summary>
-    /// Builds the package at <paramref name="destinationDirectory"/>, copying custom images and
-    /// fetching the rest. Images that cannot be retrieved are reported rather than thrown, so a
-    /// couple of dead Drive links still leave a usable package the user can fill in by hand.
+    /// Builds the package at <paramref name="destinationDirectory"/>, copying only the order's
+    /// custom local images. Images that cannot be copied are reported rather than thrown, so a
+    /// custom file the user has since moved or deleted still leaves a usable package.
     /// </summary>
-    public async Task<Result> ExportAsync(
+    public Task<Result> ExportAsync(
         MpcOrder order,
         string destinationDirectory,
         IProgress<Progress>? progress = null,
@@ -53,10 +55,9 @@ public sealed class OrderPackageExporter(ImageCache imageCache)
         var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         var customImages = 0;
-        var downloaded = 0;
         var failed = 0;
 
-        var work = BuildWorkList(order, taken);
+        var work = CustomImageWorkList(order, taken);
         var completed = 0;
 
         foreach (var item in work)
@@ -66,93 +67,25 @@ public sealed class OrderPackageExporter(ImageCache imageCache)
 
             var target = Path.Combine(cardsDirectory, item.FileName);
 
-            if (item.SourcePath is not null)
+            try
             {
-                try
-                {
-                    File.Copy(item.SourcePath, target, overwrite: true);
-                    customImages++;
-                }
-                catch (Exception)
-                {
-                    // The user may have moved or deleted the image since choosing it.
-                    failed++;
-                }
+                File.Copy(item.SourcePath!, target, overwrite: true);
+                customImages++;
             }
-            else
+            catch (Exception)
             {
-                if (await CopyFromCacheAsync(item.DriveId!, target, cancellationToken).ConfigureAwait(false))
-                {
-                    downloaded++;
-                }
-                else
-                {
-                    failed++;
-                }
+                // The user may have moved or deleted the image since choosing it.
+                failed++;
             }
 
             completed++;
         }
 
         progress?.Report(new Progress(completed, work.Count, "Done"));
-        return new Result(destinationDirectory, customImages, downloaded, failed);
+        return Task.FromResult(new Result(destinationDirectory, customImages, failed));
     }
 
-    private async Task<bool> CopyFromCacheAsync(string driveId, string target, CancellationToken cancellationToken)
-    {
-        try
-        {
-            var cached = await imageCache.GetFullImageAsync(driveId, cancellationToken).ConfigureAwait(false);
-            if (cached is null)
-            {
-                return false;
-            }
-
-            File.Copy(cached, target, overwrite: true);
-            return true;
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception)
-        {
-            return false;
-        }
-    }
-
-    internal sealed record WorkItem(string FileName, string? SourcePath, string? DriveId);
-
-    /// <summary>
-    /// One entry per distinct image in the order — deduplicated, because a 200-card order
-    /// typically uses far fewer distinct images and each only needs downloading once.
-    /// </summary>
-    private static List<WorkItem> BuildWorkList(MpcOrder order, HashSet<string> taken)
-    {
-        var items = CustomImageWorkList(order, taken);
-        var seenDrive = new HashSet<string>(StringComparer.Ordinal);
-
-        foreach (var slot in order.Slots)
-        {
-            if (!slot.HasCustomFrontImage)
-            {
-                AddDriveImage(items, taken, seenDrive, slot.FrontId, slot.FrontName);
-            }
-
-            if (slot.HasCustomBack)
-            {
-                AddDriveImage(items, taken, seenDrive, slot.BackId!, slot.BackName);
-            }
-        }
-
-        // The global cardback is referenced by every plain slot but appears in no <card> entry.
-        if (!string.IsNullOrWhiteSpace(order.CardbackId))
-        {
-            AddDriveImage(items, taken, seenDrive, order.CardbackId, null);
-        }
-
-        return items;
-    }
+    internal sealed record WorkItem(string FileName, string? SourcePath);
 
     /// <summary>
     /// One entry per distinct custom (locally supplied) front image in the order, named the
@@ -178,33 +111,10 @@ public sealed class OrderPackageExporter(ImageCache imageCache)
             {
                 var name = FilenameSanitizer.MakeUnique(OrderXmlSerializer.LocalFileName(slot), taken);
                 seenCustom[slot.CustomFrontImagePath!] = name;
-                items.Add(new WorkItem(name, slot.CustomFrontImagePath, null));
+                items.Add(new WorkItem(name, slot.CustomFrontImagePath));
             }
         }
 
         return items;
-    }
-
-    private static void AddDriveImage(
-        List<WorkItem> items,
-        HashSet<string> taken,
-        HashSet<string> seen,
-        string driveId,
-        string? name)
-    {
-        if (string.IsNullOrWhiteSpace(driveId) || !seen.Add(driveId))
-        {
-            return;
-        }
-
-        // Matches the tool's own "{stem} ({id}).{ext}" convention, which is what it looks for
-        // second (and what its own downloads produce), so the file is recognised as cached.
-        var fileName = FilenameSanitizer.MakeUnique(
-            FilenameSanitizer.DriveImageFileName(
-                string.IsNullOrWhiteSpace(name) ? driveId + ".png" : name,
-                driveId),
-            taken);
-
-        items.Add(new WorkItem(fileName, null, driveId));
     }
 }

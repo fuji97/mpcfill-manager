@@ -31,8 +31,7 @@ public class PackageE2ETests
             order.Slots[0].CustomFrontImagePath = customImage;
 
             var destination = Path.Combine(root, "package");
-            using var cache = new ImageCache(Path.Combine(root, "cache"));
-            var result = await new OrderPackageExporter(cache).ExportAsync(order, destination);
+            var result = await new OrderPackageExporter().ExportAsync(order, destination);
 
             var cardsDir = Path.Combine(destination, OrderPackageExporter.CardsFolderName);
             Assert.True(Directory.Exists(cardsDir));

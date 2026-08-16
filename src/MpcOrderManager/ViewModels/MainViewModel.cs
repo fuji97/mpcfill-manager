@@ -437,7 +437,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         try
         {
             var order = BuildCurrentOrder();
-            var exporter = new OrderPackageExporter(_imageCache);
+            var exporter = new OrderPackageExporter();
 
             var progress = new Progress<OrderPackageExporter.Progress>(p =>
                 Status = p.Total == 0
@@ -449,7 +449,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 .ConfigureAwait(true);
 
             Status = $"Exported {order.Quantity} cards to {Path.GetFileName(directory)} "
-                     + $"({result.DownloadedImages} downloaded, {result.CustomImages} custom"
+                     + $"({result.CustomImages} custom image(s) packaged"
                      + (result.HasFailures ? $", {result.FailedImages} failed" : string.Empty)
                      + ").";
 

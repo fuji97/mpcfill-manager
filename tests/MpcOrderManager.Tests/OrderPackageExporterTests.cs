@@ -111,10 +111,7 @@ public class OrderPackageExporterTests : IDisposable
 
         var destination = Path.Combine(_root, "package");
 
-        // A cache pointed at an unroutable host fails fast, so the Drive path is exercised
-        // without the test ever touching the network.
-        using var cache = new ImageCache(Path.Combine(_root, "cache"));
-        var result = await new OrderPackageExporter(cache).ExportAsync(order, destination);
+        var result = await new OrderPackageExporter().ExportAsync(order, destination);
 
         var xml = Path.Combine(destination, OrderPackageExporter.OrderFileName);
         Assert.True(File.Exists(xml));
@@ -138,8 +135,7 @@ public class OrderPackageExporterTests : IDisposable
         var order = new MpcOrder();
         order.Slots.Add(Slot("D", "Gone.png", Path.Combine(_root, "does-not-exist.png")));
 
-        using var cache = new ImageCache(Path.Combine(_root, "cache"));
-        var result = await new OrderPackageExporter(cache)
+        var result = await new OrderPackageExporter()
             .ExportAsync(order, Path.Combine(_root, "pkg2"));
 
         Assert.Equal(1, result.FailedImages);

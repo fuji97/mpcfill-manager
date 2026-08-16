@@ -8,7 +8,8 @@
     PrimaryButtonText="Use selected back"
     CloseButtonText="Cancel"
     DefaultButton="Primary"
-    IsPrimaryButtonEnabled="False">
+    IsPrimaryButtonEnabled="False"
+    CornerRadius="8">
 
     <ContentDialog.Resources>
         <!-- Set in code-behind from the available window size. -->
