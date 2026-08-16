@@ -128,8 +128,7 @@ public sealed partial class BatchImportDialog : ContentDialog
     /// <summary>
     /// Handles the URL mode: each line is either a Google Drive file share link (resolved
     /// directly to a pinned <see cref="CardSlot.FrontId"/>, no search needed) or a public deck
-    /// URL from a supported site (Archidekt/Scryfall/CubeCobra/TappedOut, and Moxfield once a
-    /// User-Agent is configured — see <see cref="DeckSiteImporter"/>), which is fetched, flattened
+    /// URL from a supported site (Archidekt/Scryfall/CubeCobra/TappedOut/Moxfield), which is fetched, flattened
     /// to plain "quantity name" text, and resolved through the same
     /// <see cref="BatchImportParser"/>/<see cref="BatchImportResolver"/> pipeline as Text mode.
     /// </summary>
