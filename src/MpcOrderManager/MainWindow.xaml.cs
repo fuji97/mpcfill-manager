@@ -631,12 +631,6 @@ public sealed partial class MainWindow : Window
         _ = ViewModel.ValidateAgainstApiAsync();
     }
 
-    private async void OnCalibrateImageCrop(object sender, RoutedEventArgs e)
-    {
-        var dialog = new CropCalibrationDialog(ViewModel) { XamlRoot = Content.XamlRoot };
-        await dialog.ShowAsync();
-    }
-
     private async void OnSetCustomImage(object sender, RoutedEventArgs e)
     {
         if (CardFor(sender) is not { } card)

@@ -20,7 +20,7 @@
                     <DataTemplate x:DataType="views:CardbackPreview">
                         <StackPanel Width="220" Padding="6" Spacing="6">
                             <!-- 208x290 = real card ratio (1:1.3968); 10px radius = 3mm at this scale. -->
-                            <views:CardImage CardWidth="208" CardHeight="290" CardCornerRadius="10"
+                            <views:CardImage CardWidth="208" CardHeight="290.1" CardCornerRadius="10"
                                               ImageSource="{x:Bind Image, Mode=OneWay}"
                                               IsLoading="{x:Bind IsLoading, Mode=OneWay}"
                                               IsFailed="{x:Bind ImageFailed, Mode=OneWay}" />

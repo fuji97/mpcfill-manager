@@ -11,14 +11,14 @@ namespace MpcOrderManager.Views;
 
 /// <summary>
 /// Card-print framing surface for local images. The fixed outer frame is the complete print area;
-/// the inset guide marks the approximate trim. Scale 1 fills the print area with the source's
+/// the inset guides mark the exact trim and safe-area proportions. Scale 1 fills the print area with the source's
 /// existing bleed. The user can zoom out to the whole-image endpoint, where export extends the
 /// nearest edge pixels into any uncovered print area.
 /// </summary>
 public sealed partial class ImageCropControl : UserControl
 {
-    private const double FrameWidth = 315;
     private const double FrameHeight = 440;
+    private const double FrameWidth = 816.0 / 1110 * FrameHeight;
     private const double FrameCenterX = FrameWidth / 2;
     private const double FrameCenterY = FrameHeight / 2;
 
@@ -29,6 +29,7 @@ public sealed partial class ImageCropControl : UserControl
     private Point _dragStart;
     private double _centerXAtDragStart;
     private double _centerYAtDragStart;
+    private double _wholeImageScale = 100;
 
     public ImageCropControl() => InitializeComponent();
 
@@ -45,17 +46,14 @@ public sealed partial class ImageCropControl : UserControl
             var info = await ImageSharpImage.IdentifyAsync(sourcePath).ConfigureAwait(true);
             _sourceSize = new Size(info.Width, info.Height);
             var minimumZoom = ImageCropper.MinimumScale(info.Width, info.Height);
-            var wholeImageScale = 100 / minimumZoom;
-
-            // Whole-image fit only reaches the source edges. Add a visible 10% print margin so
-            // the action really generates bleed on every constrained edge, and keep
-            // another useful range beyond it for manual framing. Even an already-card-shaped
-            // source therefore has a slider that extends well past 100%.
-            _state.FitWithBleedScale = wholeImageScale * 1.10;
+            _wholeImageScale = 100 / minimumZoom;
+            _state.FitWithBleedScale = 100 / ImageCropper.FitSourceInsideTrimScale(info.Width, info.Height);
             _state.MaximumScale = Math.Max(150, _state.FitWithBleedScale * 1.25);
-            _state.CenterX = ImageCropper.DefaultRegion.CenterX;
-            _state.CenterY = ImageCropper.DefaultRegion.CenterY;
-            _state.Scale = 100;
+            var recommended = ImageCropper.RecommendedRegion(info.Width, info.Height);
+            _state.DefaultScale = 100 / recommended.Scale;
+            _state.CenterX = recommended.CenterX;
+            _state.CenterY = recommended.CenterY;
+            _state.Scale = _state.DefaultScale;
             PreviewImage.Source = new BitmapImage(new Uri(sourcePath));
             _state.StatusText = $"{info.Width} × {info.Height} px · drag or scroll to adjust";
             UpdateDisplay();
@@ -102,6 +100,10 @@ public sealed partial class ImageCropControl : UserControl
         var coverScale = Math.Max(FrameWidth / _sourceSize.Width, FrameHeight / _sourceSize.Height);
         var renderedWidth = _sourceSize.Width * coverScale;
         var renderedHeight = _sourceSize.Height * coverScale;
+        PreviewImage.Width = renderedWidth;
+        PreviewImage.Height = renderedHeight;
+        _state.DisplayCenterX = renderedWidth / 2;
+        _state.DisplayCenterY = renderedHeight / 2;
         var pointX = (FrameWidth - renderedWidth) / 2 + _state.CenterX * renderedWidth;
         var pointY = (FrameHeight - renderedHeight) / 2 + _state.CenterY * renderedHeight;
 
@@ -111,7 +113,7 @@ public sealed partial class ImageCropControl : UserControl
         _state.DisplayTranslateX = (FrameCenterX - pointX) * zoom;
         _state.DisplayTranslateY = (FrameCenterY - pointY) * zoom;
         _state.ScaleLabel = $"{_state.Scale:0}%";
-        _state.IsAddingBleed = _state.Scale > 100.5;
+        _state.IsAddingBleed = _state.Scale > _wholeImageScale + 0.5;
     }
 
     private void ClampCenter()
@@ -186,7 +188,7 @@ public sealed partial class ImageCropControl : UserControl
     {
         _state.CenterX = 0.5;
         _state.CenterY = 0.5;
-        _state.Scale = 100;
+        _state.Scale = _state.DefaultScale;
         UpdateDisplay();
     }
 
@@ -209,7 +211,10 @@ public sealed partial class ImageCropControl : UserControl
         private double _scale = 100;
         private double _maximumScale = 100;
         private double _fitWithBleedScale = 110;
+        private double _defaultScale = 100;
         private double _displayZoom = 1;
+        private double _displayCenterX;
+        private double _displayCenterY;
         private double _displayTranslateX;
         private double _displayTranslateY;
 
@@ -222,7 +227,10 @@ public sealed partial class ImageCropControl : UserControl
         public double Scale { get => _scale; set => SetProperty(ref _scale, value); }
         public double MaximumScale { get => _maximumScale; set => SetProperty(ref _maximumScale, value); }
         public double FitWithBleedScale { get => _fitWithBleedScale; set => SetProperty(ref _fitWithBleedScale, value); }
+        public double DefaultScale { get => _defaultScale; set => SetProperty(ref _defaultScale, value); }
         public double DisplayZoom { get => _displayZoom; set => SetProperty(ref _displayZoom, value); }
+        public double DisplayCenterX { get => _displayCenterX; set => SetProperty(ref _displayCenterX, value); }
+        public double DisplayCenterY { get => _displayCenterY; set => SetProperty(ref _displayCenterY, value); }
         public double DisplayTranslateX { get => _displayTranslateX; set => SetProperty(ref _displayTranslateX, value); }
         public double DisplayTranslateY { get => _displayTranslateY; set => SetProperty(ref _displayTranslateY, value); }
     }

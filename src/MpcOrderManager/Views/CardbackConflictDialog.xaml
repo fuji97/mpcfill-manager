@@ -22,7 +22,7 @@
                 <DataTemplate x:DataType="views:CardbackChoice">
                     <StackPanel Width="180" Padding="6" Spacing="6">
                         <!-- 168x235 = real card ratio (1:1.3968); 8px radius = 3mm at this scale. -->
-                        <views:CardImage CardWidth="168" CardHeight="235" CardCornerRadius="8"
+                        <views:CardImage CardWidth="168" CardHeight="234.4" CardCornerRadius="8"
                                           ImageSource="{x:Bind Image, Mode=OneWay}"
                                           IsLoading="{x:Bind IsLoading, Mode=OneWay}" />
                         <TextBlock Text="{x:Bind FilesLabel}" FontSize="12" TextWrapping="Wrap" />
