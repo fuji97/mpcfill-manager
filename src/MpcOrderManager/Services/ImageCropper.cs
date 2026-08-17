@@ -172,7 +172,7 @@ public static class ImageCropper
     /// <paramref name="height"/> source — the <see cref="CropRegion.Default"/> crop window before
     /// any zoom is applied.
     /// </summary>
-    private static (double Width, double Height) LargestAspectRect(int width, int height)
+    public static (double Width, double Height) LargestAspectRect(double width, double height)
     {
         var widthIfFullHeight = height * AspectRatio;
         return widthIfFullHeight <= width

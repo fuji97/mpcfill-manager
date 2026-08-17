@@ -116,7 +116,7 @@ public sealed partial class ImageCropControl : UserControl
 
     private void ClampCenter()
     {
-        var (baseWidth, baseHeight) = LargestAspectRect(_sourceSize.Width, _sourceSize.Height);
+        var (baseWidth, baseHeight) = ImageCropper.LargestAspectRect(_sourceSize.Width, _sourceSize.Height);
         var zoom = ScaleToZoom(_state.Scale);
         var windowWidth = baseWidth / zoom;
         var windowHeight = baseHeight / zoom;
@@ -133,14 +133,6 @@ public sealed partial class ImageCropControl : UserControl
 
         var half = windowSize / imageSize / 2;
         return Math.Clamp(normalizedCenter, half, 1 - half);
-    }
-
-    private static (double Width, double Height) LargestAspectRect(double width, double height)
-    {
-        var widthIfFullHeight = height * ImageCropper.AspectRatio;
-        return widthIfFullHeight <= width
-            ? (widthIfFullHeight, height)
-            : (width, width / ImageCropper.AspectRatio);
     }
 
     private static double ScaleToZoom(double scale) => 100 / Math.Max(scale, 1);

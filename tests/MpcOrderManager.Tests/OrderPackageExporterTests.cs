@@ -128,20 +128,33 @@ public class OrderPackageExporterTests : IDisposable
             Path.Combine(destination, OrderPackageExporter.CardsFolderName, id)));
     }
 
-    /// <summary>A missing custom image is reported, not thrown — the rest must still export.</summary>
+    /// <summary>A missing custom image prevents an incomplete printable package.</summary>
     [Fact]
-    public async Task MissingCustomImageIsCountedAsFailed()
+    public async Task MissingCustomImageFailsBeforeWriting()
     {
         var order = new MpcOrder();
         order.Slots.Add(Slot("D", "Gone.png", Path.Combine(_root, "does-not-exist.png")));
 
-        var result = await new OrderPackageExporter()
-            .ExportAsync(order, Path.Combine(_root, "pkg2"));
+        await Assert.ThrowsAsync<CustomImagePreflightException>(() => new OrderPackageExporter()
+            .ExportAsync(order, Path.Combine(_root, "pkg2")));
+        Assert.False(Directory.Exists(Path.Combine(_root, "pkg2")));
+    }
 
-        Assert.Equal(1, result.FailedImages);
-        Assert.Equal(0, result.CustomImages);
-        Assert.True(result.HasFailures);
-        Assert.True(File.Exists(Path.Combine(_root, "pkg2", OrderPackageExporter.OrderFileName)));
+    [Fact]
+    public async Task MissingCustomImage_PreservesExistingPackage()
+    {
+        var destination = Path.Combine(_root, "existing-package");
+        Directory.CreateDirectory(destination);
+        var sentinel = Path.Combine(destination, "keep.txt");
+        await File.WriteAllTextAsync(sentinel, "old package");
+
+        var order = new MpcOrder();
+        order.Slots.Add(Slot("D", "Gone.png", Path.Combine(_root, "does-not-exist.png")));
+
+        await Assert.ThrowsAsync<CustomImagePreflightException>(() => new OrderPackageExporter()
+            .ExportAsync(order, destination));
+
+        Assert.Equal("old package", await File.ReadAllTextAsync(sentinel));
     }
 
     /// <summary>
@@ -226,6 +239,13 @@ public class OrderPackageExporterTests : IDisposable
 
         var contents = files.Select(File.ReadAllText).OrderBy(c => c).ToList();
         Assert.Equal(["BACK-CONTENT", "FRONT-CONTENT"], contents);
+
+        var doc = System.Xml.Linq.XDocument.Load(Path.Combine(destination, OrderPackageExporter.OrderFileName));
+        var frontId = doc.Root!.Element("fronts")!.Element("card")!.Element("id")!.Value;
+        var backId = doc.Root.Element("cardback")!.Value;
+        Assert.NotEqual(frontId, backId);
+        Assert.True(File.Exists(Path.Combine(cardsDir, frontId)));
+        Assert.True(File.Exists(Path.Combine(cardsDir, backId)));
     }
 
     [Fact]

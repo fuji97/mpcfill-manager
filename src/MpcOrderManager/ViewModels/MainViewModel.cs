@@ -13,6 +13,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly MpcFillApiClient _api = new();
     private readonly DispatcherQueue _dispatcher;
     private readonly Dictionary<string, MpcCardInfo> _cardInfoById = new(StringComparer.Ordinal);
+    private CancellationTokenSource? _validationCts;
+    private int _validationVersion;
 
     // Partial properties (not fields) so the CsWinRT generators emit correct WinRT marshalling.
     [ObservableProperty] public partial string Status { get; set; } = "Open one or more MPC Autofill order XML files to begin.";
@@ -24,6 +26,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string Stock { get; set; } = OrderDetails.DefaultStock;
     [ObservableProperty] public partial bool Foil { get; set; }
     [ObservableProperty] public partial int MissingCount { get; set; }
+    [ObservableProperty] public partial bool HasMissingGlobalCardback { get; set; }
     [ObservableProperty] public partial bool HasCards { get; set; }
     [ObservableProperty] public partial bool ShowOnlyCustomBacks { get; set; }
 
@@ -40,6 +43,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _dispatcher = dispatcher;
         Cards.CollectionChanged += (_, _) =>
         {
+            unchecked { _validationVersion++; }
             HasCards = Cards.Count > 0;
             OnPropertyChanged(nameof(Quantity));
             OnPropertyChanged(nameof(Bracket));
@@ -133,9 +137,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public List<string> LoadedFiles { get; } = [];
 
     /// <summary>
-    /// Full paths of <see cref="LoadedFiles"/>, kept only for provenance in a saved
-    /// <c>.mpcproj</c> — never required to reload it, since the project embeds slot data and
-    /// custom images directly.
+    /// Display names of successfully loaded source files, kept only as project provenance.
+    /// New projects intentionally never persist users' full local paths.
     /// </summary>
     public List<string> LoadedFilePaths { get; } = [];
 
@@ -154,8 +157,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public bool HasMissing => MissingCount > 0;
 
-    public string MissingMessage =>
-        $"{MissingCount} card image id(s) are not recognised by mpcfill.com — likely dead Google Drive links.";
+    public bool CanExport => HasCards && !HasMissingGlobalCardback && !IsBusy;
+
+    public bool CanEdit => !IsBusy;
+
+    public bool CanSaveProject => HasCards && !IsBusy;
+
+    public string MissingMessage => HasMissingGlobalCardback
+        ? $"{MissingCount} card image id(s) are not recognised by mpcfill.com. The global card back is missing and must be replaced before export."
+        : $"{MissingCount} card image id(s) are not recognised by mpcfill.com — likely dead Google Drive links.";
 
     /// <summary>An order past 612 cards cannot be submitted as a single MPC project.</summary>
     public bool IsOversize => BracketCalculator.ExceedsMaxSize(Quantity);
@@ -179,7 +189,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     public async Task LoadFilesAsync(
         IReadOnlyList<string> paths,
-        Func<IReadOnlyList<CardbackOption>, Task<string?>> resolveCardback)
+        Func<IReadOnlyList<CardbackOption>, Task<CardbackOption?>> resolveCardback)
     {
         if (paths.Count == 0)
         {
@@ -222,7 +232,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             var chosen = options.Count switch
             {
                 0 => null,
-                1 => options[0].CardbackId,
+                1 => options[0],
                 _ => await resolveCardback(options).ConfigureAwait(true),
             };
 
@@ -254,7 +264,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
             // Newly opened paths, plus whatever was already tracked for cards carried over
             // from the current screen (BuildCurrentOrder above has no path of its own to add).
-            LoadedFilePaths.AddRange(paths);
+            LoadedFilePaths.AddRange(paths.Select(path => Path.GetFileName(path) ?? path));
 
             Status = $"Loaded {merged.Quantity} cards from {merged.SourceFiles.Count} file(s)."
                      + (failures.Count > 0 ? $" Skipped {failures.Count} unreadable file(s)." : string.Empty);
@@ -270,19 +280,42 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>Cross-checks every id against mpcfill.com and flags ones it does not recognise.</summary>
     public async Task ValidateAgainstApiAsync()
     {
-        if (Cards.Count == 0)
-        {
-            return;
-        }
+        _validationCts?.Cancel();
+        _validationCts?.Dispose();
+        var cts = _validationCts = new CancellationTokenSource();
+        var version = _validationVersion;
+        var cards = Cards.ToList();
+        var cardbackId = CardbackId;
+        var hasCustomCardback = HasCustomCardback;
 
         try
         {
-            var ids = Cards.Where(c => !c.Slot.HasCustomFrontImage).Select(c => c.Slot.FrontId)
-                .Concat(Cards.Where(c => c.Slot.BackId is not null).Select(c => c.Slot.BackId!))
+            var ids = cards.Where(c => !c.Slot.HasCustomFrontImage).Select(c => c.Slot.FrontId)
+                .Concat(cards.Where(c => c.Slot.BackId is not null).Select(c => c.Slot.BackId!))
+                .Append(!hasCustomCardback && !string.IsNullOrWhiteSpace(cardbackId) ? cardbackId : null)
+                .OfType<string>()
+                .Where(id => !string.IsNullOrWhiteSpace(id))
                 .Distinct(StringComparer.Ordinal)
                 .ToList();
 
-            var result = await _api.LookupAsync(ids).ConfigureAwait(true);
+            if (ids.Count == 0)
+            {
+                if (version == _validationVersion && !cts.IsCancellationRequested)
+                {
+                    foreach (var card in cards)
+                    {
+                        card.IsMissingFromApi = false;
+                        card.IsBackMissingFromApi = false;
+                    }
+                    MissingCount = 0;
+                    HasMissingGlobalCardback = false;
+                }
+                return;
+            }
+
+            var result = await _api.LookupAsync(ids, progress: null, cancellationToken: cts.Token).ConfigureAwait(true);
+            if (version != _validationVersion || cts.IsCancellationRequested)
+                return;
             var missing = result.Missing.ToHashSet(StringComparer.Ordinal);
 
             foreach (var (id, info) in result.Found)
@@ -290,18 +323,27 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 _cardInfoById[id] = info;
             }
 
-            foreach (var card in Cards)
+            foreach (var card in cards)
             {
                 // A custom front image is never looked up against Drive — there is nothing to
                 // report as missing.
                 card.IsMissingFromApi = !card.Slot.HasCustomFrontImage && missing.Contains(card.Slot.FrontId);
+                card.IsBackMissingFromApi = card.Slot.BackId is not null && missing.Contains(card.Slot.BackId);
             }
 
-            MissingCount = Cards.Count(c => c.IsMissingFromApi);
+            HasMissingGlobalCardback = !hasCustomCardback
+                && !string.IsNullOrWhiteSpace(cardbackId)
+                && missing.Contains(cardbackId);
+            MissingCount = cards.Sum(c => (c.IsMissingFromApi ? 1 : 0) + (c.IsBackMissingFromApi ? 1 : 0))
+                + (HasMissingGlobalCardback ? 1 : 0);
             if (MissingCount > 0)
             {
                 Status = $"{Quantity} cards · {MissingCount} id(s) not found on mpcfill.com (dead links).";
             }
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            // A newer working-set revision superseded this result.
         }
         catch (Exception)
         {
@@ -318,6 +360,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         Reindex();
+        PruneProvenance();
         Status = $"{Quantity} card(s) remaining.";
     }
 
@@ -352,6 +395,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         _explicitGroups.Remove(sourceFile);
         LoadedFiles.Remove(sourceFile);
+        LoadedFilePaths.Remove(sourceFile);
 
         Reindex();
         RebuildGroups();
@@ -388,6 +432,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (loadedIndex >= 0)
         {
             LoadedFiles[loadedIndex] = newName;
+            if (loadedIndex < LoadedFilePaths.Count)
+                LoadedFilePaths[loadedIndex] = newName;
         }
 
         RebuildGroups();
@@ -509,6 +555,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public void ExportTo(string path)
     {
+        ThrowIfGlobalCardbackMissing();
         var order = BuildCurrentOrder();
         OrderXmlSerializer.Save(order, path);
         Status = $"Exported {order.Quantity} cards (bracket {BracketCalculator.ForQuantity(order.Quantity)}) to {Path.GetFileName(path)}.";
@@ -525,6 +572,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         IsBusy = true;
         try
         {
+            ThrowIfGlobalCardbackMissing();
             var order = BuildCurrentOrder();
             var exporter = new OrderPackageExporter();
 
@@ -672,11 +720,32 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
+    private void PruneProvenance()
+    {
+        var activeGroups = Cards.Select(c => c.SourceFile).ToHashSet(StringComparer.Ordinal);
+        for (var i = LoadedFiles.Count - 1; i >= 0; i--)
+        {
+            if (activeGroups.Contains(LoadedFiles[i])) continue;
+            LoadedFiles.RemoveAt(i);
+            if (i < LoadedFilePaths.Count) LoadedFilePaths.RemoveAt(i);
+        }
+    }
+
     partial void OnStockChanged(string value) => OnPropertyChanged(nameof(SummaryText));
 
-    partial void OnCardbackIdChanged(string? value) => OnPropertyChanged(nameof(HasCardback));
+    partial void OnCardbackIdChanged(string? value)
+    {
+        OnPropertyChanged(nameof(HasCardback));
+        unchecked { _validationVersion++; }
+        _ = ValidateAgainstApiAsync();
+    }
 
-    partial void OnCustomCardbackImagePathChanged(string? value) => OnPropertyChanged(nameof(HasCustomCardback));
+    partial void OnCustomCardbackImagePathChanged(string? value)
+    {
+        OnPropertyChanged(nameof(HasCustomCardback));
+        unchecked { _validationVersion++; }
+        _ = ValidateAgainstApiAsync();
+    }
 
     partial void OnMissingCountChanged(int value)
     {
@@ -685,10 +754,37 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(MissingVisibility));
     }
 
-    partial void OnHasCardsChanged(bool value) => OnPropertyChanged(nameof(EmptyStateVisibility));
+    partial void OnHasCardsChanged(bool value)
+    {
+        OnPropertyChanged(nameof(EmptyStateVisibility));
+        OnPropertyChanged(nameof(CanExport));
+    }
+
+    partial void OnHasMissingGlobalCardbackChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanExport));
+        OnPropertyChanged(nameof(HasMissing));
+        OnPropertyChanged(nameof(MissingMessage));
+        OnPropertyChanged(nameof(MissingVisibility));
+    }
+
+    partial void OnIsBusyChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanExport));
+        OnPropertyChanged(nameof(CanEdit));
+        OnPropertyChanged(nameof(CanSaveProject));
+    }
+
+    private void ThrowIfGlobalCardbackMissing()
+    {
+        if (HasMissingGlobalCardback)
+            throw new InvalidOperationException("The global cardback is missing from mpcfill.com. Choose a replacement before exporting.");
+    }
 
     public void Dispose()
     {
+        _validationCts?.Cancel();
+        _validationCts?.Dispose();
         _imageCache.Dispose();
         _api.Dispose();
     }

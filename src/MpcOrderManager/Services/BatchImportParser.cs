@@ -25,6 +25,7 @@ public sealed record BatchParseResult(
 /// </summary>
 public static class BatchImportParser
 {
+    public static readonly int MaxQuantityPerLine = BracketCalculator.ProjectMaxSize;
     private static readonly Regex TextLinePattern = new(
         @"^(?:([0-9]+)\s*[xX]?\s+)?(?:(card|token|cardback):\s*)?(.+)$",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
@@ -59,7 +60,17 @@ public static class BatchImportParser
                 continue;
             }
 
-            var quantity = match.Groups[1].Success ? int.Parse(match.Groups[1].Value) : 1;
+            var quantity = 1;
+            if (match.Groups[1].Success && (!int.TryParse(match.Groups[1].Value, out quantity) || quantity <= 0))
+            {
+                warnings.Add($"Line {lineNumber}: invalid quantity \"{match.Groups[1].Value}\" — skipped.");
+                continue;
+            }
+            if (quantity > MaxQuantityPerLine)
+            {
+                warnings.Add($"Line {lineNumber}: quantity exceeds the {MaxQuantityPerLine}-card project maximum — skipped.");
+                continue;
+            }
             if (quantity <= 0)
             {
                 quantity = 1;
@@ -140,6 +151,12 @@ public static class BatchImportParser
             else if (!int.TryParse(quantityText, out quantity) || quantity <= 0)
             {
                 warnings.Add($"Line {lineNumber}: invalid quantity \"{quantityText}\" — skipped.");
+                continue;
+            }
+
+            if (quantity > MaxQuantityPerLine)
+            {
+                warnings.Add($"Line {lineNumber}: quantity exceeds the {MaxQuantityPerLine}-card project maximum — skipped.");
                 continue;
             }
 

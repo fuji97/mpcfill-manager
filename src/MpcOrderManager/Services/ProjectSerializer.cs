@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
+using SixLabors.ImageSharp;
 using MpcOrderManager.Models;
 
 namespace MpcOrderManager.Services;
@@ -43,47 +44,50 @@ public static class ProjectSerializer
 {
     public const string ProjectFileName = "project.xml";
     public const string ImagesFolderName = "images";
+    public const int MaxArchiveEntries = 625;
+    public const long MaxProjectXmlBytes = 5L * 1024 * 1024;
+    public const long MaxImageBytes = 50L * 1024 * 1024;
+    public const long MaxExtractedBytes = 250L * 1024 * 1024;
+    public const long MaxImagePixels = 100_000_000;
+    private const long MaxCompressionRatio = 250;
 
     public static void Save(MpcProject project, string path)
     {
+        var imagePlan = OrderPackageExporter.CreatePlan(project.Order);
+        OrderPackageExporter.Preflight(imagePlan);
         var stagingDirectory = Path.Combine(
             Path.GetTempPath(), "mpc-project-save", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(stagingDirectory);
 
+        var temporary = path + ".tmp-" + Guid.NewGuid().ToString("N");
+        var backup = path + ".backup-" + Guid.NewGuid().ToString("N");
         try
         {
             var imagesDirectory = Path.Combine(stagingDirectory, ImagesFolderName);
             Directory.CreateDirectory(imagesDirectory);
 
-            var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var item in OrderPackageExporter.CustomImageWorkList(project.Order, taken))
+            foreach (var item in imagePlan.Items)
             {
-                // The user may have moved or deleted a custom image since choosing it; skip it
-                // rather than fail the whole save — the project still round-trips for every
-                // other slot, and this one just falls back to showing nothing until re-set.
-                try
-                {
-                    File.Copy(item.SourcePath!, Path.Combine(imagesDirectory, item.FileName), overwrite: true);
-                }
-                catch (IOException)
-                {
-                }
-                catch (UnauthorizedAccessException)
-                {
-                }
+                File.Copy(item.SourcePath, Path.Combine(imagesDirectory, item.FileName));
             }
 
-            SaveProjectXml(project, Path.Combine(stagingDirectory, ProjectFileName));
+            SaveProjectXml(project, Path.Combine(stagingDirectory, ProjectFileName), imagePlan);
 
+            ZipFile.CreateFromDirectory(stagingDirectory, temporary);
             if (File.Exists(path))
             {
-                File.Delete(path);
+                File.Replace(temporary, path, backup, ignoreMetadataErrors: true);
+                File.Delete(backup);
             }
-
-            ZipFile.CreateFromDirectory(stagingDirectory, path);
+            else
+            {
+                File.Move(temporary, path);
+            }
         }
         finally
         {
+            if (File.Exists(temporary)) File.Delete(temporary);
+            if (File.Exists(backup)) File.Delete(backup);
             Directory.Delete(stagingDirectory, recursive: true);
         }
     }
@@ -97,6 +101,7 @@ public static class ProjectSerializer
     public static MpcProject Load(string path)
     {
         using var archive = ZipFile.OpenRead(path);
+        ValidateArchive(archive);
 
         var projectEntry = archive.GetEntry(ProjectFileName)
             ?? throw new InvalidDataException($"Project archive has no {ProjectFileName}.");
@@ -180,7 +185,7 @@ public static class ProjectSerializer
 
                 Directory.CreateDirectory(extractDirectory);
                 extractedPath = Path.Combine(extractDirectory, Path.GetFileName(entry.FullName));
-                entry.ExtractToFile(extractedPath, overwrite: true);
+                ExtractImage(entry, extractedPath);
                 extractedByFileName[fileName] = extractedPath;
             }
 
@@ -198,7 +203,7 @@ public static class ProjectSerializer
             {
                 Directory.CreateDirectory(extractDirectory);
                 extractedCardbackPath = Path.Combine(extractDirectory, Path.GetFileName(cardbackEntry.FullName));
-                cardbackEntry.ExtractToFile(extractedCardbackPath, overwrite: true);
+                ExtractImage(cardbackEntry, extractedCardbackPath);
                 extractedByFileName[order.CardbackId] = extractedCardbackPath;
             }
 
@@ -249,16 +254,16 @@ public static class ProjectSerializer
         return result;
     }
 
-    private static void SaveProjectXml(MpcProject project, string path)
+    private static void SaveProjectXml(MpcProject project, string path, CustomImageExportPlan imagePlan)
     {
-        var orderDoc = OrderXmlSerializer.Build(project.Order);
+        var orderDoc = OrderXmlSerializer.Build(project.Order, imagePlan);
 
         var root = new XElement("project", orderDoc.Root);
 
         if (project.SourceFilePaths.Count > 0)
         {
             root.Add(new XElement("sourceFiles",
-                project.SourceFilePaths.Select(p => new XElement("file", p))));
+                project.SourceFilePaths.Select(p => new XElement("file", Path.GetFileName(p)))));
         }
 
         // OrderXmlSerializer.Build has no notion of per-card groups — it groups <fronts>/<backs>
@@ -293,5 +298,43 @@ public static class ProjectSerializer
 
         using var writer = XmlWriter.Create(path, settings);
         new XDocument(root).Save(writer);
+    }
+
+    private static void ValidateArchive(ZipArchive archive)
+    {
+        if (archive.Entries.Count > MaxArchiveEntries) throw new InvalidDataException("Project archive has too many entries.");
+        long total = 0;
+        foreach (var entry in archive.Entries)
+        {
+            if (entry.Length > MaxImageBytes) throw new InvalidDataException("Project archive entry is too large.");
+            if (entry.Length > 0 && entry.CompressedLength > 0 && entry.Length / entry.CompressedLength > MaxCompressionRatio)
+                throw new InvalidDataException("Project archive entry has an unsafe compression ratio.");
+            total = checked(total + entry.Length);
+            if (total > MaxExtractedBytes) throw new InvalidDataException("Project archive exceeds the extraction limit.");
+        }
+        var project = archive.GetEntry(ProjectFileName);
+        if (project is not null && project.Length > MaxProjectXmlBytes) throw new InvalidDataException("Project XML is too large.");
+    }
+
+    private static void ExtractImage(ZipArchiveEntry entry, string destination)
+    {
+        if (entry.Length > MaxImageBytes) throw new InvalidDataException("Embedded image is too large.");
+        var temp = destination + ".tmp-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            using (var input = entry.Open())
+            using (var output = File.Create(temp))
+            {
+                input.CopyTo(output);
+            }
+            var image = Image.Identify(temp);
+            if (image is null || (long)image.Width * image.Height > MaxImagePixels)
+                throw new InvalidDataException("Embedded image is invalid or exceeds the pixel limit.");
+            File.Move(temp, destination, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temp)) File.Delete(temp);
+        }
     }
 }
