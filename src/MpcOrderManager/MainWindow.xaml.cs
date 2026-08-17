@@ -23,6 +23,7 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         ViewModel = new MainViewModel(DispatcherQueue);
+        Closed += (_, _) => ViewModel.Dispose();
         Title = "MPC Order Manager";
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"));
     }
@@ -148,24 +149,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        // Exporting more than MPC accepts produces a file that cannot be submitted — say so first.
-        if (ViewModel.IsOversize)
-        {
-            var warn = new ContentDialog
-            {
-                XamlRoot = Content.XamlRoot,
-                Title = "Order is too large for one MPC project",
-                Content = ViewModel.OversizeMessage + "\n\nExport anyway?",
-                PrimaryButtonText = "Export anyway",
-                CloseButtonText = "Cancel",
-                DefaultButton = ContentDialogButton.Close,
-            };
-
-            if (await warn.ShowAsync() != ContentDialogResult.Primary)
-            {
-                return;
-            }
-        }
+        if (!await ConfirmOversizeExportAsync()) return;
 
         var picker = new FileSavePicker
         {
@@ -203,23 +187,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (ViewModel.IsOversize)
-        {
-            var warn = new ContentDialog
-            {
-                XamlRoot = Content.XamlRoot,
-                Title = "Order is too large for one MPC project",
-                Content = ViewModel.OversizeMessage + "\n\nExport anyway?",
-                PrimaryButtonText = "Export anyway",
-                CloseButtonText = "Cancel",
-                DefaultButton = ContentDialogButton.Close,
-            };
-
-            if (await warn.ShowAsync() != ContentDialogResult.Primary)
-            {
-                return;
-            }
-        }
+        if (!await ConfirmOversizeExportAsync()) return;
 
         var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
         picker.FileTypeFilter.Add("*");
@@ -255,6 +223,27 @@ public sealed partial class MainWindow : Window
         {
             await ShowMessageAsync("Export failed", ex.Message);
         }
+    }
+
+    /// <summary>Uses the same explicit oversize acknowledgement for every export format.</summary>
+    private async Task<bool> ConfirmOversizeExportAsync()
+    {
+        if (!ViewModel.IsOversize)
+        {
+            return true;
+        }
+
+        var warning = new ContentDialog
+        {
+            XamlRoot = Content.XamlRoot,
+            Title = "Order is too large for one MPC project",
+            Content = ViewModel.OversizeMessage + "\n\nExport anyway?",
+            PrimaryButtonText = "Export anyway",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+        };
+
+        return await warning.ShowAsync() == ContentDialogResult.Primary;
     }
 
     private async void OnSaveProject(object sender, RoutedEventArgs e)
@@ -772,6 +761,7 @@ public sealed partial class MainWindow : Window
         {
             ViewModel.RemoveCards(ViewModel.Cards.ToList());
             ViewModel.LoadedFiles.Clear();
+            ViewModel.LoadedFilePaths.Clear();
         }
     }
 
@@ -797,11 +787,11 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async Task<string?> ResolveCardbackConflictAsync(IReadOnlyList<CardbackOption> options)
+    private async Task<CardbackOption?> ResolveCardbackConflictAsync(IReadOnlyList<CardbackOption> options)
     {
         var dialog = new CardbackConflictDialog(options) { XamlRoot = Content.XamlRoot };
         return await dialog.ShowAsync() == ContentDialogResult.Primary
-            ? dialog.SelectedCardbackId
+            ? dialog.SelectedCardback
             : null;
     }
 

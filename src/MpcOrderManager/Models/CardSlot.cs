@@ -48,10 +48,17 @@ public sealed class CardSlot
     /// </summary>
     public void ApplyCustomImage(string path, string placeholderId, string? placeholderName, string? placeholderQuery)
     {
-        CustomFrontImagePath = path;
-        FrontId = placeholderId;
-        FrontName = string.IsNullOrWhiteSpace(placeholderName) ? placeholderId : placeholderName;
-        FrontQuery = placeholderQuery;
+        ApplyCustomImage(new CustomImagePlaceholder(path, placeholderId, placeholderName, placeholderQuery));
+    }
+
+    /// <summary>Applies a local front image and its required placeholder identity.</summary>
+    public void ApplyCustomImage(CustomImagePlaceholder placeholder)
+    {
+        ArgumentNullException.ThrowIfNull(placeholder);
+        CustomFrontImagePath = placeholder.Path;
+        FrontId = placeholder.Id;
+        FrontName = placeholder.DisplayName;
+        FrontQuery = placeholder.Query;
     }
 
     public CardSlot Clone() => new()

@@ -24,6 +24,7 @@ public sealed partial class CardSlotViewModel : ObservableObject
     [ObservableProperty] public partial bool ImageFailed { get; set; }
     [ObservableProperty] public partial string DisplayName { get; set; } = string.Empty;
     [ObservableProperty] public partial bool IsMissingFromApi { get; set; }
+    [ObservableProperty] public partial bool IsBackMissingFromApi { get; set; }
     [ObservableProperty] public partial bool IsSelected { get; set; }
 
     private CancellationTokenSource? _loadCts;
@@ -54,7 +55,7 @@ public sealed partial class CardSlotViewModel : ObservableObject
     // DataTemplate whose lookup root is a Window rather than a FrameworkElement.
     public Visibility FailedVisibility => ImageFailed ? Visibility.Visible : Visibility.Collapsed;
 
-    public Visibility MissingVisibility => IsMissingFromApi ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility MissingVisibility => IsMissingFromApi || IsBackMissingFromApi ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>Slot numbers shown to the user are 1-based; the XML itself is 0-based.</summary>
     public string SlotLabel => $"#{SlotIndex + 1}";
@@ -172,6 +173,8 @@ public sealed partial class CardSlotViewModel : ObservableObject
     partial void OnImageFailedChanged(bool value) => OnPropertyChanged(nameof(FailedVisibility));
 
     partial void OnIsMissingFromApiChanged(bool value) => OnPropertyChanged(nameof(MissingVisibility));
+
+    partial void OnIsBackMissingFromApiChanged(bool value) => OnPropertyChanged(nameof(MissingVisibility));
 
     partial void OnIsSelectedChanged(bool value) => OnPropertyChanged(nameof(SelectionVisibility));
 

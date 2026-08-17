@@ -17,6 +17,8 @@ to mpcfill.com.
 - **Editable print details** — stock and foil; quantity and bracket are always recomputed.
 - **Validation** against mpcfill.com, flagging image ids it doesn't recognise (dead Drive links).
 - **Oversize warning** when an order exceeds MPC's 612-card project maximum.
+- **Self-contained projects** (`.mpcproj`) that embed custom artwork and preserve groups.
+- **Transactional package export** that verifies `order.xml` and custom artwork before replacement.
 
 ## Requirements
 
@@ -85,6 +87,22 @@ which is how dead links are detected.
 ### Merging and card backs
 
 Merging keeps duplicates — combining two 100-card orders always gives 200 cards.
+
+## Custom artwork, projects, and cache
+
+Custom front art and global cardbacks have a selected mpcfill placeholder identity. Package export
+and project save preflight every custom image and leave the existing destination untouched if a file
+is missing. `.mpcproj` embeds custom images and records source display names rather than absolute
+paths. Malformed or oversized project archives are rejected.
+
+Batch import accepts decklist text, five-column CSV, Drive file links, and the deck sites shown in
+the dialog; it is capped at MPC's 612-card maximum. The cache is under
+`%LOCALAPPDATA%\\MpcOrderManager`; deleting it is safe and simply re-downloads previews.
+
+## Tests
+
+Run `dotnet test MpcOrderManager.slnx`. Set `MPCFILL_TEST_CORPUS` to a directory of real order XML
+files to include corpus coverage; corpus tests skip when it is unavailable.
 
 When orders disagree on the global `<cardback>`, cards from an order whose back was *not*
 chosen keep their original back as an explicit `<backs>` entry. No card ever silently changes
