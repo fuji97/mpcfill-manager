@@ -9,23 +9,17 @@
 
     <!--
         Shared rendering for every place in the app that shows a card face: the main grid, the
-        image/cardback picker dialogs, the calibration tool, the card details dialog, the cardback
-        preview dialog and the cardback conflict dialog. All of them need the exact same MPC
-        print-bleed crop, so this exists to keep that logic (and its scale factors) in one place
-        instead of duplicated across seven near-identical XAML blocks.
+        image/cardback picker dialogs, the card details dialog, the cardback preview dialog and
+        the cardback conflict dialog. All of them need the exact same MPC
+        print-bleed crop, so this exists to keep that logic in one place
+        instead of duplicated across six near-identical XAML blocks.
 
-        Stretch="Uniform" (fit-and-letterbox), not UniformToFill: WinUI's UniformToFill crop was
-        confirmed (via the "Calibrate image crop…" dev tool, at ScaleX=ScaleY=1.0 i.e. with no
-        CompositeTransform at all) to NOT be reliably centered — that was the actual source of a
-        left/bottom-heavy border, not the crop math below. Uniform always centers the whole image
-        with no cropping, so the CompositeTransform zoom afterwards stays centered.
-
-        ScaleX/ScaleY default to 1.073/1.073, confirmed correct via that same calibration tool
-        against a real source scan (measured ~26-27px print-bleed margin per side on a 587x800
-        scan). They account for BOTH closing Uniform's own letterbox gap (the source's 587:800
-        ratio is wider than the card's 63:88mm ratio) AND cropping the bleed margin, so don't
-        rederive them from the bleed measurement alone without also accounting for the letterbox
-        term — see the fit-scale/content-region derivation from the session that produced this file.
+        MPC-ready art is an 816x1110 full-bleed canvas. The visible finished card is the centered
+        744x1038 trim rectangle. The image is therefore sized by those exact independent ratios,
+        then clipped by the trim-sized root. This replaces the old empirical 1.073 zoom, which
+        could not crop 36 px from both axes correctly because full bleed and trim have different
+        aspect ratios. Stretch="Uniform" keeps imperfect third-party images centered without
+        distorting them; correctly-sized 816x1110 images fill the calculated canvas exactly.
 
         A plain Border does NOT clip an oversized child to its bounds — CornerRadius only rounds
         the Border's own background/stroke — so the explicit Clip below is what actually confines
@@ -44,14 +38,9 @@
                 <RectangleGeometry Rect="{x:Bind ClipRect, Mode=OneWay}" />
             </Border.Clip>
             <Image Source="{x:Bind ImageSource, Mode=OneWay}" Stretch="Uniform"
-                   Width="{x:Bind CardWidth, Mode=OneWay}" Height="{x:Bind CardHeight, Mode=OneWay}"
-                   HorizontalAlignment="Center" VerticalAlignment="Center">
-                <Image.RenderTransform>
-                    <CompositeTransform ScaleX="1.073" ScaleY="1.073"
-                                         CenterX="{x:Bind CenterX, Mode=OneWay}"
-                                         CenterY="{x:Bind CenterY, Mode=OneWay}" />
-                </Image.RenderTransform>
-            </Image>
+                   Width="{x:Bind FullBleedDisplayWidth, Mode=OneWay}"
+                   Height="{x:Bind FullBleedDisplayHeight, Mode=OneWay}"
+                   HorizontalAlignment="Center" VerticalAlignment="Center" />
         </Border>
 
         <ProgressRing IsActive="{x:Bind IsLoading, Mode=OneWay}" Width="{x:Bind SpinnerSize, Mode=OneWay}"

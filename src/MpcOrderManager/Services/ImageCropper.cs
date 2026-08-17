@@ -1,6 +1,7 @@
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
+using MpcOrderManager.Models;
 
 namespace MpcOrderManager.Services;
 
@@ -8,11 +9,9 @@ namespace MpcOrderManager.Services;
 /// Normalized crop framing for a custom local image, in source-image space: <see cref="CenterX"/>/
 /// <see cref="CenterY"/> (0..1, fraction of image width/height) is the point the crop window is
 /// centered on, and <see cref="Scale"/> is a zoom factor applied around that center — 1.0 means the
-/// crop window is the largest MPC-aspect-ratio (<see cref="AspectRatio"/>) rectangle that fits
+/// crop window is the largest MPC full-bleed-aspect-ratio (<see cref="AspectRatio"/>) rectangle that fits
 /// inside the source image, and values above 1.0 zoom in (a smaller region of the source fills the
-/// same output frame). This mirrors how <c>CardImage</c>'s fixed 1.073 crop is a zoom applied after
-/// an initial <c>Stretch="Uniform"</c> fit, just made per-image and interactive instead of global
-/// and hardcoded.
+/// same output frame).
 /// </summary>
 public readonly record struct CropRegion(double CenterX, double CenterY, double Scale);
 
@@ -26,22 +25,14 @@ public readonly record struct CropRegion(double CenterX, double CenterY, double 
 /// </summary>
 public static class ImageCropper
 {
-    /// <summary>Card aspect ratio, width:height, per MPC's 63mm x 88mm card size.</summary>
-    public const double AspectRatio = 63.0 / 88.0;
+    /// <summary>The complete 816x1110 print canvas, including bleed.</summary>
+    public const double AspectRatio = MpcCardDimensions.FullBleedAspectRatio;
 
     /// <summary>
-    /// Centered, unzoomed crop — the largest card-aspect-ratio rectangle that fits inside the
-    /// source image, no pan or extra zoom applied. Reproduces the same framing every other card
-    /// already gets from <c>CardImage</c>'s fixed display-time crop, so a picker that opens with
-    /// this region and is accepted without any interaction looks consistent with the rest of the
-    /// grid.
+    /// Centered, unzoomed crop — the largest full-bleed-aspect-ratio rectangle that fits inside
+    /// the source image, with no pan or extra zoom applied.
     /// </summary>
     public static readonly CropRegion DefaultRegion = new(0.5, 0.5, 1.0);
-
-    // Long edge of the output image. Print-resolution scans in the wild run well above this, but
-    // there's no reason to preserve arbitrarily large sources verbatim — this keeps exported
-    // packages a predictable, still print-quality, size.
-    private const int MaxOutputHeight = 1500;
 
     public static void ApplyCrop(string sourcePath, string destinationPath, CropRegion region)
     {
@@ -63,8 +54,11 @@ public static class ImageCropper
 
         var x = ClampOrigin(centerX - windowWidth / 2, windowWidth, image.Width);
         var y = ClampOrigin(centerY - windowHeight / 2, windowHeight, image.Height);
-        var outputHeight = Math.Min(MaxOutputHeight, Math.Max(1, (int)Math.Round(windowHeight)));
-        var outputWidth = Math.Max(1, (int)Math.Round(outputHeight * AspectRatio));
+        // Always emit MPC's canonical 300-DPI full-bleed canvas. The old source-dependent output
+        // height (capped at an arbitrary 1500 px) produced files that matched neither MPC's 300-
+        // nor 600-DPI template.
+        var outputWidth = MpcCardDimensions.FullBleedWidth;
+        var outputHeight = MpcCardDimensions.FullBleedHeight;
         using var output = RenderWithExtendedEdges(
             image, x, y, windowWidth, windowHeight, outputWidth, outputHeight);
 
@@ -86,6 +80,35 @@ public static class ImageCropper
     {
         var (cropWidth, cropHeight) = LargestAspectRect(width, height);
         return Math.Min(cropWidth / width, cropHeight / height);
+    }
+
+    /// <summary>
+    /// Zoom at which the complete source fits inside the 744x1038 trim guide, leaving the
+    /// canonical 36-pixel bleed margin around it. Missing bleed is generated from edge pixels.
+    /// </summary>
+    public static double FitSourceInsideTrimScale(int width, int height)
+    {
+        var (baseWidth, baseHeight) = LargestAspectRect(width, height);
+        var requiredWindowWidth = width * MpcCardDimensions.FullBleedWidth /
+            (double)MpcCardDimensions.TrimWidth;
+        var requiredWindowHeight = height * MpcCardDimensions.FullBleedHeight /
+            (double)MpcCardDimensions.TrimHeight;
+        return Math.Min(baseWidth / requiredWindowWidth, baseHeight / requiredWindowHeight);
+    }
+
+    /// <summary>
+    /// Uses the whole image as an existing full-bleed canvas when its proportions look like MPC
+    /// artwork; trim-proportioned and arbitrary art is instead fitted inside the trim guide.
+    /// </summary>
+    public static CropRegion RecommendedRegion(int width, int height)
+    {
+        var ratio = (double)width / height;
+        var fullBleedDifference = Math.Abs(ratio - MpcCardDimensions.FullBleedAspectRatio);
+        var trimDifference = Math.Abs(ratio - MpcCardDimensions.TrimAspectRatio);
+        var scale = fullBleedDifference <= trimDifference
+            ? MinimumScale(width, height)
+            : FitSourceInsideTrimScale(width, height);
+        return new CropRegion(0.5, 0.5, scale);
     }
 
     private static double ClampOrigin(double origin, double windowSize, double imageSize) =>

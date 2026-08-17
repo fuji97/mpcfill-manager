@@ -207,12 +207,12 @@
                 </GridView.ItemContainerStyle>
                 <GridView.ItemTemplate>
                     <!-- Standardized on the same tile visuals as the main card grid in
-                         MainWindow.xaml: 196x274 image area (real 63x88mm card ratio), 9px
+                         MainWindow.xaml: 196x273.5 image area (744x1038 trim ratio), 9px
                          corner radius (3mm at this scale), and an accent selection ring instead
                          of the GridView default selection chrome. -->
                     <DataTemplate x:DataType="views:PickerTile">
                         <Grid Width="200" Padding="2" CornerRadius="6">
-                            <views:CardImage CardWidth="196" CardHeight="274" CardCornerRadius="9"
+                            <views:CardImage CardWidth="196" CardHeight="273.5" CardCornerRadius="9"
                                               ImageSource="{x:Bind Image, Mode=OneWay}"
                                               IsLoading="{x:Bind IsLoading, Mode=OneWay}" />
 

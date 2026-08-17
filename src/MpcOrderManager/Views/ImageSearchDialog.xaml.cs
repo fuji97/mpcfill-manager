@@ -28,7 +28,8 @@ namespace MpcOrderManager.Views;
 /// </summary>
 public sealed partial class ImageSearchDialog : ContentDialog
 {
-    // Cell size a tile actually occupies in the GridView (196x274 tile + 4px margin per side).
+    // Cell size a tile actually occupies in the GridView (196x273.5 tile + 4px margin per side,
+    // rounded up to whole layout pixels).
     private const double CellWidth = 204;
     private const double CellHeight = 282;
     private const int MinColumns = 3;

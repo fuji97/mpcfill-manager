@@ -1,4 +1,5 @@
 using MpcOrderManager.Services;
+using MpcOrderManager.Models;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
@@ -22,7 +23,7 @@ public class ImageCropperTests : IDisposable
     [InlineData(1000, 1000)] // square source, wider than the card ratio
     [InlineData(587, 800)]   // MPC scan-like ratio (close to card ratio, but not exact)
     [InlineData(2000, 1200)] // much wider than tall
-    public void ApplyCrop_OutputAlwaysMatchesCardAspectRatio(int sourceWidth, int sourceHeight)
+    public void ApplyCrop_OutputAlwaysUsesCanonicalFullBleedSize(int sourceWidth, int sourceHeight)
     {
         var source = CreateSolidImage(sourceWidth, sourceHeight);
         var destination = Path.Combine(_tempDir, "out.png");
@@ -30,9 +31,8 @@ public class ImageCropperTests : IDisposable
         ImageCropper.ApplyCrop(source, destination, ImageCropper.DefaultRegion);
 
         using var result = Image.Load<Rgba32>(destination);
-        var actualRatio = (double)result.Width / result.Height;
-        Assert.True(Math.Abs(actualRatio - ImageCropper.AspectRatio) < 0.01,
-            $"expected ratio ~{ImageCropper.AspectRatio}, got {actualRatio} ({result.Width}x{result.Height})");
+        Assert.Equal(MpcCardDimensions.FullBleedWidth, result.Width);
+        Assert.Equal(MpcCardDimensions.FullBleedHeight, result.Height);
     }
 
     [Fact]
@@ -48,10 +48,10 @@ public class ImageCropperTests : IDisposable
         using var unzoomedImage = Image.Load<Rgba32>(unzoomed);
         using var zoomedImage = Image.Load<Rgba32>(zoomed);
 
-        var unzoomedRatio = (double)unzoomedImage.Width / unzoomedImage.Height;
-        var zoomedRatio = (double)zoomedImage.Width / zoomedImage.Height;
-        Assert.True(Math.Abs(unzoomedRatio - ImageCropper.AspectRatio) < 0.01);
-        Assert.True(Math.Abs(zoomedRatio - ImageCropper.AspectRatio) < 0.01);
+        Assert.Equal(MpcCardDimensions.FullBleedWidth, unzoomedImage.Width);
+        Assert.Equal(MpcCardDimensions.FullBleedHeight, unzoomedImage.Height);
+        Assert.Equal(MpcCardDimensions.FullBleedWidth, zoomedImage.Width);
+        Assert.Equal(MpcCardDimensions.FullBleedHeight, zoomedImage.Height);
     }
 
     [Fact]
@@ -137,6 +137,49 @@ public class ImageCropperTests : IDisposable
     public void MinimumScale_IsAValidZoomOutEndpoint(int width, int height)
     {
         Assert.InRange(ImageCropper.MinimumScale(width, height), 0.0, 1.0);
+    }
+
+    [Fact]
+    public void RecommendedRegion_RecognizesCanonicalFullBleedArtwork()
+    {
+        var region = ImageCropper.RecommendedRegion(
+            MpcCardDimensions.FullBleedWidth, MpcCardDimensions.FullBleedHeight);
+
+        Assert.Equal(0.5, region.CenterX);
+        Assert.Equal(0.5, region.CenterY);
+        Assert.Equal(1.0, region.Scale, precision: 10);
+    }
+
+    [Fact]
+    public void RecommendedRegion_FitsTrimArtworkInsideThirtySixPixelBleed()
+    {
+        var region = ImageCropper.RecommendedRegion(
+            MpcCardDimensions.TrimWidth, MpcCardDimensions.TrimHeight);
+
+        Assert.Equal((double)MpcCardDimensions.TrimWidth / MpcCardDimensions.FullBleedWidth,
+            region.Scale, precision: 10);
+    }
+
+    [Fact]
+    public void ApplyCrop_TrimArtworkIsCenteredInsideCanonicalBleed()
+    {
+        var source = Path.Combine(_tempDir, "trim.png");
+        using (var image = new Image<Rgba32>(
+            MpcCardDimensions.TrimWidth, MpcCardDimensions.TrimHeight,
+            Color.Purple.ToPixel<Rgba32>()))
+        {
+            image.SaveAsPng(source);
+        }
+
+        var destination = Path.Combine(_tempDir, "full-bleed.png");
+        ImageCropper.ApplyCrop(source, destination,
+            ImageCropper.RecommendedRegion(MpcCardDimensions.TrimWidth, MpcCardDimensions.TrimHeight));
+
+        using var result = Image.Load<Rgba32>(destination);
+        var expected = Color.Purple.ToPixel<Rgba32>();
+        Assert.Equal(expected, result[0, 0]);
+        Assert.Equal(expected, result[MpcCardDimensions.Bleed, MpcCardDimensions.Bleed]);
+        Assert.Equal(expected, result[result.Width - 1, result.Height - 1]);
     }
 
     [Fact]

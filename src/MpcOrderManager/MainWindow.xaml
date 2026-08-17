@@ -67,9 +67,6 @@
             <AppBarButton Icon="Delete" Label="Remove selected" Click="OnRemoveSelected" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
             <AppBarButton Icon="Clear" Label="Clear all" Click="OnClearAll"
                           IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
-            <AppBarSeparator />
-            <AppBarButton Icon="Zoom" Label="Calibrate image crop…" Click="OnCalibrateImageCrop"
-                          ToolTipService.ToolTip="Dev tool: tune the bleed-crop ScaleX/ScaleY used on card tile images" />
         </CommandBar>
 
         <!-- Order details: quantity and bracket are derived, never typed in. -->
@@ -261,13 +258,13 @@
                                             <RowDefinition Height="Auto" />
                                         </Grid.RowDefinitions>
 
-                                        <!-- Image area. 196x274 keeps the real 63x88mm card ratio
+                                        <!-- Image area uses MPC's 744x1038 trim ratio.
                                              (1:1.3968) at the 196px width left over after the
                                              tile's 2px padding. CardImage is the shared control for
                                              every card face rendered anywhere in the app — see
                                              Views/CardImage.xaml for the crop/clip logic. -->
                                         <Grid Grid.Row="0" Width="196" Height="274">
-                                            <views:CardImage CardWidth="196" CardHeight="274" CardCornerRadius="9"
+                                            <views:CardImage CardWidth="196" CardHeight="273.5" CardCornerRadius="9"
                                                               ImageSource="{x:Bind Image, Mode=OneWay}"
                                                               IsLoading="{x:Bind IsLoading, Mode=OneWay}"
                                                               IsFailed="{x:Bind ImageFailed, Mode=OneWay}" />
