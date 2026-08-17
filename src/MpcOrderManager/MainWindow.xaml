@@ -37,42 +37,68 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- Commands -->
-        <CommandBar Grid.Row="0" DefaultLabelPosition="Right" IsOpen="False" HorizontalAlignment="Left"
-                    Background="Transparent">
-            <AppBarButton Icon="OpenFile" Label="Open XML…" Click="OnOpenFiles" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
-            <AppBarButton Icon="NewFolder" Label="New group…" Click="OnCreateGroup"
-                          IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
-                          ToolTipService.ToolTip="Create an empty card group, the same as loading an XML file" />
-            <AppBarButton Icon="ImportAll" Label="Batch import…" Click="OnBatchImport"
-                          IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
-                          ToolTipService.ToolTip="Import many cards at once from pasted text, CSV, or Drive links" />
-            <AppBarButton Icon="Save" Label="Export XML…" Click="OnExport"
-                          IsEnabled="{x:Bind ViewModel.CanExport, Mode=OneWay}" />
-            <AppBarButton Icon="Download" Label="Export package…" Click="OnExportPackage"
-                          IsEnabled="{x:Bind ViewModel.CanExport, Mode=OneWay}"
-                          ToolTipService.ToolTip="Write order.xml plus a cards/ folder of images, ready for the desktop tool" />
-            <AppBarSeparator />
-            <AppBarButton Icon="Folder" Label="Open project…" Click="OnOpenProject"
-                          IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
-                          ToolTipService.ToolTip="Open a .mpcproj project file, replacing the cards currently loaded" />
-            <AppBarButton Icon="SaveLocal" Label="Save project…" Click="OnSaveProject"
-                          IsEnabled="{x:Bind ViewModel.CanSaveProject, Mode=OneWay}"
-                          ToolTipService.ToolTip="Save a self-contained .mpcproj file, including copies of any custom images" />
-            <AppBarSeparator />
-            <AppBarButton Icon="Pictures" Label="Default card back" Click="OnDefaultCardback"
-                          IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
-                          ToolTipService.ToolTip="View the default card back and choose a replacement" />
-            <AppBarSeparator />
-            <AppBarButton Icon="Delete" Label="Remove selected" Click="OnRemoveSelected" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
-            <AppBarButton Icon="Clear" Label="Clear all" Click="OnClearAll"
-                          IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
-        </CommandBar>
+        <!--
+            The app commands and native caption buttons share one custom title-bar row. The
+            spacer tracks Windows' live caption-button inset, while only TitleBarDragRegion is
+            registered as draggable so every CommandBar button remains interactive.
+        -->
+        <Grid x:Name="TopBar" Grid.Row="0" MinHeight="48"
+              Background="{ThemeResource LayerFillColorDefaultBrush}"
+              BorderThickness="0,0,0,1"
+              BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="160" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <Grid x:Name="TitleBarDragRegion" Grid.Column="0" Padding="16,0,12,0"
+                  Background="Transparent">
+                <TextBlock Text="MPC Order Manager"
+                           VerticalAlignment="Center"
+                           HorizontalAlignment="Left"
+                           FontWeight="SemiBold"
+                           TextTrimming="CharacterEllipsis" />
+            </Grid>
+
+            <CommandBar Grid.Column="1" DefaultLabelPosition="Right" IsOpen="False"
+                        HorizontalAlignment="Stretch" Background="Transparent">
+                <AppBarButton Icon="OpenFile" Label="Open XML…" Click="OnOpenFiles" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
+                <AppBarButton Icon="NewFolder" Label="New group…" Click="OnCreateGroup"
+                              IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
+                              ToolTipService.ToolTip="Create an empty card group, the same as loading an XML file" />
+                <AppBarButton Icon="ImportAll" Label="Batch import…" Click="OnBatchImport"
+                              IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
+                              ToolTipService.ToolTip="Import many cards at once from pasted text, CSV, or Drive links" />
+                <AppBarButton Icon="Save" Label="Export XML…" Click="OnExport"
+                              IsEnabled="{x:Bind ViewModel.CanExport, Mode=OneWay}" />
+                <AppBarButton Icon="Download" Label="Export package…" Click="OnExportPackage"
+                              IsEnabled="{x:Bind ViewModel.CanExport, Mode=OneWay}"
+                              ToolTipService.ToolTip="Write order.xml plus a cards/ folder of images, ready for the desktop tool" />
+                <AppBarSeparator />
+                <AppBarButton Icon="Folder" Label="Open project…" Click="OnOpenProject"
+                              IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
+                              ToolTipService.ToolTip="Open a .mpcproj project file, replacing the cards currently loaded" />
+                <AppBarButton Icon="SaveLocal" Label="Save project…" Click="OnSaveProject"
+                              IsEnabled="{x:Bind ViewModel.CanSaveProject, Mode=OneWay}"
+                              ToolTipService.ToolTip="Save a self-contained .mpcproj file, including copies of any custom images" />
+                <AppBarSeparator />
+                <AppBarButton Icon="Pictures" Label="Default card back" Click="OnDefaultCardback"
+                              IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
+                              ToolTipService.ToolTip="View the default card back and choose a replacement" />
+                <AppBarSeparator />
+                <AppBarButton Icon="Delete" Label="Remove selected" Click="OnRemoveSelected" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
+                <AppBarButton Icon="Clear" Label="Clear all" Click="OnClearAll"
+                              IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
+            </CommandBar>
+
+            <Border x:Name="CaptionButtonSpacer" Grid.Column="2" />
+        </Grid>
 
         <!-- Order details: quantity and bracket are derived, never typed in. -->
         <!-- LayerFillColorDefaultBrush is semi-transparent, so Mica reads through this strip. -->
         <Border Grid.Row="1" Padding="12,8" Background="{ThemeResource LayerFillColorDefaultBrush}"
-                BorderThickness="0,1,0,1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                BorderThickness="0,0,0,1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
             <StackPanel Orientation="Horizontal" Spacing="20" VerticalAlignment="Center">
                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                     <TextBlock Text="Stock" VerticalAlignment="Center" />

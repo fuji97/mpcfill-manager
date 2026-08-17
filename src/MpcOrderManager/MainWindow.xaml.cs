@@ -1,4 +1,5 @@
 using Microsoft.UI.Input;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -26,11 +27,37 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) => ViewModel.Dispose();
         Title = "MPC Order Manager";
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"));
+        ConfigureTitleBar();
     }
 
     public MainViewModel ViewModel { get; }
 
     private nint Hwnd => WinRT.Interop.WindowNative.GetWindowHandle(this);
+
+    private void ConfigureTitleBar()
+    {
+        if (!AppWindowTitleBar.IsCustomizationSupported())
+        {
+            return;
+        }
+
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(TitleBarDragRegion);
+
+        var titleBar = AppWindow.TitleBar;
+        titleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
+        titleBar.ButtonBackgroundColor = Microsoft.UI.Colors.Transparent;
+        titleBar.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
+        AppWindow.Changed += (_, _) =>
+            DispatcherQueue.TryEnqueue(UpdateTitleBarMetrics);
+        UpdateTitleBarMetrics();
+    }
+
+    private void UpdateTitleBarMetrics()
+    {
+        CaptionButtonSpacer.Width = AppWindow.TitleBar.RightInset;
+        TopBar.MinHeight = Math.Max(48, AppWindow.TitleBar.Height);
+    }
 
     private static bool IsKeyDown(VirtualKey key) =>
         InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
