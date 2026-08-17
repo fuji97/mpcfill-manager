@@ -43,9 +43,16 @@ public sealed class MpcOrder
     /// </summary>
     public void ApplyCustomCardback(string path, string placeholderId, string? placeholderName, string? placeholderQuery)
     {
-        CustomCardbackImagePath = path;
-        CardbackId = placeholderId;
-        CardbackName = string.IsNullOrWhiteSpace(placeholderName) ? placeholderId : placeholderName;
-        CardbackQuery = placeholderQuery;
+        ApplyCustomCardback(new CustomImagePlaceholder(path, placeholderId, placeholderName, placeholderQuery));
+    }
+
+    /// <summary>Applies a local global cardback and its required placeholder identity.</summary>
+    public void ApplyCustomCardback(CustomImagePlaceholder placeholder)
+    {
+        ArgumentNullException.ThrowIfNull(placeholder);
+        CustomCardbackImagePath = placeholder.Path;
+        CardbackId = placeholder.Id;
+        CardbackName = placeholder.DisplayName;
+        CardbackQuery = placeholder.Query;
     }
 }

@@ -4,7 +4,7 @@ Reverse-engineered from the [chilli-axe/mpc-autofill](https://github.com/chilli-
 backend source (the software that runs mpcfill.com). This is the reference for building the
 "browse alternate art" / "update image" picker feature. `MpcFillApiClient.cs` already implements
 the `/2/cards/` endpoint documented here; this doc adds the search/catalogue endpoint needed to
-list *all* available art for a card name, which the app doesn't call yet.
+list *all* available art for a card name, which the app calls through `MpcFillApiClient.SearchAsync`.
 
 Authoritative source for exact field shapes: the repo publishes JSON Schema files at
 `schemas/schemas/**` (auto-generated from the Pydantic models via `schemas/quicktype.ts`), which
@@ -46,16 +46,16 @@ id. No new caching or URL-building logic is needed — only the search call itse
 
 ```jsonc
 {
-  "queries": {
+  "queries": [
     // key is an arbitrary hash/label chosen by the caller; echoed back in the response.
     // A single query is fine — just send one entry.
-    "q1": {
+    {
       "query": "Lightning Bolt",       // string | null — the search text
       "cardType": "CARD",              // "CARD" | "CARDBACK" | "TOKEN"
       "expansionCode": "",             // optional, omit or ""
       "collectorNumber": ""            // optional, omit or ""
     }
-  },
+  ],
   "searchSettings": {
     "searchTypeSettings": {
       "fuzzySearch": false,
@@ -87,9 +87,7 @@ Max query count per request: `EDITOR_SEARCH_MAX_QUERIES` (server-enforced; send 
 
 ```jsonc
 {
-  "results": {
-    "q1": ["driveId1", "driveId2", "driveId3", "..."]
-  }
+  "results": ["driveId1", "driveId2", "driveId3", "..."]
 }
 ```
 

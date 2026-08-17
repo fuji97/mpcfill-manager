@@ -94,9 +94,9 @@ public class OrderXmlSerializerTests
     }
 
     [Fact]
-    public void Save_RecomputesQuantityAndBracket_RatherThanTrustingInput()
+    public void Parse_RejectsQuantityThatDoesNotMatchSlots()
     {
-        // Input claims 99 cards in bracket 612 but holds two — both must be corrected.
+        // An input quantity is part of the order invariant, not an advisory value to rewrite.
         var xml = XDocument.Parse("""
             <order>
               <details><quantity>99</quantity><bracket>612</bracket><stock>(S30) Standard Smooth</stock><foil>true</foil></details>
@@ -108,13 +108,7 @@ public class OrderXmlSerializerTests
             </order>
             """);
 
-        var built = OrderXmlSerializer.Build(OrderXmlSerializer.Parse(xml, "test"));
-        var details = built.Root!.Element("details")!;
-
-        Assert.Equal("2", details.Element("quantity")!.Value);
-        Assert.Equal("18", details.Element("bracket")!.Value);
-        Assert.Equal("true", details.Element("foil")!.Value);
-        Assert.Equal("(S30) Standard Smooth", details.Element("stock")!.Value);
+        Assert.Throws<InvalidDataException>(() => OrderXmlSerializer.Parse(xml, "test"));
     }
 
     [Fact]
@@ -145,7 +139,7 @@ public class OrderXmlSerializerTests
     }
 
     [Fact]
-    public void BackWithoutMatchingFront_IsIgnored()
+    public void BackWithoutMatchingFront_IsRejected()
     {
         var xml = XDocument.Parse("""
             <order>
@@ -156,10 +150,7 @@ public class OrderXmlSerializerTests
             </order>
             """);
 
-        var order = OrderXmlSerializer.Parse(xml, "test");
-
-        Assert.Equal(1, order.Quantity);
-        Assert.False(order.Slots[0].HasCustomBack);
+        Assert.Throws<InvalidDataException>(() => OrderXmlSerializer.Parse(xml, "test"));
     }
 
     /// <summary>With no custom cardback, &lt;cardback&gt; stays plain text — unchanged from before this feature.</summary>

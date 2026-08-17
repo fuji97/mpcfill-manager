@@ -78,6 +78,18 @@ public sealed partial class BatchImportDialog : ContentDialog
                 await ResolveTextOrCsvAsync(mode, groupName, warnings).ConfigureAwait(true);
             }
         }
+        catch (HttpRequestException ex)
+        {
+            _state.StatusText = $"Could not contact mpcfill.com: {ex.Message}";
+        }
+        catch (System.Text.Json.JsonException ex)
+        {
+            _state.StatusText = $"mpcfill.com returned invalid data: {ex.Message}";
+        }
+        catch (InvalidDataException ex)
+        {
+            _state.StatusText = $"Could not import those cards: {ex.Message}";
+        }
         finally
         {
             _state.IsResolving = false;

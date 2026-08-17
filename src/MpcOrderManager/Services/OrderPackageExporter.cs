@@ -2,128 +2,120 @@ using MpcOrderManager.Models;
 
 namespace MpcOrderManager.Services;
 
-/// <summary>
-/// Writes an order out as a folder the mpc-autofill desktop tool can be pointed straight at:
-///
-/// <code>
-/// &lt;package&gt;/
-///     order.xml
-///     cards/
-///         My Custom Alter.png        &lt;- user-supplied replacements only
-/// </code>
-///
-/// Drive-backed images are deliberately **not** downloaded here — the desktop tool already
-/// fetches those itself from <c>order.xml</c> on its own first run, so duplicating that work
-/// would just mean downloading the whole deck twice (once into <see cref="ImageCache"/> for
-/// on-screen previews, once again into the package). Only custom local images need shipping,
-/// since they have no Drive id for the tool to fall back to — this includes the order's custom
-/// global back (<see cref="MpcOrder.CustomCardbackImagePath"/>), not just slot fronts. The tool
-/// resolves images as <c>&lt;working dir&gt;/cards/&lt;sanitised name&gt;</c> and skips
-/// downloading anything already present there; custom front images additionally get
-/// <c>&lt;sourceType&gt;Local File&lt;/sourceType&gt;</c> in the XML so the tool never looks at
-/// Drive for them at all, while a custom back is written as a plain filename the same way it
-/// resolves from <c>cards/</c> regardless of face.
-/// </summary>
+/// <summary>Thrown before writing when custom image files are unavailable.</summary>
+public sealed class CustomImagePreflightException(IReadOnlyList<string> paths) : IOException(
+    "The following custom image files are unavailable: " + string.Join(", ", paths))
+{
+    public IReadOnlyList<string> Paths { get; } = paths;
+}
+
+/// <summary>A collision-safe filename mapping shared by XML and copy operations.</summary>
+public sealed class CustomImageExportPlan
+{
+    private readonly Dictionary<string, string> _names;
+    internal CustomImageExportPlan(Dictionary<string, string> names, IReadOnlyList<OrderPackageExporter.WorkItem> items)
+    {
+        _names = names;
+        Items = items;
+    }
+
+    internal IReadOnlyList<OrderPackageExporter.WorkItem> Items { get; }
+    public string FileNameFor(CardSlot slot) => _names[slot.CustomFrontImagePath!];
+    public string FileNameFor(MpcOrder order) => _names[order.CustomCardbackImagePath!];
+}
+
+/// <summary>Writes a complete, self-consistent mpc-autofill package.</summary>
 public sealed class OrderPackageExporter
 {
     public const string CardsFolderName = "cards";
     public const string OrderFileName = "order.xml";
-
     public sealed record Progress(int Completed, int Total, string CurrentItem);
-
     public sealed record Result(string Directory, int CustomImages, int FailedImages)
     {
         public bool HasFailures => FailedImages > 0;
     }
+    internal sealed record WorkItem(string FileName, string SourcePath);
 
-    /// <summary>
-    /// Builds the package at <paramref name="destinationDirectory"/>, copying only the order's
-    /// custom local images. Images that cannot be copied are reported rather than thrown, so a
-    /// custom file the user has since moved or deleted still leaves a usable package.
-    /// </summary>
-    public Task<Result> ExportAsync(
-        MpcOrder order,
-        string destinationDirectory,
-        IProgress<Progress>? progress = null,
-        CancellationToken cancellationToken = default)
+    public Task<Result> ExportAsync(MpcOrder order, string destinationDirectory,
+        IProgress<Progress>? progress = null, CancellationToken cancellationToken = default)
     {
-        Directory.CreateDirectory(destinationDirectory);
-        var cardsDirectory = Path.Combine(destinationDirectory, CardsFolderName);
-        Directory.CreateDirectory(cardsDirectory);
-
-        OrderXmlSerializer.Save(order, Path.Combine(destinationDirectory, OrderFileName));
-
-        // Names must be unique within cards/ — two different cards can sanitise to the same
-        // string, and one silently overwriting the other would print the wrong card.
-        var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        var customImages = 0;
-        var failed = 0;
-
-        var work = CustomImageWorkList(order, taken);
-        var completed = 0;
-
-        foreach (var item in work)
+        var plan = CreatePlan(order);
+        Preflight(plan);
+        var parent = Path.GetDirectoryName(Path.GetFullPath(destinationDirectory))!;
+        var staging = Path.Combine(parent, $".{Path.GetFileName(destinationDirectory)}.staging-{Guid.NewGuid():N}");
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            progress?.Report(new Progress(completed, work.Count, item.FileName));
-
-            var target = Path.Combine(cardsDirectory, item.FileName);
-
-            try
+            var cards = Path.Combine(staging, CardsFolderName);
+            Directory.CreateDirectory(cards);
+            for (var i = 0; i < plan.Items.Count; i++)
             {
-                File.Copy(item.SourcePath!, target, overwrite: true);
-                customImages++;
+                cancellationToken.ThrowIfCancellationRequested();
+                var item = plan.Items[i];
+                progress?.Report(new Progress(i, plan.Items.Count, item.FileName));
+                File.Copy(item.SourcePath, Path.Combine(cards, item.FileName));
             }
-            catch (Exception)
-            {
-                // The user may have moved or deleted the image since choosing it.
-                failed++;
-            }
-
-            completed++;
+            OrderXmlSerializer.Save(order, Path.Combine(staging, OrderFileName), plan);
+            ValidatePackage(staging, plan);
+            ReplaceDirectory(staging, destinationDirectory);
+            progress?.Report(new Progress(plan.Items.Count, plan.Items.Count, "Done"));
+            return Task.FromResult(new Result(destinationDirectory, plan.Items.Count, 0));
         }
-
-        progress?.Report(new Progress(completed, work.Count, "Done"));
-        return Task.FromResult(new Result(destinationDirectory, customImages, failed));
+        finally
+        {
+            if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
+        }
     }
 
-    internal sealed record WorkItem(string FileName, string? SourcePath);
-
-    /// <summary>
-    /// One entry per distinct custom (locally supplied) image in the order — slot fronts plus
-    /// the order's custom global back, if set — named the same way a full package export would.
-    /// Shared with <see cref="ProjectSerializer"/> so a saved project's <c>images/</c> folder
-    /// uses identical file names to a package's <c>cards/</c> folder.
-    /// </summary>
-    internal static List<WorkItem> CustomImageWorkList(MpcOrder order, HashSet<string> taken)
+    internal static CustomImageExportPlan CreatePlan(MpcOrder order)
     {
+        var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var items = new List<WorkItem>();
-        var seenCustom = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var slot in order.Slots)
+        void Add(string path, string preferred)
         {
-            if (!slot.HasCustomFrontImage)
-            {
-                continue;
-            }
-
-            // Two slots sharing one custom image resolve to a single file, and the XML
-            // groups them into one <card> entry, so the names must agree.
-            if (!seenCustom.ContainsKey(slot.CustomFrontImagePath!))
-            {
-                var name = FilenameSanitizer.MakeUnique(OrderXmlSerializer.LocalFileName(slot), taken);
-                seenCustom[slot.CustomFrontImagePath!] = name;
-                items.Add(new WorkItem(name, slot.CustomFrontImagePath));
-            }
+            if (names.ContainsKey(path)) return;
+            var name = FilenameSanitizer.MakeUnique(preferred, taken);
+            names[path] = name;
+            items.Add(new WorkItem(name, path));
         }
+        foreach (var slot in order.Slots.Where(s => s.HasCustomFrontImage))
+            Add(slot.CustomFrontImagePath!, OrderXmlSerializer.LocalFileName(slot));
+        if (order.HasCustomCardback) Add(order.CustomCardbackImagePath!, OrderXmlSerializer.LocalFileName(order));
+        return new CustomImageExportPlan(names, items);
+    }
 
-        if (order.HasCustomCardback)
+    internal static void Preflight(CustomImageExportPlan plan)
+    {
+        var missing = plan.Items.Where(i => !File.Exists(i.SourcePath) || new FileInfo(i.SourcePath).Length == 0)
+            .Select(i => i.SourcePath).ToList();
+        if (missing.Count > 0) throw new CustomImagePreflightException(missing);
+    }
+
+    private static void ValidatePackage(string directory, CustomImageExportPlan plan)
+    {
+        var doc = System.Xml.Linq.XDocument.Load(Path.Combine(directory, OrderFileName));
+        var ids = doc.Descendants("card").Where(c => c.Element("sourceType")?.Value == OrderXmlSerializer.LocalFileSourceType)
+            .Select(c => c.Element("id")?.Value).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.OrdinalIgnoreCase);
+        foreach (var id in ids)
+            if (!File.Exists(Path.Combine(directory, CardsFolderName, id!))) throw new InvalidDataException($"Package XML references missing image '{id}'.");
+        foreach (var item in plan.Items)
+            if (!File.Exists(Path.Combine(directory, CardsFolderName, item.FileName))) throw new InvalidDataException("Package image copy failed.");
+    }
+
+    internal static void ReplaceDirectory(string staging, string destination)
+    {
+        var backup = destination + ".backup-" + Guid.NewGuid().ToString("N");
+        var hadDestination = Directory.Exists(destination);
+        try
         {
-            var backName = FilenameSanitizer.MakeUnique(OrderXmlSerializer.LocalFileName(order), taken);
-            items.Add(new WorkItem(backName, order.CustomCardbackImagePath));
+            if (hadDestination) Directory.Move(destination, backup);
+            Directory.Move(staging, destination);
+            if (hadDestination) Directory.Delete(backup, recursive: true);
         }
-
-        return items;
+        catch
+        {
+            if (!Directory.Exists(destination) && hadDestination && Directory.Exists(backup)) Directory.Move(backup, destination);
+            throw;
+        }
     }
 }

@@ -40,32 +40,35 @@
         <!-- Commands -->
         <CommandBar Grid.Row="0" DefaultLabelPosition="Right" IsOpen="False" HorizontalAlignment="Left"
                     Background="Transparent">
-            <AppBarButton Icon="OpenFile" Label="Open XML…" Click="OnOpenFiles" />
+            <AppBarButton Icon="OpenFile" Label="Open XML…" Click="OnOpenFiles" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
             <AppBarButton Icon="NewFolder" Label="New group…" Click="OnCreateGroup"
+                          IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
                           ToolTipService.ToolTip="Create an empty card group, the same as loading an XML file" />
             <AppBarButton Icon="ImportAll" Label="Batch import…" Click="OnBatchImport"
+                          IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
                           ToolTipService.ToolTip="Import many cards at once from pasted text, CSV, or Drive links" />
             <AppBarButton Icon="Save" Label="Export XML…" Click="OnExport"
-                          IsEnabled="{x:Bind ViewModel.HasCards, Mode=OneWay}" />
+                          IsEnabled="{x:Bind ViewModel.CanExport, Mode=OneWay}" />
             <AppBarButton Icon="Download" Label="Export package…" Click="OnExportPackage"
-                          IsEnabled="{x:Bind ViewModel.HasCards, Mode=OneWay}"
+                          IsEnabled="{x:Bind ViewModel.CanExport, Mode=OneWay}"
                           ToolTipService.ToolTip="Write order.xml plus a cards/ folder of images, ready for the desktop tool" />
             <AppBarSeparator />
             <AppBarButton Icon="Folder" Label="Open project…" Click="OnOpenProject"
+                          IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
                           ToolTipService.ToolTip="Open a .mpcproj project file, replacing the cards currently loaded" />
             <AppBarButton Icon="SaveLocal" Label="Save project…" Click="OnSaveProject"
-                          IsEnabled="{x:Bind ViewModel.HasCards, Mode=OneWay}"
+                          IsEnabled="{x:Bind ViewModel.CanSaveProject, Mode=OneWay}"
                           ToolTipService.ToolTip="Save a self-contained .mpcproj file, including copies of any custom images" />
             <AppBarSeparator />
             <AppBarButton Icon="Pictures" Label="View card back" Click="OnViewCardback"
                           IsEnabled="{x:Bind ViewModel.HasCardback, Mode=OneWay}" />
             <AppBarButton Icon="Contact" Label="Change card back…" Click="OnChangeCardback"
-                          IsEnabled="{x:Bind ViewModel.HasCards, Mode=OneWay}"
+                          IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
                           ToolTipService.ToolTip="Pick a new default back from the mpcfill.com catalogue" />
             <AppBarSeparator />
-            <AppBarButton Icon="Delete" Label="Remove selected" Click="OnRemoveSelected" />
+            <AppBarButton Icon="Delete" Label="Remove selected" Click="OnRemoveSelected" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
             <AppBarButton Icon="Clear" Label="Clear all" Click="OnClearAll"
-                          IsEnabled="{x:Bind ViewModel.HasCards, Mode=OneWay}" />
+                          IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
             <AppBarSeparator />
             <AppBarButton Icon="Zoom" Label="Calibrate image crop…" Click="OnCalibrateImageCrop"
                           ToolTipService.ToolTip="Dev tool: tune the bleed-crop ScaleX/ScaleY used on card tile images" />

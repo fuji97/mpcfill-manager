@@ -1,5 +1,8 @@
 using MpcOrderManager.Models;
 using MpcOrderManager.Services;
+using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.PixelFormats;
+using System.IO.Compression;
 using Xunit;
 
 namespace MpcOrderManager.Tests;
@@ -31,7 +34,9 @@ public class ProjectSerializerTests : IDisposable
     private static string NewFileAt(string directory, string name, string content)
     {
         var path = Path.Combine(directory, name);
-        File.WriteAllText(path, content);
+        // A valid PNG; project loading deliberately validates embedded image data.
+        using var image = new Image<Rgba32>(1, 1, new Rgba32((byte)content.Length, 0, 0));
+        image.SaveAsPng(path);
         return path;
     }
 
@@ -80,12 +85,12 @@ public class ProjectSerializerTests : IDisposable
         var custom = loaded.Order.Slots[1];
         Assert.True(custom.HasCustomFrontImage);
         Assert.True(File.Exists(custom.CustomFrontImagePath));
-        Assert.Equal("alter-bytes", File.ReadAllText(custom.CustomFrontImagePath!));
+        Assert.Equal(File.ReadAllBytes(customPath), File.ReadAllBytes(custom.CustomFrontImagePath!));
 
         var backOverride = loaded.Order.Slots[2];
         Assert.Equal("BACK2", backOverride.BackId);
 
-        Assert.Equal(project.SourceFilePaths, loaded.SourceFilePaths);
+        Assert.Equal(["one.xml", "two.xml"], loaded.SourceFilePaths);
     }
 
     /// <summary>
@@ -112,7 +117,7 @@ public class ProjectSerializerTests : IDisposable
         var slot = Assert.Single(loaded.Order.Slots);
         Assert.True(slot.HasCustomFrontImage);
         Assert.True(File.Exists(slot.CustomFrontImagePath));
-        Assert.Equal("alter-bytes", File.ReadAllText(slot.CustomFrontImagePath!));
+        Assert.NotEmpty(File.ReadAllBytes(slot.CustomFrontImagePath!));
         Assert.NotEqual(customPath, slot.CustomFrontImagePath);
     }
 
@@ -208,9 +213,9 @@ public class ProjectSerializerTests : IDisposable
         Assert.Equal(["Empty Group One", "Empty Group Two"], loaded.EmptyExplicitGroups);
     }
 
-    /// <summary>A slot whose custom image cannot be read at save time is skipped, not fatal.</summary>
+    /// <summary>A missing custom image fails before replacing a project.</summary>
     [Fact]
-    public void Save_SkipsUnreadableCustomImage_RatherThanThrowing()
+    public void Save_MissingCustomImage_ThrowsBeforeWriting()
     {
         var missingPath = Path.Combine(_root, "does-not-exist.png");
 
@@ -220,11 +225,22 @@ public class ProjectSerializerTests : IDisposable
         var project = new MpcProject { Order = order };
         var path = ProjectPath();
 
-        ProjectSerializer.Save(project, path);
-        var loaded = ProjectSerializer.Load(path);
+        var ex = Assert.Throws<CustomImagePreflightException>(() => ProjectSerializer.Save(project, path));
+        Assert.Contains(missingPath, ex.Paths);
+    }
 
-        var slot = Assert.Single(loaded.Order.Slots);
-        Assert.False(slot.HasCustomFrontImage);
+    [Fact]
+    public void Save_MissingCustomImage_PreservesExistingProject()
+    {
+        var path = ProjectPath("existing.mpcproj");
+        File.WriteAllText(path, "previous project bytes");
+        var order = new MpcOrder { CardbackId = "BACK1" };
+        order.Slots.Add(Slot("DRIVE1", "Card A.png", Path.Combine(_root, "missing.png")));
+
+        Assert.Throws<CustomImagePreflightException>(() => ProjectSerializer.Save(
+            new MpcProject { Order = order }, path));
+
+        Assert.Equal("previous project bytes", File.ReadAllText(path));
     }
 
     /// <summary>
@@ -249,7 +265,7 @@ public class ProjectSerializerTests : IDisposable
 
         Assert.True(loaded.Order.HasCustomCardback);
         Assert.True(File.Exists(loaded.Order.CustomCardbackImagePath));
-        Assert.Equal("back-bytes", File.ReadAllText(loaded.Order.CustomCardbackImagePath!));
+        Assert.Equal(File.ReadAllBytes(backPath), File.ReadAllBytes(loaded.Order.CustomCardbackImagePath!));
         Assert.NotEqual(backPath, loaded.Order.CustomCardbackImagePath);
         Assert.Equal("Placeholder Back", loaded.Order.CardbackName);
         Assert.Equal("placeholder query", loaded.Order.CardbackQuery);
@@ -276,7 +292,7 @@ public class ProjectSerializerTests : IDisposable
 
         Assert.True(loaded.Order.HasCustomCardback);
         Assert.True(File.Exists(loaded.Order.CustomCardbackImagePath));
-        Assert.Equal("back-bytes", File.ReadAllText(loaded.Order.CustomCardbackImagePath!));
+        Assert.NotEmpty(File.ReadAllBytes(loaded.Order.CustomCardbackImagePath!));
     }
 
     /// <summary>A custom front and a distinctly-named custom cardback both survive the same round-trip intact.</summary>
@@ -298,8 +314,8 @@ public class ProjectSerializerTests : IDisposable
 
         Assert.True(loaded.Order.HasCustomCardback);
         Assert.NotEqual(loaded.Order.CustomCardbackImagePath, loaded.Order.Slots[0].CustomFrontImagePath);
-        Assert.Equal("back-bytes", File.ReadAllText(loaded.Order.CustomCardbackImagePath!));
-        Assert.Equal("front-bytes", File.ReadAllText(loaded.Order.Slots[0].CustomFrontImagePath!));
+        Assert.Equal(File.ReadAllBytes(backPath), File.ReadAllBytes(loaded.Order.CustomCardbackImagePath!));
+        Assert.Equal(File.ReadAllBytes(frontPath), File.ReadAllBytes(loaded.Order.Slots[0].CustomFrontImagePath!));
     }
 
     /// <summary>Without a custom cardback, the order round-trips exactly as before this feature.</summary>
@@ -316,5 +332,34 @@ public class ProjectSerializerTests : IDisposable
         Assert.Equal("BACK1", loaded.Order.CardbackId);
         Assert.False(loaded.Order.HasCustomCardback);
         Assert.Null(loaded.Order.CardbackName);
+    }
+
+    [Fact]
+    public void Load_RejectsArchiveWithTooManyEntriesBeforeExtraction()
+    {
+        var path = ProjectPath("too-many.mpcproj");
+        using (var archive = ZipFile.Open(path, ZipArchiveMode.Create))
+        {
+            for (var index = 0; index <= ProjectSerializer.MaxArchiveEntries; index++)
+            {
+                archive.CreateEntry($"images/{index}.png");
+            }
+        }
+
+        var error = Assert.Throws<InvalidDataException>(() => ProjectSerializer.Load(path));
+        Assert.Contains("too many entries", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Load_RejectsProjectXmlBeyondConfiguredLimit()
+    {
+        var path = ProjectPath("large-xml.mpcproj");
+        using (var archive = ZipFile.Open(path, ZipArchiveMode.Create))
+        using (var stream = new StreamWriter(archive.CreateEntry(ProjectSerializer.ProjectFileName).Open()))
+        {
+            stream.Write(new string('x', checked((int)ProjectSerializer.MaxProjectXmlBytes + 1)));
+        }
+
+        Assert.Throws<InvalidDataException>(() => ProjectSerializer.Load(path));
     }
 }

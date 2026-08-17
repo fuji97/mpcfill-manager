@@ -43,14 +43,14 @@ public static class OrderMerger
     /// Concatenates orders in the given sequence. Duplicate images are kept as separate
     /// slots — merging two orders always yields the sum of their card counts.
     /// </summary>
-    /// <param name="chosenCardbackId">
+    /// <param name="chosenCardback">
     /// Global cardback for the merged order. Slots whose back matched their own source
     /// order's cardback stay implicit; a slot that would otherwise silently change its
     /// back is pinned to an explicit override.
     /// </param>
     public static MpcOrder Merge(
         IReadOnlyList<MpcOrder> orders,
-        string? chosenCardbackId,
+        CardbackOption? chosenCardback,
         OrderDetails? details = null)
     {
         ArgumentNullException.ThrowIfNull(orders);
@@ -61,7 +61,7 @@ public static class OrderMerger
         // enforced below for ordinary Drive-id conflicts.
         foreach (var order in orders)
         {
-            if (order.HasCustomCardback && order.CardbackId != chosenCardbackId)
+            if (order.HasCustomCardback && !Matches(order, chosenCardback))
             {
                 var files = string.Join(", ", order.SourceFiles);
                 throw new UnsupportedCardbackMergeException(
@@ -71,12 +71,12 @@ public static class OrderMerger
             }
         }
 
-        var merged = new MpcOrder { CardbackId = chosenCardbackId };
+        var merged = new MpcOrder { CardbackId = chosenCardback?.CardbackId };
 
         // The winning order's custom cardback (if any) carries over onto the merged order —
         // found by matching chosenCardbackId back to its source order, since callers only pass
         // the chosen id/string, not the full CardbackOption.
-        var winner = orders.FirstOrDefault(o => o.HasCustomCardback && o.CardbackId == chosenCardbackId);
+        var winner = orders.FirstOrDefault(o => o.HasCustomCardback && Matches(o, chosenCardback));
         if (winner is not null)
         {
             merged.CustomCardbackImagePath = winner.CustomCardbackImagePath;
@@ -113,7 +113,7 @@ public static class OrderMerger
                 // appearance under a different global back — make its original back explicit.
                 if (!copy.HasCustomBack
                     && !string.IsNullOrWhiteSpace(order.CardbackId)
-                    && order.CardbackId != chosenCardbackId)
+                    && !Matches(order, chosenCardback))
                 {
                     copy.BackId = order.CardbackId;
                     copy.BackName = order.CardbackId;
@@ -125,4 +125,19 @@ public static class OrderMerger
 
         return merged;
     }
+
+    /// <summary>Compatibility overload for non-custom Drive-id-only callers.</summary>
+    public static MpcOrder Merge(IReadOnlyList<MpcOrder> orders, string? chosenCardbackId, OrderDetails? details = null)
+    {
+        var options = FindCardbackOptions(orders);
+        var matching = options.Where(o => o.CardbackId == chosenCardbackId).ToList();
+        if (matching.Count > 1)
+            throw new UnsupportedCardbackMergeException("A placeholder id identifies multiple custom card backs; select a complete cardback option.");
+        return Merge(orders, matching.SingleOrDefault(), details);
+    }
+
+    private static bool Matches(MpcOrder order, CardbackOption? option) =>
+        option is not null
+        && string.Equals(order.CardbackId, option.CardbackId, StringComparison.Ordinal)
+        && string.Equals(order.CustomCardbackImagePath, option.CustomCardbackImagePath, StringComparison.OrdinalIgnoreCase);
 }

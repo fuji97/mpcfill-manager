@@ -14,11 +14,13 @@ public sealed partial class CardbackChoice : ObservableObject
 
     public CardbackChoice(CardbackOption option)
     {
-        CardbackId = option.CardbackId;
+        Option = option;
         FilesLabel = string.Join(", ", option.UsedByFiles);
     }
 
-    public string CardbackId { get; }
+    public CardbackOption Option { get; }
+
+    public string CardbackId => Option.CardbackId;
 
     public string FilesLabel { get; }
 }
@@ -30,9 +32,10 @@ public sealed partial class CardbackConflictDialog : ContentDialog
     public CardbackConflictDialog(IReadOnlyList<CardbackOption> options)
     {
         InitializeComponent();
+        Closed += (_, _) => _cache.Dispose();
 
         Options = options.Select(o => new CardbackChoice(o)).ToList();
-        SelectedCardbackId = Options.FirstOrDefault()?.CardbackId;
+        SelectedCardback = Options.FirstOrDefault()?.Option;
 
         Loaded += async (_, _) =>
         {
@@ -48,13 +51,13 @@ public sealed partial class CardbackConflictDialog : ContentDialog
 
     public List<CardbackChoice> Options { get; }
 
-    public string? SelectedCardbackId { get; private set; }
+    public CardbackOption? SelectedCardback { get; private set; }
 
     private void OnSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (OptionsGrid.SelectedItem is CardbackChoice choice)
         {
-            SelectedCardbackId = choice.CardbackId;
+            SelectedCardback = choice.Option;
         }
 
         IsPrimaryButtonEnabled = OptionsGrid.SelectedItem is not null;

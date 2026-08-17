@@ -48,8 +48,7 @@ public static class OrderXmlSerializer
             order.Details.Foil = ParseBool(details.Element("foil")?.Value);
         }
 
-        // Slot index -> card. A sparse dictionary tolerates gaps and out-of-order entries;
-        // we compact to a dense list afterwards.
+        // Slot index -> card. Input may be out of order, but must ultimately be contiguous.
         var bySlot = new SortedDictionary<int, CardSlot>();
 
         foreach (var card in root.Element("fronts")?.Elements("card") ?? [])
@@ -65,6 +64,10 @@ public static class OrderXmlSerializer
 
             foreach (var slot in ParseSlots(card.Element("slots")?.Value))
             {
+                if (bySlot.ContainsKey(slot))
+                {
+                    throw new InvalidDataException($"Slot {slot} is declared more than once.");
+                }
                 bySlot[slot] = new CardSlot
                 {
                     FrontId = id,
@@ -91,8 +94,7 @@ public static class OrderXmlSerializer
             {
                 if (!bySlot.TryGetValue(slot, out var target))
                 {
-                    // A back with no matching front is malformed; ignore rather than fabricate a card.
-                    continue;
+                    throw new InvalidDataException($"Back slot {slot} has no corresponding front.");
                 }
 
                 target.BackId = id;
@@ -101,13 +103,27 @@ public static class OrderXmlSerializer
             }
         }
 
-        order.Slots.AddRange(bySlot.Values);
+        for (var i = 0; i < bySlot.Count; i++)
+        {
+            if (!bySlot.ContainsKey(i)) throw new InvalidDataException("Order slots must be contiguous and zero-based.");
+            order.Slots.Add(bySlot[i]);
+        }
+
+        var quantityText = Trimmed(details?.Element("quantity")?.Value);
+        if (quantityText is not null)
+        {
+            if (!int.TryParse(quantityText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var declaredQuantity)
+                || declaredQuantity < 0 || declaredQuantity != order.Slots.Count)
+            {
+                throw new InvalidDataException("The declared order quantity must match the contiguous slot count.");
+            }
+        }
         return order;
     }
 
-    public static void Save(MpcOrder order, string path)
+    public static void Save(MpcOrder order, string path, CustomImageExportPlan? imagePlan = null)
     {
-        var doc = Build(order);
+        var doc = Build(order, imagePlan);
         var settings = new XmlWriterSettings
         {
             Indent = true,
@@ -119,7 +135,7 @@ public static class OrderXmlSerializer
         doc.Save(writer);
     }
 
-    public static XDocument Build(MpcOrder order)
+    public static XDocument Build(MpcOrder order, CustomImageExportPlan? imagePlan = null)
     {
         // Slots carrying a custom image are grouped by that image's path rather than by the
         // Drive id, so two slots that replaced the same card with different pictures stay
@@ -138,7 +154,7 @@ public static class OrderXmlSerializer
                 // and skip Drive entirely. The id is the bare file name because the tool resolves
                 // it relative to its working directory, which is where the package is unzipped.
                 fronts.Add(CardElement(
-                    LocalFileName(first),
+                    imagePlan?.FileNameFor(first) ?? LocalFileName(first),
                     slots,
                     first.FrontName,
                     first.FrontQuery,
@@ -185,7 +201,7 @@ public static class OrderXmlSerializer
             // Same treatment as a Local-File front: <cardback> stays plain text, holding the
             // sanitized local filename instead of a Drive id. The desktop tool resolves it from
             // cards/ by filename regardless of front/back, so no sourceType marker is needed here.
-            root.Add(new XElement("cardback", LocalFileName(order)));
+            root.Add(new XElement("cardback", imagePlan?.FileNameFor(order) ?? LocalFileName(order)));
         }
         else if (!string.IsNullOrWhiteSpace(order.CardbackId))
         {
@@ -290,7 +306,7 @@ public static class OrderXmlSerializer
         return order.Select(k => (k, grouped[k])).ToList();
     }
 
-    /// <summary>Parses "0" or "34,35,36" into slot indices, skipping malformed entries.</summary>
+    /// <summary>Parses validated zero-based slot indices.</summary>
     private static IEnumerable<int> ParseSlots(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw))
@@ -300,10 +316,9 @@ public static class OrderXmlSerializer
 
         foreach (var part in raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            if (int.TryParse(part, NumberStyles.Integer, CultureInfo.InvariantCulture, out var slot) && slot >= 0)
-            {
-                yield return slot;
-            }
+            if (!int.TryParse(part, NumberStyles.Integer, CultureInfo.InvariantCulture, out var slot) || slot < 0)
+                throw new InvalidDataException($"Invalid slot index '{part}'.");
+            yield return slot;
         }
     }
 

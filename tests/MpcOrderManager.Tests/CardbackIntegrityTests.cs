@@ -121,4 +121,18 @@ public class CardbackIntegrityTests
 
         Assert.Equal(2, options.Count);
     }
+
+    [Fact]
+    public void Merge_CustomBacksWithSharedPlaceholder_PreservesOnlySelectedImage()
+    {
+        var first = new MpcOrder { SourceFiles = { "one.xml" } };
+        first.ApplyCustomCardback(@"C:\temp\back1.png", "SHAREDID", "One", null);
+        first.Slots.Add(Slot("A", "Card A.png"));
+        var second = new MpcOrder { SourceFiles = { "two.xml" } };
+        second.ApplyCustomCardback(@"C:\temp\back2.png", "SHAREDID", "Two", null);
+        second.Slots.Add(Slot("B", "Card B.png"));
+
+        var option = Assert.Single(OrderMerger.FindCardbackOptions([first, second]), o => o.CustomCardbackImagePath == first.CustomCardbackImagePath);
+        Assert.Throws<UnsupportedCardbackMergeException>(() => OrderMerger.Merge([first, second], option));
+    }
 }

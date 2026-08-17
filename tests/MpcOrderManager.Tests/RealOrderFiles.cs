@@ -26,7 +26,8 @@ public static class RealOrderFiles
 public sealed class AllRealOrdersData : IEnumerable<object[]>
 {
     public IEnumerator<object[]> GetEnumerator() =>
-        RealOrderFiles.All().Select(f => new object[] { f }).GetEnumerator();
+        (RealOrderFiles.Available ? RealOrderFiles.All() : [string.Empty])
+        .Select(f => new object[] { f }).GetEnumerator();
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 }
