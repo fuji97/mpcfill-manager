@@ -141,15 +141,9 @@
                     <Button x:Name="IncludeTagsButton" Content="{x:Bind State.IncludeTagsSummary, Mode=OneWay}">
                         <Button.Flyout>
                             <Flyout Placement="Bottom">
-                                <ScrollViewer MaxHeight="260" Width="200">
-                                    <ItemsControl ItemsSource="{x:Bind IncludeTagItems}">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate x:DataType="views:TagCheckItem">
-                                                <CheckBox Content="{x:Bind Tag}"
-                                                          IsChecked="{x:Bind IsChecked, Mode=TwoWay}" />
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
+                                <ScrollViewer MaxHeight="320" Width="260">
+                                    <TreeView x:Name="IncludeTagsTree" SelectionMode="Multiple"
+                                              SelectionChanged="OnTagTreeSelectionChanged" />
                                 </ScrollViewer>
                             </Flyout>
                         </Button.Flyout>
@@ -161,15 +155,9 @@
                     <Button x:Name="ExcludeTagsButton" Content="{x:Bind State.ExcludeTagsSummary, Mode=OneWay}">
                         <Button.Flyout>
                             <Flyout Placement="Bottom">
-                                <ScrollViewer MaxHeight="260" Width="200">
-                                    <ItemsControl ItemsSource="{x:Bind ExcludeTagItems}">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate x:DataType="views:TagCheckItem">
-                                                <CheckBox Content="{x:Bind Tag}"
-                                                          IsChecked="{x:Bind IsChecked, Mode=TwoWay}" />
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
+                                <ScrollViewer MaxHeight="320" Width="260">
+                                    <TreeView x:Name="ExcludeTagsTree" SelectionMode="Multiple"
+                                              SelectionChanged="OnTagTreeSelectionChanged" />
                                 </ScrollViewer>
                             </Flyout>
                         </Button.Flyout>
@@ -190,16 +178,31 @@
                       SelectionMode="Single"
                       SelectionChanged="OnSelectionChanged"
                       HorizontalAlignment="Center"
-                      VerticalAlignment="Top">
+                      VerticalAlignment="Top"
+                      ScrollViewer.VerticalScrollBarVisibility="Disabled">
                 <!-- The default GridViewItem carries its own padding plus a 0,0,4,4 margin.
                      Stacked on the tile's own padding that reads as a thick black frame, so
-                     strip it back exactly like MainWindow.xaml's card grid does. -->
+                     strip it back exactly like MainWindow.xaml's card grid does. PickerTile
+                     owns the selection ring, so use a content-only container template rather
+                     than layering WinUI's rectangular selection and focus chrome behind it. -->
                 <GridView.ItemContainerStyle>
                     <Style TargetType="GridViewItem" BasedOn="{StaticResource DefaultGridViewItemStyle}">
                         <Setter Property="Padding" Value="0" />
                         <Setter Property="Margin" Value="0,0,4,4" />
                         <Setter Property="MinWidth" Value="0" />
                         <Setter Property="MinHeight" Value="0" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="GridViewItem">
+                                    <ContentPresenter Content="{TemplateBinding Content}"
+                                                      ContentTemplate="{TemplateBinding ContentTemplate}"
+                                                      ContentTemplateSelector="{TemplateBinding ContentTemplateSelector}"
+                                                      ContentTransitions="{TemplateBinding ContentTransitions}"
+                                                      HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                      VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
                     </Style>
                 </GridView.ItemContainerStyle>
                 <GridView.ItemTemplate>

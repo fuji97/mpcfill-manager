@@ -38,7 +38,7 @@ public sealed partial class CardbackPreview : ObservableObject
     partial void OnImageFailedChanged(bool value) => OnPropertyChanged(nameof(FailedVisibility));
 }
 
-/// <summary>Read-only look at the order's default card back.</summary>
+/// <summary>Shows the order's default card back and offers a replacement picker.</summary>
 public sealed partial class CardbackPreviewDialog : ContentDialog
 {
     private readonly ImageCache _cache;
@@ -50,7 +50,9 @@ public sealed partial class CardbackPreviewDialog : ContentDialog
         // Reuse the grid's cache so an already-downloaded back appears immediately.
         _cache = viewModel.ImageCache;
         Backs = BuildBacks(viewModel);
-        Summary = "This is the default card back used by this order.";
+        Summary = Backs.Count == 0
+            ? "No default card back is set. Choose one from the mpcfill.com catalogue."
+            : "This is the default card back used by this order.";
 
         Loaded += async (_, _) => await LoadPreviewsAsync(DispatcherQueue);
     }
@@ -70,7 +72,7 @@ public sealed partial class CardbackPreviewDialog : ContentDialog
             var usingGlobal = viewModel.Cards.Count(c => !c.Slot.HasCustomBack);
             backs.Add(new CardbackPreview(
                 globalId,
-                "Order card back",
+                "Default card back",
                 $"Used by {usingGlobal} of {viewModel.Cards.Count} card(s)",
                 viewModel.CustomCardbackImagePath));
         }

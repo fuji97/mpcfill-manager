@@ -25,7 +25,24 @@ Routes (from `MPCAutofill/cardpicker/urls.py`), all under `/2/` unless noted:
 | `2/sources/` | GET | List all card sources (Drive folders etc.) — needed to build `SourceSettings.sources` |
 | `2/cardbacks/` | POST | Returns identifiers for all cards tagged as cardbacks — **this is the endpoint for the "update default back" picker** |
 | `2/exploreSearch/` | POST | Powers mpcfill.com's own `/explore` browse-all-cards page (query + pagination + sort); not needed here since editorSearch + cards is sufficient and simpler |
-| `2/DFCPairs/`, `2/languages/`, `2/tags/`, `2/importSites/`, `2/sampleCards/`, `2/contributions/`, `2/info/`, `2/patreon/`, `2/searchEngineHealth/` | — | Not relevant to this feature |
+| `2/tags/` | GET | Hierarchical catalogue for the include/exclude tag filters |
+| `2/DFCPairs/`, `2/languages/`, `2/importSites/`, `2/sampleCards/`, `2/contributions/`, `2/info/`, `2/patreon/`, `2/searchEngineHealth/` | — | Not relevant to this feature |
+
+## `GET /2/tags/` — tag catalogue
+
+The endpoint returns a tree, not the flat `results` list used by several older endpoints. Each node
+has a `name`, zero or more `children`, optional aliases, and a `parent` name. The UI keeps this
+tree intact so broad categories can be expanded to select a specific child tag.
+
+```jsonc
+{
+  "tags": [
+    { "name": "Frame", "children": [
+      { "name": "Borderless", "children": [] }
+    ] }
+  ]
+}
+```
 
 ## The key insight: `identifier` *is* the Google Drive id
 
