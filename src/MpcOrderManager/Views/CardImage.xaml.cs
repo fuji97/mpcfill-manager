@@ -1,14 +1,14 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using MpcOrderManager.Models;
 using Windows.Foundation;
 
 namespace MpcOrderManager.Views;
 
 /// <summary>
-/// One card face: background plate, image with the shared MPC print-bleed crop, loading spinner
-/// and "image unavailable" text. See CardImage.xaml for why the crop uses Stretch="Uniform" plus
-/// an explicit CompositeTransform/Clip instead of UniformToFill.
+/// One trimmed card face. Full-bleed artwork is sized from MPC's canonical 816x1110 canvas and
+/// clipped to its centered 744x1038 trim rectangle.
 /// </summary>
 public sealed partial class CardImage : UserControl
 {
@@ -18,7 +18,7 @@ public sealed partial class CardImage : UserControl
 
     public static readonly DependencyProperty CardHeightProperty =
         DependencyProperty.Register(nameof(CardHeight), typeof(double), typeof(CardImage),
-            new PropertyMetadata(274.0, OnGeometryChanged));
+            new PropertyMetadata(273.5, OnGeometryChanged));
 
     public static readonly DependencyProperty CardCornerRadiusProperty =
         DependencyProperty.Register(nameof(CardCornerRadius), typeof(CornerRadius), typeof(CardImage),
@@ -77,9 +77,11 @@ public sealed partial class CardImage : UserControl
         set => SetValue(IsFailedProperty, value);
     }
 
-    public double CenterX => CardWidth / 2;
+    public double FullBleedDisplayWidth =>
+        CardWidth * MpcCardDimensions.FullBleedToTrimWidth;
 
-    public double CenterY => CardHeight / 2;
+    public double FullBleedDisplayHeight =>
+        CardHeight * MpcCardDimensions.FullBleedToTrimHeight;
 
     public Rect ClipRect => new(0, 0, CardWidth, CardHeight);
 

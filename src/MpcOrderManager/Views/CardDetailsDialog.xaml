@@ -28,10 +28,10 @@
             <ColumnDefinition Width="*" MinWidth="360" />
         </Grid.ColumnDefinitions>
 
-        <!-- Card image. 280x391 keeps the real 63x88mm card ratio (1:1.3968). CardImage is the
+        <!-- Card image uses MPC's 744x1038 trim ratio. CardImage is the
              shared control for every card face rendered anywhere in the app — see
              Views/CardImage.xaml for the crop/clip logic. -->
-        <local:CardImage Grid.Column="0" CardWidth="280" CardHeight="391" CardCornerRadius="12"
+        <local:CardImage Grid.Column="0" CardWidth="280" CardHeight="390.6" CardCornerRadius="12"
                           VerticalAlignment="Top"
                           ImageSource="{x:Bind Face.Image, Mode=OneWay}"
                           IsLoading="{x:Bind Face.IsLoading, Mode=OneWay}"
