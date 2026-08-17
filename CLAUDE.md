@@ -56,6 +56,8 @@ implicitly correct.
 ### Order XML invariants (verified against a real 12-file corpus)
 
 - Slots are 0-based and contiguous; `quantity == max(slot) + 1`.
+- Input is validated, not repaired: duplicate, sparse, negative, orphaned-back, or quantity-mismatched
+  slot declarations must fail load rather than being overwritten or compacted.
 - `<backs>` is **sparse** — only slots overriding the global `<cardback>` appear.
 - `<bracket>` is the smallest value in MPC's ladder that fits the quantity. **Always recomputed on
   export, never carried over from input.** Ladder in `BracketCalculator` matches mpc-autofill's own
@@ -153,9 +155,14 @@ its id), `GetCardInfo` returns null and the dialog just omits those rows — it 
 lookup itself.
 
 `ImageCache` writes to a temp file then moves it, so an interrupted download can never leave a
-truncated image that later runs treat as cached. It keeps two separate caches: `thumbs/` (400px,
+truncated image that later runs treat as cached. It validates decoded content before promotion and
+removes corrupt entries before retrying. It keeps two separate caches: `thumbs/` (400px,
 for grid tiles) and `full/` (`GetFullImageAsync`, print resolution). **Package export must use the
 `full/` one** — thumbnails are far too small to print.
+
+Downloads are deduplicated per cache kind and Drive id. A caller cancellation token cancels only
+that caller's wait, never the shared transfer used by other tiles; the cache itself limits transfers
+to eight concurrent requests.
 
 ### Search filters (`ImageSearchDialog`) and the mpcfill.com filter API
 
@@ -264,10 +271,20 @@ source XMLs or custom image files still existing at their original locations —
 still succeeds.
 
 Drive-backed images are **not** embedded — they stay addressed by id and re-fetch through
-`ImageCache` on load, same as opening plain XML. Embedding is custom-images-only, via
-`OrderPackageExporter.CustomImageWorkList` (extracted out of `OrderPackageExporter` so both it and
-`ProjectSerializer` dedupe/name custom images identically; it now also emits a `WorkItem` for
-`MpcOrder.CustomCardbackImagePath` when set).
+`ImageCache` on load, same as opening plain XML. Embedding is custom-images-only, via the shared
+`CustomImageExportPlan`: it assigns collision-safe names once, preflights every source before any
+destination change, and is passed to both XML generation and image copying. It includes the global
+custom cardback as well as custom fronts.
+
+Package export builds and validates a sibling staging directory, then replaces the destination with
+backup-and-rollback handling; it never incrementally updates old output. Project save writes the
+complete zip to a sibling temporary file and only then replaces the existing `.mpcproj`. A missing
+or unreadable custom image must leave the prior package/project untouched.
+
+Project loading rejects unsafe archives before extraction: more than 625 entries, XML over 5 MiB,
+an image over 50 MiB, more than 250 MiB total extracted bytes, unsafe compression ratios, invalid
+images, or decoded images over 100 megapixels. New projects save only source display names; legacy
+path provenance remains readable.
 
 **`OrderXmlSerializer.Parse` intentionally does *not* resolve `<sourceType>Local File</sourceType>`
 entries back into `CardSlot.CustomFrontImagePath`** — that was tried and reverted because
@@ -352,9 +369,6 @@ are `[SkippableFact]`/`[SkippableTheory]` and call `Skip.IfNot(...)`, so they se
 variable is unset or the folder is absent. **A run reporting `Skipped: 0` is the signal the corpus was
 actually exercised** — if you see skips, those tests verified nothing.
 
-**Exception:** `[SkippableTheory][ClassData(typeof(AllRealOrdersData))]` tests (e.g. in
-`OrderXmlSerializerTests`) don't skip cleanly when the corpus is absent — `AllRealOrdersData`
-yields zero cases, and xUnit reports a theory with no data as **failed**, not skipped. So without
-`MPCFILL_TEST_CORPUS` set, `dotnet test` legitimately reports a couple of failures alongside the
-`Skipped: N` from the plain `[SkippableFact]`s — that's expected in this environment, not a
-regression.
+`AllRealOrdersData` supplies a single skipped theory case when the corpus is unavailable, so CI is
+green without private fixtures. A local run with skipped corpus tests verifies the non-corpus suite;
+set `MPCFILL_TEST_CORPUS` to exercise the real-order coverage.

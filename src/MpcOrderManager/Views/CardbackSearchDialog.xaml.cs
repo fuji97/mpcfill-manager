@@ -27,6 +27,7 @@ public sealed partial class CardbackSearchDialog : ContentDialog
     private const double CellHeight = 282;
     private const int MinColumns = 3;
     private const int MinRows = 2;
+    private const double MaximumDialogHeight = 1400;
 
     private readonly MainViewModel _viewModel;
     private readonly ImageCache _cache;
@@ -182,7 +183,9 @@ public sealed partial class CardbackSearchDialog : ContentDialog
         }
 
         var dialogWidth = Math.Max(MinColumns * CellWidth + 64, Math.Min(1600, available.Width * 0.9));
-        var dialogHeight = Math.Max(MinRows * CellHeight + 160, Math.Min(1200, available.Height * 0.85));
+        // Leave the picker close to the available window height. The previous 85% cap left the
+        // result grid just short of its last row, producing an otherwise-useless tiny scrollbar.
+        var dialogHeight = Math.Max(MinRows * CellHeight + 160, Math.Min(MaximumDialogHeight, available.Height * 0.95));
 
         Resources["ContentDialogMaxWidth"] = dialogWidth;
         Resources["ContentDialogMaxHeight"] = dialogHeight;

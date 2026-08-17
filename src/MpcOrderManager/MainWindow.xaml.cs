@@ -446,16 +446,13 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async void OnViewCardback(object sender, RoutedEventArgs e)
+    private async void OnDefaultCardback(object sender, RoutedEventArgs e)
     {
-        if (!ViewModel.HasCardback)
-        {
-            ViewModel.Status = "No card back is set — open an order XML that specifies one.";
-            return;
-        }
-
         var dialog = new CardbackPreviewDialog(ViewModel) { XamlRoot = Content.XamlRoot };
-        await dialog.ShowAsync();
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        {
+            await ChangeCardbackAsync();
+        }
     }
 
     /// <summary>
@@ -606,7 +603,7 @@ public sealed partial class MainWindow : Window
         _ = ViewModel.ValidateAgainstApiAsync();
     }
 
-    private async void OnChangeCardback(object sender, RoutedEventArgs e)
+    private async Task ChangeCardbackAsync()
     {
         var dialog = new CardbackSearchDialog(ViewModel, Hwnd) { XamlRoot = Content.XamlRoot };
         var result = await dialog.ShowAsync();
@@ -784,6 +781,61 @@ public sealed partial class MainWindow : Window
         if (args.Item is CardSlotViewModel card)
         {
             _ = card.LoadImageAsync();
+        }
+    }
+
+    private void OnGroupsDragItemsCompleted(ListViewBase sender, DragItemsCompletedEventArgs args)
+    {
+        if (args.DropResult != DataPackageOperation.None)
+        {
+            ViewModel.ReorderGroups(ViewModel.GroupedCards);
+        }
+    }
+
+    private void OnGroupHandleDragStarting(UIElement sender, DragStartingEventArgs args)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not CardGroupViewModel group)
+        {
+            args.Cancel = true;
+            return;
+        }
+
+        args.Data.SetText($"MpcOrderManagerGroup:{group.SourceFile}");
+        args.Data.RequestedOperation = DataPackageOperation.Move;
+        args.AllowedOperations = DataPackageOperation.Move;
+    }
+
+    private void OnGroupDragOver(object sender, DragEventArgs args)
+    {
+        if (args.DataView.Contains(StandardDataFormats.Text))
+        {
+            args.AcceptedOperation = DataPackageOperation.Move;
+            args.DragUIOverride.Caption = "Drop to place before this category";
+        }
+    }
+
+    private async void OnGroupDrop(object sender, DragEventArgs args)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not CardGroupViewModel target
+            || !args.DataView.Contains(StandardDataFormats.Text))
+        {
+            return;
+        }
+
+        var text = await args.DataView.GetTextAsync();
+        const string prefix = "MpcOrderManagerGroup:";
+        if (text.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            ViewModel.MoveGroup(text[prefix.Length..], target.SourceFile);
+        }
+    }
+
+    private void OnCardsDragItemsCompleted(ListViewBase sender, DragItemsCompletedEventArgs args)
+    {
+        if (args.DropResult != DataPackageOperation.None
+            && sender.DataContext is CardGroupViewModel group)
+        {
+            ViewModel.ReorderCards(group.SourceFile, group.Cards.ToList());
         }
     }
 

@@ -65,7 +65,8 @@
                       SelectionMode="Single"
                       SelectionChanged="OnSelectionChanged"
                       HorizontalAlignment="Center"
-                      VerticalAlignment="Top">
+                      VerticalAlignment="Top"
+                      ScrollViewer.VerticalScrollBarVisibility="Disabled">
                 <!-- The default GridViewItem carries its own padding plus a 0,0,4,4 margin.
                      Stacked on the tile's own padding that reads as a thick black frame, so
                      strip it back exactly like MainWindow.xaml's card grid does. -->
