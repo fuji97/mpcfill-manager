@@ -1,4 +1,6 @@
+using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
+using MpcOrderManager.Services;
 
 namespace MpcOrderManager.Views;
 
@@ -7,10 +9,18 @@ public sealed partial class TagCheckItem : ObservableObject
 {
     [ObservableProperty] public partial bool IsChecked { get; set; }
 
-    public TagCheckItem(string tag)
+    public TagCheckItem(TagOption tag)
     {
-        Tag = tag;
+        Tag = tag.Name;
+        foreach (var child in tag.Children)
+        {
+            Children.Add(new TagCheckItem(child));
+        }
     }
 
     public string Tag { get; }
+
+    public ObservableCollection<TagCheckItem> Children { get; } = [];
+
+    public override string ToString() => Tag;
 }

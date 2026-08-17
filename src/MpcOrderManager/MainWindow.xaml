@@ -60,11 +60,9 @@
                           IsEnabled="{x:Bind ViewModel.CanSaveProject, Mode=OneWay}"
                           ToolTipService.ToolTip="Save a self-contained .mpcproj file, including copies of any custom images" />
             <AppBarSeparator />
-            <AppBarButton Icon="Pictures" Label="View card back" Click="OnViewCardback"
-                          IsEnabled="{x:Bind ViewModel.HasCardback, Mode=OneWay}" />
-            <AppBarButton Icon="Contact" Label="Change card back…" Click="OnChangeCardback"
+            <AppBarButton Icon="Pictures" Label="Default card back" Click="OnDefaultCardback"
                           IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
-                          ToolTipService.ToolTip="Pick a new default back from the mpcfill.com catalogue" />
+                          ToolTipService.ToolTip="View the default card back and choose a replacement" />
             <AppBarSeparator />
             <AppBarButton Icon="Delete" Label="Remove selected" Click="OnRemoveSelected" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
             <AppBarButton Icon="Clear" Label="Clear all" Click="OnClearAll"
@@ -126,6 +124,10 @@
                   Background="Transparent"
                   ItemsSource="{x:Bind ViewModel.GroupedCards, Mode=OneWay}"
                   SelectionMode="None"
+                  CanDragItems="True"
+                  CanReorderItems="True"
+                  AllowDrop="True"
+                  DragItemsCompleted="OnGroupsDragItemsCompleted"
                   IsItemClickEnabled="False">
             <ListView.ItemContainerStyle>
                 <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
@@ -148,9 +150,18 @@
                     <Expander HorizontalAlignment="Left" HorizontalContentAlignment="Stretch"
                               VerticalContentAlignment="Center"
                               Width="1132"
+                              AllowDrop="True"
+                              DragOver="OnGroupDragOver"
+                              Drop="OnGroupDrop"
                               IsExpanded="{x:Bind IsExpanded, Mode=TwoWay}">
                         <Expander.Header>
                             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                <!-- This is the explicit group-drag source. It has its own drag
+                                     payload so headers remain expandable when clicked elsewhere. -->
+                                <FontIcon Glyph="&#xE784;" FontSize="14" Opacity="0.65"
+                                          CanDrag="True"
+                                          DragStarting="OnGroupHandleDragStarting"
+                                          ToolTipService.ToolTip="Drag to reorder category" />
                                 <TextBlock Text="{x:Bind SourceFile}" FontWeight="SemiBold" FontSize="14"
                                            VerticalAlignment="Center" />
                                 <TextBlock Text="{x:Bind CountText, Mode=OneWay}" Opacity="0.6" FontSize="12"
@@ -186,6 +197,10 @@
                                   HorizontalAlignment="Center"
                                   ItemsSource="{x:Bind Cards, Mode=OneWay}"
                                   SelectionMode="None"
+                                  CanDragItems="True"
+                                  CanReorderItems="True"
+                                  AllowDrop="True"
+                                  DragItemsCompleted="OnCardsDragItemsCompleted"
                                   IsItemClickEnabled="False"
                                   ContainerContentChanging="OnContainerContentChanging">
                             <!-- The default GridViewItem carries its own padding plus a 0,0,4,4 margin.
@@ -281,14 +296,14 @@
                                                  Tapped is marked handled so the gesture doesn't bubble to the
                                                  tile's own Tapped handler (OnCardTapped), which would otherwise
                                                  also open the card details dialog on every flip. -->
-                                            <Button HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="6"
-                                                    Width="36" Height="36" CornerRadius="18" Padding="0"
-                                                    Background="#B0000000" BorderThickness="0"
+                                            <Button HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,74,6,0"
+                                                    Width="72" Height="72" CornerRadius="36" Padding="0"
+                                                    Background="#CC1A1A1A" BorderBrush="White" BorderThickness="2"
                                                     Command="{x:Bind FlipCommand}"
                                                     Tapped="OnFlipButtonTapped"
                                                     ToolTipService.ToolTip="{x:Bind FlipTooltip, Mode=OneWay}"
                                                     Visibility="{x:Bind FlipVisibility}">
-                                                <FontIcon Glyph="&#xE72C;" FontSize="15" Foreground="White" />
+                                                <FontIcon Glyph="&#xE72C;" FontSize="30" Foreground="White" />
                                             </Button>
 
                                             <!-- Highlight ring for the current cross-group selection. -->

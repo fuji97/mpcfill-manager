@@ -25,6 +25,9 @@ public sealed record CardLookupResult(
 /// <summary>One card source (contributor) as returned by <c>/2/sources/</c>.</summary>
 public sealed record SourceOption(int Pk, string Name, string? SourceType);
 
+/// <summary>One node in mpcfill.com's hierarchical tag catalogue.</summary>
+public sealed record TagOption(string Name, IReadOnlyList<TagOption> Children);
+
 /// <summary>
 /// Every knob <c>/2/editorSearch/</c> and <c>/2/cardbacks/</c> accept besides the query text
 /// itself. See docs/mpcfill-api-research.md for the request shape this maps onto.
@@ -68,7 +71,7 @@ public sealed class MpcFillApiClient(HttpClient? httpClient = null) : IDisposabl
     private IReadOnlyList<SourceOption>? _sourcesCache;
     private readonly SemaphoreSlim _sourcesLock = new(1, 1);
 
-    private IReadOnlyList<string>? _tagsCache;
+    private IReadOnlyList<TagOption>? _tagsCache;
     private readonly SemaphoreSlim _tagsLock = new(1, 1);
 
     /// <summary>Shared HTTP client, exposed so batch import's deck-site fetchers reuse the same
@@ -271,14 +274,10 @@ public sealed class MpcFillApiClient(HttpClient? httpClient = null) : IDisposabl
     }
 
     /// <summary>
-    /// Fetches and caches the full tag catalogue once per client instance, for the search
-    /// dialog's include/exclude tag pickers. Not covered by docs/mpcfill-api-research.md (only
-    /// <c>/2/editorSearch/</c>, <c>/2/cards/</c>, <c>/2/sources/</c> and <c>/2/cardbacks/</c> were
-    /// verified there), so a response shape mismatch is treated as "no tags available" rather
-    /// than surfaced as an error — tag filtering degrades to empty/disabled instead of breaking
-    /// the rest of the search dialog.
+    /// Fetches and caches mpcfill.com's hierarchical tag catalogue once per client instance, for
+    /// the search dialog's include/exclude tag pickers.
     /// </summary>
-    public async Task<IReadOnlyList<string>> GetTagsAsync(CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<TagOption>> GetTagsAsync(CancellationToken cancellationToken = default)
     {
         if (_tagsCache is { } cached)
         {
@@ -293,7 +292,7 @@ public sealed class MpcFillApiClient(HttpClient? httpClient = null) : IDisposabl
                 return cachedAfterWait;
             }
 
-            IReadOnlyList<string> tags;
+            IReadOnlyList<TagOption> tags;
             try
             {
                 var response = await _http
@@ -306,7 +305,11 @@ public sealed class MpcFillApiClient(HttpClient? httpClient = null) : IDisposabl
                     .ReadFromJsonAsync<TagsResponseDto>(cancellationToken)
                     .ConfigureAwait(false);
 
-                tags = payload?.Results ?? [];
+                tags = payload?.Tags?
+                    .Where(tag => string.IsNullOrWhiteSpace(tag.Name) is false)
+                    .Select(TagOptionFromDto)
+                    .ToList()
+                    ?? [];
             }
             catch (Exception) when (cancellationToken.IsCancellationRequested is false)
             {
@@ -321,6 +324,13 @@ public sealed class MpcFillApiClient(HttpClient? httpClient = null) : IDisposabl
             _tagsLock.Release();
         }
     }
+
+    private static TagOption TagOptionFromDto(TagDto tag) => new(
+        tag.Name!,
+        tag.Children
+            .Where(child => string.IsNullOrWhiteSpace(child.Name) is false)
+            .Select(TagOptionFromDto)
+            .ToList());
 
     public void Dispose()
     {
@@ -411,7 +421,13 @@ public sealed class MpcFillApiClient(HttpClient? httpClient = null) : IDisposabl
 
     private sealed record TagsResponseDto
     {
-        [JsonPropertyName("results")]
-        public List<string>? Results { get; init; }
+        [JsonPropertyName("tags")]
+        public List<TagDto>? Tags { get; init; }
+    }
+
+    private sealed record TagDto
+    {
+        [JsonPropertyName("name")] public string? Name { get; init; }
+        [JsonPropertyName("children")] public List<TagDto> Children { get; init; } = [];
     }
 }

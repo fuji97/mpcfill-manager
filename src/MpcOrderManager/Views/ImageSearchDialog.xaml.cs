@@ -33,6 +33,7 @@ public sealed partial class ImageSearchDialog : ContentDialog
     private const double CellHeight = 282;
     private const int MinColumns = 3;
     private const int MinRows = 2;
+    private const double MaximumDialogHeight = 1400;
 
     // Curated static list — mpcfill.com doesn't expose a /2/languages/ endpoint documented in
     // docs/mpcfill-api-research.md, so this mirrors the language set MPC itself prints in,
@@ -265,7 +266,9 @@ public sealed partial class ImageSearchDialog : ContentDialog
         }
 
         var dialogWidth = Math.Max(MinColumns * CellWidth + 64, Math.Min(1600, available.Width * 0.9));
-        var dialogHeight = Math.Max(MinRows * CellHeight + 160, Math.Min(1200, available.Height * 0.85));
+        // Leave the picker close to the available window height. The previous 85% cap left the
+        // result grid just short of its last row, producing an otherwise-useless tiny scrollbar.
+        var dialogHeight = Math.Max(MinRows * CellHeight + 160, Math.Min(MaximumDialogHeight, available.Height * 0.95));
 
         Resources["ContentDialogMaxWidth"] = dialogWidth;
         Resources["ContentDialogMaxHeight"] = dialogHeight;
@@ -370,29 +373,30 @@ public sealed partial class ImageSearchDialog : ContentDialog
 
     private async Task LoadTagItemsAsync()
     {
-        IReadOnlyList<string> tags;
+        IReadOnlyList<TagOption> tags;
         try
         {
             tags = await _viewModel.GetTagsAsync().ConfigureAwait(true);
         }
         catch (Exception)
         {
-            // Tag pickers are a convenience filter — /2/tags/ is unverified against the live API
-            // (see docs/mpcfill-api-research.md), so a fetch failure just leaves both flyouts
-            // empty rather than breaking the rest of the dialog.
+            // Tag pickers are a convenience filter, so a fetch failure leaves both flyouts empty
+            // rather than breaking the rest of the dialog.
             return;
         }
 
         var filters = _viewModel.CurrentSearchFilters;
         PopulateTagItems(IncludeTagItems, tags, filters.IncludesTags, UpdateIncludeTagsSummary);
         PopulateTagItems(ExcludeTagItems, tags, filters.ExcludesTags, UpdateExcludeTagsSummary);
+        PopulateTagTree(IncludeTagsTree, IncludeTagItems);
+        PopulateTagTree(ExcludeTagsTree, ExcludeTagItems);
         UpdateIncludeTagsSummary();
         UpdateExcludeTagsSummary();
     }
 
     private static void PopulateTagItems(
         ObservableCollection<TagCheckItem> items,
-        IReadOnlyList<string> tags,
+        IReadOnlyList<TagOption> tags,
         IReadOnlyList<string> selected,
         Action onChanged)
     {
@@ -401,11 +405,87 @@ public sealed partial class ImageSearchDialog : ContentDialog
         items.Clear();
         foreach (var tag in tags)
         {
-            var item = new TagCheckItem(tag) { IsChecked = selectedSet.Contains(tag) };
-            item.PropertyChanged += (_, _) => onChanged();
+            var item = CreateTagItem(tag, selectedSet, onChanged);
             items.Add(item);
         }
     }
+
+    private static TagCheckItem CreateTagItem(TagOption tag, HashSet<string> selected, Action onChanged)
+    {
+        var item = new TagCheckItem(tag) { IsChecked = selected.Contains(tag.Name) };
+        SubscribeToTagChanges(item, onChanged);
+        return item;
+    }
+
+    private static void SubscribeToTagChanges(TagCheckItem item, Action onChanged)
+    {
+        item.PropertyChanged += (_, _) => onChanged();
+        foreach (var child in item.Children)
+        {
+            SubscribeToTagChanges(child, onChanged);
+        }
+    }
+
+    private static void PopulateTagTree(TreeView tree, IEnumerable<TagCheckItem> items)
+    {
+        tree.RootNodes.Clear();
+        foreach (var item in items)
+        {
+            var node = CreateTagTreeNode(item);
+            tree.RootNodes.Add(node);
+            RestoreSelectedTagNodes(tree, node);
+        }
+    }
+
+    private static TreeViewNode CreateTagTreeNode(TagCheckItem item)
+    {
+        var node = new TreeViewNode { Content = item };
+        foreach (var child in item.Children)
+        {
+            node.Children.Add(CreateTagTreeNode(child));
+        }
+
+        return node;
+    }
+
+    private static void RestoreSelectedTagNodes(TreeView tree, TreeViewNode node)
+    {
+        if (node.Content is TagCheckItem { IsChecked: true })
+        {
+            tree.SelectedNodes.Add(node);
+        }
+
+        foreach (var child in node.Children)
+        {
+            RestoreSelectedTagNodes(tree, child);
+        }
+    }
+
+    private void OnTagTreeSelectionChanged(TreeView sender, TreeViewSelectionChangedEventArgs args)
+    {
+        foreach (var added in args.AddedItems)
+        {
+            if (TagItemFromTreeSelection(added) is { } item)
+            {
+                item.IsChecked = true;
+            }
+        }
+
+        foreach (var removed in args.RemovedItems)
+        {
+            if (TagItemFromTreeSelection(removed) is { } item)
+            {
+                item.IsChecked = false;
+            }
+        }
+    }
+
+    private static TagCheckItem? TagItemFromTreeSelection(object item) => item switch
+    {
+        TagCheckItem tag => tag,
+        TreeViewNode { Content: TagCheckItem tag } => tag,
+        _ => null,
+    };
 
     private void UpdateIncludeTagsSummary() =>
         _state.IncludeTagsSummary = TagsSummary(IncludeTagItems, "Include tags");
@@ -415,7 +495,7 @@ public sealed partial class ImageSearchDialog : ContentDialog
 
     private static string TagsSummary(ObservableCollection<TagCheckItem> items, string placeholder)
     {
-        var checkedCount = items.Count(i => i.IsChecked);
+        var checkedCount = FlattenTags(items).Count(i => i.IsChecked);
         return checkedCount == 0 ? placeholder : $"{checkedCount} selected";
     }
 
@@ -447,8 +527,8 @@ public sealed partial class ImageSearchDialog : ContentDialog
             MaximumDpi = (int)DpiRangeSelector.RangeEnd,
             MaximumSize = (int)(MaxSizeBox.Value is double.NaN ? 30 : MaxSizeBox.Value),
             Languages = string.IsNullOrEmpty(language) ? [] : [language],
-            IncludesTags = IncludeTagItems.Where(t => t.IsChecked).Select(t => t.Tag).ToList(),
-            ExcludesTags = ExcludeTagItems.Where(t => t.IsChecked).Select(t => t.Tag).ToList(),
+            IncludesTags = FlattenTags(IncludeTagItems).Where(t => t.IsChecked).Select(t => t.Tag).ToList(),
+            ExcludesTags = FlattenTags(ExcludeTagItems).Where(t => t.IsChecked).Select(t => t.Tag).ToList(),
             FuzzySearch = FuzzySearchBox.IsChecked == true,
             ActiveSourcePks = activePks,
         };
@@ -456,6 +536,9 @@ public sealed partial class ImageSearchDialog : ContentDialog
         _viewModel.CurrentSearchFilters = filters;
         return filters;
     }
+
+    private static IEnumerable<TagCheckItem> FlattenTags(IEnumerable<TagCheckItem> items) =>
+        items.SelectMany(item => new[] { item }.Concat(FlattenTags(item.Children)));
 
     private async Task RunSearchAsync()
     {

@@ -81,6 +81,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     private readonly HashSet<string> _explicitGroups = new(StringComparer.Ordinal);
 
+    // Empty explicit groups have no physical cards, so their user-chosen order needs its own
+    // record instead of being inferred from the flat slot list.
+    private readonly List<string> _groupOrder = [];
+
     /// <summary>Shared with previews outside the grid so they hit the same on-disk thumbnails.</summary>
     public ImageCache ImageCache => _imageCache;
 
@@ -131,7 +135,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _api.GetSourcesAsync(cancellationToken);
 
     /// <summary>Tag picker options. See <see cref="MpcFillApiClient.GetTagsAsync"/>.</summary>
-    public Task<IReadOnlyList<string>> GetTagsAsync(CancellationToken cancellationToken = default) =>
+    public Task<IReadOnlyList<TagOption>> GetTagsAsync(CancellationToken cancellationToken = default) =>
         _api.GetTagsAsync(cancellationToken);
 
     public List<string> LoadedFiles { get; } = [];
@@ -378,6 +382,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         _explicitGroups.Add(name);
+        _groupOrder.Add(name);
         RebuildGroups();
         Status = $"Created group \"{name}\".";
         return true;
@@ -394,6 +399,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         _explicitGroups.Remove(sourceFile);
+        _groupOrder.Remove(sourceFile);
         LoadedFiles.Remove(sourceFile);
         LoadedFilePaths.Remove(sourceFile);
 
@@ -428,6 +434,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             _explicitGroups.Add(newName);
         }
 
+        var orderIndex = _groupOrder.IndexOf(oldName);
+        if (orderIndex >= 0)
+        {
+            _groupOrder[orderIndex] = newName;
+        }
+
         var loadedIndex = LoadedFiles.IndexOf(oldName);
         if (loadedIndex >= 0)
         {
@@ -446,6 +458,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         var slot = new CardSlot { FrontId = driveId, FrontName = name ?? driveId, FrontQuery = query, SourceFile = sourceFile };
         Cards.Add(new CardSlotViewModel(slot, Cards.Count, _imageCache, _dispatcher));
+        EnsureGroupIsOrdered(sourceFile);
 
         Reindex();
         Status = $"Added a card to \"{sourceFile}\".";
@@ -461,6 +474,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var slot = new CardSlot { FrontId = placeholderId, FrontName = placeholderId, SourceFile = sourceFile };
         slot.ApplyCustomImage(customImagePath, placeholderId, placeholderName, placeholderQuery);
         Cards.Add(new CardSlotViewModel(slot, Cards.Count, _imageCache, _dispatcher));
+        EnsureGroupIsOrdered(sourceFile);
 
         Reindex();
         Status = $"Added a card to \"{sourceFile}\".";
@@ -667,22 +681,24 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void RebuildGroups()
     {
         var groups = CardGrouping.GroupPreservingOrder(DisplayedCards, c => c.SourceFile);
+        var availableGroups = groups.ToDictionary(group => group.Key, group => group.Items, StringComparer.Ordinal);
+        foreach (var explicitKey in _explicitGroups)
+        {
+            availableGroups.TryAdd(explicitKey, []);
+        }
+
+        foreach (var key in availableGroups.Keys)
+        {
+            EnsureGroupIsOrdered(key);
+        }
+
         var seen = new HashSet<string>(StringComparer.Ordinal);
 
         GroupedCards.Clear();
-        foreach (var group in groups)
+        foreach (var key in _groupOrder.Where(availableGroups.ContainsKey))
         {
-            seen.Add(group.Key);
-            GroupedCards.Add(GetOrCreateGroupVm(group.Key, group.Items));
-        }
-
-        // Explicit groups (created via CreateGroup) survive having zero cards; everything else
-        // is dropped once its last card is gone so IsExpanded state doesn't pile up forever
-        // across a long session of loading/deleting different files.
-        foreach (var explicitKey in _explicitGroups.Where(k => !seen.Contains(k)))
-        {
-            seen.Add(explicitKey);
-            GroupedCards.Add(GetOrCreateGroupVm(explicitKey, []));
+            seen.Add(key);
+            GroupedCards.Add(GetOrCreateGroupVm(key, availableGroups[key]));
         }
 
         foreach (var staleKey in _groupsBySourceFile.Keys.Where(k => !seen.Contains(k)).ToList())
@@ -708,6 +724,97 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         return groupVm;
+    }
+
+    /// <summary>Persists the order chosen by the category ListView's built-in drag-and-drop.</summary>
+    public void ReorderGroups(IEnumerable<CardGroupViewModel> orderedGroups)
+    {
+        _groupOrder.Clear();
+        _groupOrder.AddRange(orderedGroups.Select(group => group.SourceFile).Distinct(StringComparer.Ordinal));
+        ApplyGroupOrder();
+        Status = "Reordered categories.";
+    }
+
+    /// <summary>Moves a dragged category immediately before the category it was dropped on.</summary>
+    public void MoveGroup(string sourceFile, string targetSourceFile)
+    {
+        if (sourceFile == targetSourceFile)
+        {
+            return;
+        }
+
+        EnsureGroupIsOrdered(sourceFile);
+        EnsureGroupIsOrdered(targetSourceFile);
+        _groupOrder.Remove(sourceFile);
+        _groupOrder.Insert(_groupOrder.IndexOf(targetSourceFile), sourceFile);
+        ApplyGroupOrder();
+        Status = "Reordered categories.";
+    }
+
+    private void ApplyGroupOrder()
+    {
+        foreach (var key in Cards.Select(card => card.SourceFile).Concat(_explicitGroups).Distinct(StringComparer.Ordinal))
+        {
+            EnsureGroupIsOrdered(key);
+        }
+
+        // Category order also needs to be reflected in the flat physical-slot list: that is the
+        // canonical order exported to XML and used to reconstruct groups after reopening a project.
+        var rankByGroup = _groupOrder.Select((group, rank) => (group, rank))
+            .ToDictionary(pair => pair.group, pair => pair.rank, StringComparer.Ordinal);
+        var desired = Cards.OrderBy(card => rankByGroup[card.SourceFile]).ToList();
+        ApplyCardOrder(desired);
+
+        RebuildGroups();
+    }
+
+    /// <summary>
+    /// Persists the order chosen by a category's GridView. When the custom-back filter is on,
+    /// only its visible cards move; hidden cards retain their positions.
+    /// </summary>
+    public void ReorderCards(string sourceFile, IReadOnlyList<CardSlotViewModel> orderedCards)
+    {
+        var visibleCards = DisplayedCards.Where(card => card.SourceFile == sourceFile).ToList();
+        if (visibleCards.Count != orderedCards.Count
+            || !visibleCards.OrderBy(card => card.SlotIndex).SequenceEqual(orderedCards.OrderBy(card => card.SlotIndex)))
+        {
+            return;
+        }
+
+        var desired = Cards.ToList();
+        var positions = desired.Select((card, index) => (card, index))
+            .Where(pair => visibleCards.Contains(pair.card))
+            .Select(pair => pair.index)
+            .ToList();
+        for (var i = 0; i < positions.Count; i++)
+        {
+            desired[positions[i]] = orderedCards[i];
+        }
+
+        ApplyCardOrder(desired);
+
+        Reindex();
+        Status = $"Reordered cards in \"{sourceFile}\".";
+    }
+
+    private void EnsureGroupIsOrdered(string sourceFile)
+    {
+        if (!_groupOrder.Contains(sourceFile, StringComparer.Ordinal))
+        {
+            _groupOrder.Add(sourceFile);
+        }
+    }
+
+    private void ApplyCardOrder(IReadOnlyList<CardSlotViewModel> desired)
+    {
+        for (var target = 0; target < desired.Count; target++)
+        {
+            var current = Cards.IndexOf(desired[target]);
+            if (current != target)
+            {
+                Cards.Move(current, target);
+            }
+        }
     }
 
     partial void OnShowOnlyCustomBacksChanged(bool value) => RefreshDisplayedCards();

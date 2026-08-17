@@ -209,6 +209,37 @@ public class MpcFillApiClientTests
     }
 
     [Fact]
+    public async Task GetTagsAsync_ReturnsTheApiTagTree()
+    {
+        var handler = new FakeHandler { Respond = req => req.RequestUri!.AbsolutePath switch
+        {
+            "/2/tags/" => Json(new
+            {
+                tags = new[]
+                {
+                    new
+                    {
+                        name = "Frame",
+                        children = new[]
+                        {
+                            new { name = "Borderless", children = new[] { new { name = "Post-2023 Borderless", children = Array.Empty<object>() } } },
+                        },
+                    },
+                },
+            }),
+            _ => throw new InvalidOperationException($"Unexpected request: {req.RequestUri}"),
+        }};
+
+        using var client = MakeClient(handler);
+        var tags = await client.GetTagsAsync();
+
+        var frame = Assert.Single(tags);
+        Assert.Equal("Frame", frame.Name);
+        Assert.Equal("Borderless", Assert.Single(frame.Children).Name);
+        Assert.Equal("Post-2023 Borderless", Assert.Single(frame.Children[0].Children).Name);
+    }
+
+    [Fact]
     public async Task GetTagsAsync_UnrecognisedEndpoint_ReturnsEmptyInsteadOfThrowing()
     {
         var handler = new FakeHandler { Respond = req => req.RequestUri!.AbsolutePath switch
