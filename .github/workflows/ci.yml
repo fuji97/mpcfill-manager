@@ -4,14 +4,28 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   build-and-test:
     runs-on: windows-latest
+    timeout-minutes: 20
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
-      - run: dotnet restore MpcOrderManager.slnx --locked-mode
-      - run: dotnet build MpcOrderManager.slnx --no-restore
-      - run: dotnet test MpcOrderManager.slnx --no-build
+
+      - name: Restore dependencies
+        run: dotnet restore MpcOrderManager.slnx --locked-mode
+
+      - name: Build
+        run: dotnet build MpcOrderManager.slnx --configuration Release --no-restore
+
+      - name: Test
+        run: dotnet test MpcOrderManager.slnx --configuration Release --no-build

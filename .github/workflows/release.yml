@@ -1,0 +1,91 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-upload:
+    if: startsWith(github.event.release.tag_name, 'v')
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Read version from tag
+        id: version
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          $version = $env:RELEASE_TAG.Substring(1)
+          if ($version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$') {
+            throw "The release tag must be a semantic version such as v1.2.3 or v1.2.3-beta.1."
+          }
+
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Restore dependencies
+        run: dotnet restore MpcOrderManager.slnx --locked-mode
+
+      - name: Build
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          INFORMATIONAL_VERSION: ${{ github.event.release.tag_name }}
+        run: dotnet build MpcOrderManager.slnx --configuration Release --no-restore -p:Version=$env:VERSION -p:InformationalVersion=$env:INFORMATIONAL_VERSION
+
+      - name: Test
+        run: dotnet test MpcOrderManager.slnx --configuration Release --no-build
+
+      - name: Publish release archives
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          New-Item -ItemType Directory -Path artifacts -Force | Out-Null
+
+          foreach ($runtime in @('win-x64', 'win-x86', 'win-arm64')) {
+            $publishDirectory = Join-Path $PWD "publish/$runtime"
+            $archive = Join-Path $PWD "artifacts/MpcOrderManager-$env:RELEASE_TAG-$runtime.zip"
+
+            dotnet publish src/MpcOrderManager/MpcOrderManager.csproj `
+              --configuration Release `
+              --runtime $runtime `
+              --self-contained false `
+              --no-restore `
+              --output $publishDirectory `
+              -p:Version=$env:VERSION `
+              -p:InformationalVersion=$env:RELEASE_TAG
+
+            if ($LASTEXITCODE -ne 0) {
+              throw "Publishing $runtime failed."
+            }
+
+            Compress-Archive -Path "$publishDirectory/*" -DestinationPath $archive
+          }
+
+      - name: Upload archives to GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          Get-ChildItem artifacts -Filter '*.zip' | ForEach-Object {
+            gh release upload $env:RELEASE_TAG $_.FullName --clobber
+            if ($LASTEXITCODE -ne 0) {
+              throw "Uploading $($_.Name) failed."
+            }
+          }
