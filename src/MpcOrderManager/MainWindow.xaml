@@ -62,7 +62,7 @@
             </Grid>
 
             <CommandBar Grid.Column="1" DefaultLabelPosition="Right" IsOpen="False"
-                        HorizontalAlignment="Stretch" Background="Transparent">
+                        HorizontalAlignment="Left" Background="Transparent">
                 <AppBarButton Icon="OpenFile" Label="Open XML…" Click="OnOpenFiles" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
                 <AppBarButton Icon="NewFolder" Label="New group…" Click="OnCreateGroup"
                               IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
