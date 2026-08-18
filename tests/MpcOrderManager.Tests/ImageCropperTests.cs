@@ -233,6 +233,31 @@ public class ImageCropperTests : IDisposable
         Assert.Equal(expected, result[result.Width - 1, 0]);
         Assert.Equal(expected, result[0, result.Height - 1]);
         Assert.Equal(expected, result[result.Width - 1, result.Height - 1]);
+        for (var y = 0; y < result.Height; y++)
+        {
+            for (var x = 0; x < result.Width; x++)
+            {
+                Assert.True(result[x, y].A >= 240, $"Pixel ({x}, {y}) was not filled.");
+            }
+        }
+    }
+
+    [Fact]
+    public void ApplyCrop_ExtraBleed_PreservesInteriorTransparency()
+    {
+        var source = Path.Combine(_tempDir, "interior-transparency.png");
+        using (var image = new Image<Rgba32>(100, 140, Color.Purple.ToPixel<Rgba32>()))
+        {
+            image[50, 70] = Color.Transparent.ToPixel<Rgba32>();
+            image.SaveAsPng(source);
+        }
+
+        var destination = Path.Combine(_tempDir, "preserved-transparency.png");
+        ImageCropper.ApplyCrop(source, destination,
+            new CropRegion(0.5, 0.5, ImageCropper.MinimumScale(100, 140) / 1.20));
+
+        using var result = Image.Load<Rgba32>(destination);
+        Assert.Equal(0, result[result.Width / 2, result.Height / 2].A);
     }
 
     private string CreateSolidImage(int width, int height)
