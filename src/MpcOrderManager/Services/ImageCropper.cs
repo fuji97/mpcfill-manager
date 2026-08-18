@@ -145,6 +145,23 @@ public static class ImageCropper
                     // an extended strip resolves through the same small set of edge coordinates.
                     var stepX = sourcePixelX < 0 ? 1 : sourcePixelX >= source.Width ? -1 : 0;
                     var stepY = sourcePixelY < 0 ? 1 : sourcePixelY >= source.Height ? -1 : 0;
+
+                    // The transparent part of a rounded corner can also lie just inside the
+                    // source bounds. It is still exterior background when it remains transparent
+                    // all the way to an image edge, so extend artwork into it as well. Do not fill
+                    // isolated transparent areas in the middle of the artwork.
+                    if (pixel.A < 240)
+                    {
+                        if (stepX == 0)
+                        {
+                            stepX = TransparentToHorizontalEdge(sourceAccessor, x, y);
+                        }
+                        if (stepY == 0)
+                        {
+                            stepY = TransparentToVerticalEdge(sourceAccessor, x, y);
+                        }
+                    }
+
                     // Treat the low-alpha antialias fringe around a rounded corner as empty too.
                     // Stopping at the first A=1 pixel merely stretches that dark fringe into a
                     // quarter-circle artifact across the generated corner.
@@ -153,23 +170,8 @@ public static class ImageCropper
                         var key = (x, y, stepX, stepY);
                         if (!transparentEdgeFallbacks.TryGetValue(key, out pixel))
                         {
-                            var searchX = x;
-                            var searchY = y;
-                            while (pixel.A < 240)
-                            {
-                                var nextX = searchX + stepX;
-                                var nextY = searchY + stepY;
-                                if ((uint)nextX >= (uint)source.Width ||
-                                    (uint)nextY >= (uint)source.Height ||
-                                    (nextX == searchX && nextY == searchY))
-                                {
-                                    break;
-                                }
-
-                                searchX = nextX;
-                                searchY = nextY;
-                                pixel = sourceAccessor.GetRowSpan(searchY)[searchX];
-                            }
+                            pixel = FindNearestVisiblePixel(
+                                sourceAccessor, source.Width, source.Height, x, y, stepX, stepY);
 
                             transparentEdgeFallbacks[key] = pixel;
                         }
@@ -188,6 +190,94 @@ public static class ImageCropper
             }
         });
         return output;
+    }
+
+    private static int TransparentToHorizontalEdge(
+        PixelAccessor<Rgba32> source, int x, int y)
+    {
+        var row = source.GetRowSpan(y);
+        var direction = x < row.Length / 2 ? -1 : 1;
+        for (var candidateX = x; (uint)candidateX < (uint)row.Length; candidateX += direction)
+        {
+            if (row[candidateX].A >= 240)
+            {
+                return 0;
+            }
+        }
+
+        return -direction;
+    }
+
+    private static int TransparentToVerticalEdge(
+        PixelAccessor<Rgba32> source, int x, int y)
+    {
+        var direction = y < source.Height / 2 ? -1 : 1;
+        for (var candidateY = y; (uint)candidateY < (uint)source.Height; candidateY += direction)
+        {
+            if (source.GetRowSpan(candidateY)[x].A >= 240)
+            {
+                return 0;
+            }
+        }
+
+        return -direction;
+    }
+
+    private static Rgba32 FindNearestVisiblePixel(
+        PixelAccessor<Rgba32> source, int width, int height,
+        int x, int y, int stepX, int stepY)
+    {
+        var bestPixel = source.GetRowSpan(y)[x];
+        var bestDistance = int.MaxValue;
+
+        if (FindVisibleOnRay(source, width, height, x, y, stepX, 0,
+            out var candidate, out var distance))
+        {
+            bestPixel = candidate;
+            bestDistance = distance;
+        }
+        if (FindVisibleOnRay(source, width, height, x, y, 0, stepY,
+            out candidate, out distance) && distance < bestDistance)
+        {
+            bestPixel = candidate;
+            bestDistance = distance;
+        }
+        if (FindVisibleOnRay(source, width, height, x, y, stepX, stepY,
+            out candidate, out distance) && distance < bestDistance)
+        {
+            bestPixel = candidate;
+        }
+
+        return bestPixel;
+    }
+
+    private static bool FindVisibleOnRay(
+        PixelAccessor<Rgba32> source, int width, int height,
+        int x, int y, int stepX, int stepY, out Rgba32 pixel, out int distance)
+    {
+        pixel = default;
+        distance = 0;
+        if (stepX == 0 && stepY == 0)
+        {
+            return false;
+        }
+
+        while (true)
+        {
+            x += stepX;
+            y += stepY;
+            distance++;
+            if ((uint)x >= (uint)width || (uint)y >= (uint)height)
+            {
+                return false;
+            }
+
+            pixel = source.GetRowSpan(y)[x];
+            if (pixel.A >= 240)
+            {
+                return true;
+            }
+        }
     }
 
     /// <summary>
