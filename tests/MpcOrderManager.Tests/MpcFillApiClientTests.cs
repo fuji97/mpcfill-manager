@@ -297,4 +297,51 @@ public class MpcFillApiClientTests
 
         Assert.Single(handler.Requests, r => r.Path == "/2/sources/");
     }
+
+    [Fact]
+    public async Task Tags_AreFetchedOnceAndCached()
+    {
+        var handler = new FakeHandler
+        {
+            Respond = req => req.RequestUri!.AbsolutePath switch
+            {
+                "/2/tags/" => Json(new
+                {
+                    tags = new[] { new { name = "Frame", children = Array.Empty<object>() } },
+                }),
+                _ => throw new InvalidOperationException($"Unexpected request: {req.RequestUri}"),
+            },
+        };
+
+        using var client = MakeClient(handler);
+
+        await client.GetTagsAsync();
+        await client.GetTagsAsync();
+
+        Assert.Single(handler.Requests, request => request.Path == "/2/tags/");
+    }
+
+    [Fact]
+    public async Task Tags_FailedWarmupCanBeRetried()
+    {
+        var attempts = 0;
+        var handler = new FakeHandler
+        {
+            Respond = req => req.RequestUri!.AbsolutePath switch
+            {
+                "/2/tags/" when ++attempts == 1 => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable),
+                "/2/tags/" => Json(new
+                {
+                    tags = new[] { new { name = "Frame", children = Array.Empty<object>() } },
+                }),
+                _ => throw new InvalidOperationException($"Unexpected request: {req.RequestUri}"),
+            },
+        };
+
+        using var client = MakeClient(handler);
+
+        Assert.Empty(await client.GetTagsAsync());
+        Assert.Single(await client.GetTagsAsync());
+        Assert.Equal(2, handler.Requests.Count(request => request.Path == "/2/tags/"));
+    }
 }
