@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using MpcOrderManager.Services;
+using MpcOrderManager.Autofill;
 using MpcOrderManager.ViewModels;
 using MpcOrderManager.Views;
 using Windows.ApplicationModel.DataTransfer;
@@ -218,6 +219,27 @@ public sealed partial class MainWindow : Window
         catch (Exception ex)
         {
             await ShowMessageAsync("Export failed", ex.Message);
+        }
+    }
+
+    private async void OnAutofill(object sender, RoutedEventArgs e)
+    {
+        if (!ViewModel.HasCards || ViewModel.IsBusy) return;
+        var progressWindow = new AutofillProgressWindow();
+        progressWindow.Activate();
+        ViewModel.IsBusy = true;
+        try
+        {
+            var order = ViewModel.BuildCurrentOrder();
+            var engine = new AutofillEngine();
+            var source = new CachedAutofillImageSource(ViewModel.ImageCache);
+            var result = await Task.Run(() => engine.RunAsync(order, new AutofillOptions(), source, progressWindow,
+                progressWindow, progressWindow.CancellationToken));
+            ViewModel.Status = result.Completed ? "Autofill finished at the browser review page." : result.Error ?? "Autofill cancelled.";
+        }
+        finally
+        {
+            ViewModel.IsBusy = false;
         }
     }
 

@@ -121,9 +121,13 @@ public static class OrderXmlSerializer
         return order;
     }
 
-    public static void Save(MpcOrder order, string path, CustomImageExportPlan? imagePlan = null)
+    public static void Save(
+        MpcOrder order,
+        string path,
+        CustomImageExportPlan? imagePlan = null,
+        bool useCustomCardbackPlaceholderId = false)
     {
-        var doc = Build(order, imagePlan);
+        var doc = Build(order, imagePlan, useCustomCardbackPlaceholderId);
         var settings = new XmlWriterSettings
         {
             Indent = true,
@@ -135,7 +139,10 @@ public static class OrderXmlSerializer
         doc.Save(writer);
     }
 
-    public static XDocument Build(MpcOrder order, CustomImageExportPlan? imagePlan = null)
+    public static XDocument Build(
+        MpcOrder order,
+        CustomImageExportPlan? imagePlan = null,
+        bool useCustomCardbackPlaceholderId = false)
     {
         // Slots carrying a custom image are grouped by that image's path rather than by the
         // Drive id, so two slots that replaced the same card with different pictures stay
@@ -198,10 +205,15 @@ public static class OrderXmlSerializer
 
         if (order.HasCustomCardback)
         {
-            // Same treatment as a Local-File front: <cardback> stays plain text, holding the
-            // sanitized local filename instead of a Drive id. The desktop tool resolves it from
-            // cards/ by filename regardless of front/back, so no sourceType marker is needed here.
-            root.Add(new XElement("cardback", imagePlan?.FileNameFor(order) ?? LocalFileName(order)));
+            // ProjectSerializer keeps the local filename so it can reconnect the embedded image
+            // on load. User-facing XML/package exports instead write the placeholder Drive id:
+            // <cardback> is the global default identity and must not become a file name merely
+            // because the project also carries a local replacement image.
+            root.Add(new XElement(
+                "cardback",
+                useCustomCardbackPlaceholderId
+                    ? order.CardbackId
+                    : imagePlan?.FileNameFor(order) ?? LocalFileName(order)));
         }
         else if (!string.IsNullOrWhiteSpace(order.CardbackId))
         {

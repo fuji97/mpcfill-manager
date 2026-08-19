@@ -181,6 +181,52 @@ public class OrderXmlSerializerTests
     }
 
     /// <summary>
+    /// A user-facing XML export names the custom global back by its placeholder Drive id. The
+    /// local filename form remains reserved for the self-contained project archive.
+    /// </summary>
+    [Fact]
+    public void Save_CustomCardback_WritesPlaceholderDriveId()
+    {
+        var order = new MpcOrder();
+        order.ApplyCustomCardback(@"C:\temp\my-back.png", "BACKDRIVE", "Placeholder Back", "query");
+        order.Slots.Add(new CardSlot { FrontId = "AAA", FrontName = "Alpha.png" });
+
+        var path = Path.Combine(Path.GetTempPath(), $"mpc_{Guid.NewGuid():N}.xml");
+        try
+        {
+            OrderXmlSerializer.Save(order, path, useCustomCardbackPlaceholderId: true);
+            Assert.Equal("BACKDRIVE", XDocument.Load(path).Root!.Element("cardback")!.Value);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void SparseBackWithNonContiguousDuplicateSlots_IsValid()
+    {
+        var order = new MpcOrder { CardbackId = "DEFAULT" };
+        for (var i = 0; i < 570; i++)
+            order.Slots.Add(new CardSlot { FrontId = $"FRONT-{i}", FrontName = $"Front {i}.png" });
+
+        foreach (var index in new[] { 84, 453 })
+        {
+            order.Slots[index].BackId = "FELL-MIRE";
+            order.Slots[index].BackName = "Fell Mire.png";
+        }
+
+        var document = OrderXmlSerializer.Build(order);
+        var back = Assert.Single(document.Root!.Element("backs")!.Elements("card"));
+        Assert.Equal("84,453", back.Element("slots")!.Value);
+
+        var reloaded = OrderXmlSerializer.Parse(document, "test");
+        Assert.Equal(570, reloaded.Quantity);
+        Assert.Equal("FELL-MIRE", reloaded.Slots[84].BackId);
+        Assert.Equal("FELL-MIRE", reloaded.Slots[453].BackId);
+    }
+
+    /// <summary>
     /// Parse never resolves a custom cardback's local path back from plain XML — same rule as
     /// a custom front image, since a bare filename isn't a real path outside a .mpcproj.
     /// </summary>

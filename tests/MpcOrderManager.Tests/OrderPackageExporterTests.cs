@@ -234,12 +234,15 @@ public class OrderPackageExporterTests : IDisposable
             Path.Combine(destination, OrderPackageExporter.CardsFolderName, "Front Card.png")));
         Assert.True(File.Exists(
             Path.Combine(destination, OrderPackageExporter.CardsFolderName, "Back Card.png")));
+
+        var doc = XDocument.Load(Path.Combine(destination, OrderPackageExporter.OrderFileName));
+        Assert.Equal("BACKDRIVE", doc.Root!.Element("cardback")!.Value);
     }
 
     /// <summary>
-    /// A front and the custom cardback that sanitize to the same file name must not collide —
-    /// the shared filename-uniqueness set disambiguates them exactly like two colliding fronts
-    /// would, so both images land intact in cards/ under distinct names.
+    /// A front and the packaged custom-cardback image that sanitize to the same file name must
+    /// not collide. The exported global cardback remains the placeholder Drive id, while both
+    /// local image files still land intact in cards/ under distinct names.
     /// </summary>
     [Fact]
     public async Task CustomCardbackNameCollisionWithFrontIsDisambiguated()
@@ -266,8 +269,9 @@ public class OrderPackageExporterTests : IDisposable
         var frontId = doc.Root!.Element("fronts")!.Element("card")!.Element("id")!.Value;
         var backId = doc.Root.Element("cardback")!.Value;
         Assert.NotEqual(frontId, backId);
+        Assert.Equal("BACKDRIVE", backId);
         Assert.True(File.Exists(Path.Combine(cardsDir, frontId)));
-        Assert.True(File.Exists(Path.Combine(cardsDir, backId)));
+        Assert.Contains(files, file => File.ReadAllText(file) == "BACK-CONTENT");
     }
 
     [Fact]
