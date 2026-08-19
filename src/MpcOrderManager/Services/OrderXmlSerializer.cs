@@ -205,10 +205,9 @@ public static class OrderXmlSerializer
 
         if (order.HasCustomCardback)
         {
-            // ProjectSerializer keeps the local filename so it can reconnect the embedded image
-            // on load. User-facing XML/package exports instead write the placeholder Drive id:
-            // <cardback> is the global default identity and must not become a file name merely
-            // because the project also carries a local replacement image.
+            // A package or project copies this image into its cards/images directory, so its
+            // <cardback> must name that local file. A standalone XML export has no image to
+            // carry alongside it and opts into the placeholder Drive id instead.
             root.Add(new XElement(
                 "cardback",
                 useCustomCardbackPlaceholderId
@@ -239,10 +238,15 @@ public static class OrderXmlSerializer
 
     /// <summary>
     /// File name used for the order's custom global back inside the package's <c>cards/</c>
-    /// folder. Mirrors <see cref="LocalFileName(CardSlot)"/> but for the order-level back.
+    /// folder. Unlike a Local-File front, the desktop tool derives global-back paths using the
+    /// placeholder Drive identity, so retain its <c>"name (id).ext"</c> convention.
     /// </summary>
     public static string LocalFileName(MpcOrder order) =>
-        LocalFileNameFor(order.CustomCardbackImagePath, order.CardbackName);
+        string.IsNullOrWhiteSpace(order.CardbackId)
+            ? LocalFileNameFor(order.CustomCardbackImagePath, order.CardbackName)
+            : FilenameSanitizer.DriveImageFileName(
+                LocalFileNameFor(order.CustomCardbackImagePath, order.CardbackName),
+                order.CardbackId);
 
     private static string LocalFileNameFor(string? customImagePath, string? displayName)
     {

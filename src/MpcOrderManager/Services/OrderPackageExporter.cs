@@ -67,8 +67,7 @@ public sealed class OrderPackageExporter
             OrderXmlSerializer.Save(
                 order,
                 Path.Combine(staging, OrderFileName),
-                plan,
-                useCustomCardbackPlaceholderId: true);
+                plan);
             ValidatePackage(staging, plan, order);
             if (stageInsideDestination)
                 ReplacePackageContents(staging, destination);
@@ -120,8 +119,14 @@ public sealed class OrderPackageExporter
             throw new InvalidDataException("Package XML does not contain the complete order slot set.");
 
         var exportedCardback = doc.Root?.Element("cardback")?.Value;
-        if (!string.Equals(exportedCardback, expectedOrder.CardbackId, StringComparison.Ordinal))
-            throw new InvalidDataException("Package XML does not contain the global cardback Drive id.");
+        var expectedCardback = expectedOrder.HasCustomCardback
+            ? plan.FileNameFor(expectedOrder)
+            : expectedOrder.CardbackId;
+        if (!string.Equals(exportedCardback, expectedCardback, StringComparison.Ordinal))
+            throw new InvalidDataException("Package XML does not contain the expected global cardback.");
+        if (expectedOrder.HasCustomCardback &&
+            !File.Exists(Path.Combine(directory, CardsFolderName, exportedCardback!)))
+            throw new InvalidDataException($"Package XML references missing global cardback image '{exportedCardback}'.");
 
         var ids = doc.Descendants("card").Where(c => c.Element("sourceType")?.Value == OrderXmlSerializer.LocalFileSourceType)
             .Select(c => c.Element("id")?.Value).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.OrdinalIgnoreCase);
