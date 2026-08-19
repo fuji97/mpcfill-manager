@@ -37,6 +37,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../MpcOrderManager.Core/MpcOrderManager.Core.csproj" />
+    <ProjectReference Include="../MpcOrderManager.Autofill/MpcOrderManager.Autofill.csproj" />
   </ItemGroup>
 
   <ItemGroup>
