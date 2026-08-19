@@ -24,6 +24,8 @@
     <Compile Include="../MpcOrderManager/Services/OrderMerger.cs" Link="Services/OrderMerger.cs" />
     <Compile Include="../MpcOrderManager/Services/BracketCalculator.cs" Link="Services/BracketCalculator.cs" />
     <Compile Include="../MpcOrderManager/Services/MpcFillApiClient.cs" Link="Services/MpcFillApiClient.cs" />
+    <Compile Include="../MpcOrderManager/Services/SearchFiltersStore.cs" Link="Services/SearchFiltersStore.cs" />
+    <Compile Include="../MpcOrderManager/Services/CardFilterValidator.cs" Link="Services/CardFilterValidator.cs" />
     <Compile Include="../MpcOrderManager/Services/ImageCache.cs" Link="Services/ImageCache.cs" />
     <Compile Include="../MpcOrderManager/Services/FilenameSanitizer.cs" Link="Services/FilenameSanitizer.cs" />
     <Compile Include="../MpcOrderManager/Services/ImageCropper.cs" Link="Services/ImageCropper.cs" />
