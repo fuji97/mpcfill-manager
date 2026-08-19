@@ -111,7 +111,7 @@ public static class OrderMerger
 
                 // A slot that relied on its own order's cardback would silently change
                 // appearance under a different global back — make its original back explicit.
-                if (!copy.HasCustomBack
+                if (!copy.HasBackOverride
                     && !string.IsNullOrWhiteSpace(order.CardbackId)
                     && !Matches(order, chosenCardback))
                 {
