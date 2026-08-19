@@ -24,6 +24,10 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         ViewModel = new MainViewModel(DispatcherQueue);
+        // Warm the remote filter catalogues while the user is working on the main window. The
+        // dialogs reuse MpcFillApiClient's cache (and any request already in flight), so their
+        // tag/source controls can populate immediately instead of beginning network work on open.
+        _ = ViewModel.PreloadFilterCatalogAsync();
         Closed += (_, _) => ViewModel.Dispose();
         Title = "MPC Order Manager";
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"));

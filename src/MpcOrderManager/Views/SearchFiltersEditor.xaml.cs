@@ -29,7 +29,8 @@ public sealed partial class SearchFiltersEditor : UserControl
         _initialFilters = filters ?? viewModel.CurrentSearchFilters;
         foreach (var (label, _) in Languages) LanguageBox.Items.Add(new ComboBoxItem { Content = label });
         Seed(_initialFilters);
-        Loaded += async (_, _) => { await LoadSourcesAsync(); await LoadTagsAsync(); };
+        Loaded += async (_, _) =>
+            await Task.WhenAll(LoadSourcesAsync(), LoadTagsAsync()).ConfigureAwait(true);
     }
 
     public Notifier State { get; } = new();
@@ -117,6 +118,7 @@ public sealed partial class SearchFiltersEditor : UserControl
         {
             var item = CreateTagItem(tag, changed); items.Add(item);
             var node = CreateNode(item); tree.RootNodes.Add(node);
+            RestoreSelectedTagNodes(tree, node);
         }
     }
 
@@ -129,6 +131,31 @@ public sealed partial class SearchFiltersEditor : UserControl
     }
     private static TreeViewNode CreateNode(TagCheckItem item) { var node = new TreeViewNode { Content = item }; foreach (var child in item.Children) node.Children.Add(CreateNode(child)); return node; }
     private static IEnumerable<TagCheckItem> Flatten(IEnumerable<TagCheckItem> items) => items.SelectMany(item => new[] { item }.Concat(Flatten(item.Children)));
+
+    private static void RestoreSelectedTagNodes(TreeView tree, TreeViewNode node)
+    {
+        if (node.Content is TagCheckItem { IsChecked: true }) tree.SelectedNodes.Add(node);
+        foreach (var child in node.Children) RestoreSelectedTagNodes(tree, child);
+    }
+
+    private void OnTagTreeSelectionChanged(TreeView sender, TreeViewSelectionChangedEventArgs args)
+    {
+        foreach (var added in args.AddedItems)
+        {
+            if (TagItemFromTreeSelection(added) is { } item) item.IsChecked = true;
+        }
+        foreach (var removed in args.RemovedItems)
+        {
+            if (TagItemFromTreeSelection(removed) is { } item) item.IsChecked = false;
+        }
+    }
+
+    private static TagCheckItem? TagItemFromTreeSelection(object item) => item switch
+    {
+        TagCheckItem tag => tag,
+        TreeViewNode { Content: TagCheckItem tag } => tag,
+        _ => null,
+    };
     private void OnRemoveIncludeTagClicked(object sender, RoutedEventArgs e) => RemoveTag(IncludeTagItems, IncludeTagsTree, sender);
     private void OnRemoveExcludeTagClicked(object sender, RoutedEventArgs e) => RemoveTag(ExcludeTagItems, ExcludeTagsTree, sender);
     private static void RemoveTag(IEnumerable<TagCheckItem> items, TreeView tree, object sender)
@@ -139,6 +166,17 @@ public sealed partial class SearchFiltersEditor : UserControl
         if (item is null) return;
 
         item.IsChecked = false;
+        var node = FindNode(tree.RootNodes, item);
+        if (node is not null) tree.SelectedNodes.Remove(node);
+    }
+    private static TreeViewNode? FindNode(IEnumerable<TreeViewNode> nodes, TagCheckItem item)
+    {
+        foreach (var node in nodes)
+        {
+            if (ReferenceEquals(node.Content, item)) return node;
+            if (FindNode(node.Children, item) is { } found) return found;
+        }
+        return null;
     }
     private void OnSelectAllSourcesClicked(object sender, RoutedEventArgs e) { foreach (var source in SourceItems) source.IsChecked = true; UpdateSourcesSummary(); }
     private void OnSelectNoSourcesClicked(object sender, RoutedEventArgs e) { foreach (var source in SourceItems) source.IsChecked = false; UpdateSourcesSummary(); }
