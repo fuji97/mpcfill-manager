@@ -44,10 +44,10 @@ public sealed partial class CardSlotViewModel : ObservableObject
 
     public int SlotIndex { get; private set; }
 
-    public bool HasCustomBack => Slot.HasCustomBack;
+    public bool HasCustomBack => Slot.HasBackOverride;
 
     /// <summary>The flip button only exists on tiles that actually have a second face.</summary>
-    public Visibility FlipVisibility => Slot.HasCustomBack ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility FlipVisibility => Slot.HasBackOverride ? Visibility.Visible : Visibility.Collapsed;
 
     public string FlipTooltip => ShowingBack ? "Show front" : "Show back";
 
@@ -73,56 +73,40 @@ public sealed partial class CardSlotViewModel : ObservableObject
     /// <summary>Slot numbers shown to the user are 1-based; the XML itself is 0-based.</summary>
     public string SlotLabel => $"#{SlotIndex + 1}";
 
-    public string CurrentImageId => ShowingBack && Slot.BackId is not null ? Slot.BackId : Slot.FrontId;
+    public string CurrentImageId => ShowingBack ? Slot.BackId ?? string.Empty : Slot.FrontId;
 
-    public bool HasCustomImage => Slot.HasCustomFrontImage;
+    public bool HasCustomImage => ShowingBack ? Slot.HasCustomBackImage : Slot.HasCustomFrontImage;
 
     /// <summary>Badge marking tiles whose front was replaced by a user-supplied file.</summary>
     public Visibility CustomImageVisibility =>
-        Slot.HasCustomFrontImage && !ShowingBack ? Visibility.Visible : Visibility.Collapsed;
+        (Slot.HasCustomFrontImage && !ShowingBack) || (Slot.HasCustomBackImage && ShowingBack)
+            ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>Highlight ring shown around a tile that is part of the current selection.</summary>
     public Visibility SelectionVisibility => IsSelected ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>
-    /// Clears this slot's custom front image, reverting to whatever placeholder id/name/query it
-    /// already had — clearing is a revert, not a new placeholder choice, so no placeholder
-    /// parameter is needed here. To set a custom image, see
-    /// <see cref="SetCustomImageWithPlaceholder"/>, which requires one.
+    /// Sets or clears the local image on the currently visible face without altering its Drive
+    /// identity. An optional name is used by search/export metadata.
     /// </summary>
-    public void SetCustomImage(string? path)
+    public void SetCustomImage(string? path, string? name = null)
     {
-        Slot.CustomFrontImagePath = path;
-        DisplayName = PrettyName(
-            path is not null && !ShowingBack ? Path.GetFileName(path) : Slot.FrontName);
+        if (ShowingBack)
+        {
+            Slot.CustomBackImagePath = path;
+            Slot.CustomBackName = name;
+        }
+        else
+        {
+            Slot.CustomFrontImagePath = path;
+            Slot.CustomFrontName = name;
+        }
+        DisplayName = PrettyName(path is not null ? name ?? Path.GetFileName(path) : (ShowingBack ? Slot.BackName : Slot.FrontName));
 
         OnPropertyChanged(nameof(HasCustomImage));
         OnPropertyChanged(nameof(CustomImageVisibility));
 
         // Force a reload so the tile shows the new source immediately.
-        Image = null;
-        ImageFailed = false;
-        _ = LoadImageAsync();
-    }
-
-    /// <summary>
-    /// Points this slot's front at a file on disk, together with the placeholder identity it
-    /// "pretends to be" — the id/name/query shown elsewhere in the app (search metadata, the
-    /// exported file name, what the slot reverts to if the custom image is later cleared). The
-    /// placeholder is required every time a custom image is attached, rather than silently
-    /// inheriting whatever front the slot had before, so two different custom images never end
-    /// up sharing a stale or accidental identity. Export copies the file into the package rather
-    /// than downloading <see cref="CardSlot.FrontId"/>.
-    /// </summary>
-    public void SetCustomImageWithPlaceholder(string path, string placeholderId, string? placeholderName, string? placeholderQuery)
-    {
-        Slot.ApplyCustomImage(path, placeholderId, placeholderName, placeholderQuery);
-        DisplayName = PrettyName(!ShowingBack ? Path.GetFileName(path) : Slot.BackName);
-
-        OnPropertyChanged(nameof(HasCustomImage));
-        OnPropertyChanged(nameof(CustomImageVisibility));
-        OnPropertyChanged(nameof(CurrentImageId));
-
         Image = null;
         ImageFailed = false;
         _ = LoadImageAsync();
@@ -139,6 +123,7 @@ public sealed partial class CardSlotViewModel : ObservableObject
         Slot.FrontName = name ?? Slot.FrontName;
         Slot.FrontQuery = query;
         Slot.CustomFrontImagePath = null;
+        Slot.CustomFrontName = null;
 
         DisplayName = PrettyName(!ShowingBack ? Slot.FrontName : Slot.BackName);
 
@@ -161,6 +146,8 @@ public sealed partial class CardSlotViewModel : ObservableObject
         Slot.BackId = driveId;
         Slot.BackName = name ?? Slot.BackName;
         Slot.BackQuery = query;
+        Slot.CustomBackImagePath = null;
+        Slot.CustomBackName = null;
 
         DisplayName = PrettyName(ShowingBack ? Slot.BackName : Slot.FrontName);
 
@@ -204,7 +191,11 @@ public sealed partial class CardSlotViewModel : ObservableObject
 
     partial void OnShowingBackChanged(bool value)
     {
-        DisplayName = PrettyName(value && Slot.BackName is not null ? Slot.BackName : Slot.FrontName);
+        var customPath = value ? Slot.CustomBackImagePath : Slot.CustomFrontImagePath;
+        var customName = value ? Slot.CustomBackName : Slot.CustomFrontName;
+        DisplayName = PrettyName(!string.IsNullOrWhiteSpace(customPath)
+            ? customName ?? Path.GetFileName(customPath)
+            : value ? Slot.BackName : Slot.FrontName);
         OnPropertyChanged(nameof(CurrentImageId));
         OnPropertyChanged(nameof(FlipTooltip));
         Image = null;
@@ -215,7 +206,7 @@ public sealed partial class CardSlotViewModel : ObservableObject
     [RelayCommand]
     private void Flip()
     {
-        if (Slot.HasCustomBack)
+        if (Slot.HasBackOverride)
         {
             ShowingBack = !ShowingBack;
         }
@@ -229,10 +220,10 @@ public sealed partial class CardSlotViewModel : ObservableObject
             return;
         }
 
-        // A custom front is already on disk — show it directly, no cache or network involved.
-        if (!ShowingBack && Slot.HasCustomFrontImage)
+        // A custom face is already on disk — show it directly, no cache or network involved.
+        var custom = ShowingBack ? Slot.CustomBackImagePath : Slot.CustomFrontImagePath;
+        if (!string.IsNullOrWhiteSpace(custom))
         {
-            var custom = Slot.CustomFrontImagePath!;
             if (File.Exists(custom))
             {
                 var bitmap = new BitmapImage { DecodePixelWidth = 300 };

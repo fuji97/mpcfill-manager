@@ -112,6 +112,23 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public MpcCardInfo? GetCardInfo(string driveId) =>
         _cardInfoById.TryGetValue(driveId, out var info) ? info : null;
 
+    /// <summary>Gets catalogue metadata for a selected placeholder so exports retain its name.</summary>
+    public async Task<MpcCardInfo?> LookupCardInfoAsync(string driveId, CancellationToken cancellationToken = default)
+    {
+        if (_cardInfoById.TryGetValue(driveId, out var cached))
+        {
+            return cached;
+        }
+
+        var result = await _api.LookupAsync([driveId], progress: null, cancellationToken).ConfigureAwait(true);
+        foreach (var (id, info) in result.Found)
+        {
+            _cardInfoById[id] = info;
+        }
+
+        return result.Found.TryGetValue(driveId, out var found) ? found : null;
+    }
+
     /// <summary>The order-level back can only be shown once a file has supplied one.</summary>
     public bool HasCardback => !string.IsNullOrWhiteSpace(CardbackId);
 
@@ -343,7 +360,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         try
         {
             var ids = cards.Where(c => !c.Slot.HasCustomFrontImage).Select(c => c.Slot.FrontId)
-                .Concat(cards.Where(c => c.Slot.BackId is not null).Select(c => c.Slot.BackId!))
+                .Concat(cards.Where(c => c.Slot.BackId is not null && !c.Slot.HasCustomBackImage).Select(c => c.Slot.BackId!))
                 .Append(!hasCustomCardback && !string.IsNullOrWhiteSpace(cardbackId) ? cardbackId : null)
                 .OfType<string>()
                 .Where(id => !string.IsNullOrWhiteSpace(id))
@@ -383,13 +400,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 // A custom front image is never looked up against Drive — there is nothing to
                 // report as missing.
                 card.IsMissingFromApi = !card.Slot.HasCustomFrontImage && missing.Contains(card.Slot.FrontId);
-                card.IsBackMissingFromApi = card.Slot.BackId is not null && missing.Contains(card.Slot.BackId);
+                card.IsBackMissingFromApi = !card.Slot.HasCustomBackImage && card.Slot.BackId is not null && missing.Contains(card.Slot.BackId);
                 if (HasAppliedGlobalFilters)
                 {
                     card.FrontInvalidReason = ValidationReason("Front", card.Slot.HasCustomFrontImage, card.Slot.FrontId, card.IsMissingFromApi, result.Found);
-                    card.BackInvalidReason = card.Slot.BackId is null
+                    card.BackInvalidReason = card.Slot.BackId is null && !card.Slot.HasCustomBackImage
                         ? null
-                        : ValidationReason("Back", false, card.Slot.BackId, card.IsBackMissingFromApi, result.Found);
+                        : ValidationReason("Back", card.Slot.HasCustomBackImage, card.Slot.BackId ?? string.Empty, card.IsBackMissingFromApi, result.Found);
                 }
                 else
                 {
@@ -539,14 +556,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _ = ValidateAgainstApiAsync();
     }
 
-    /// <summary>
-    /// Appends one new slot to the given group with a custom local front image and its required
-    /// placeholder identity — mirrors <see cref="AddCardToGroup"/>'s Drive-picker overload.
-    /// </summary>
-    public void AddCardToGroup(string sourceFile, string customImagePath, string placeholderId, string? placeholderName, string? placeholderQuery)
+    /// <summary>Appends one new slot with a local front image and optional search/export name.</summary>
+    public void AddCardToGroup(string sourceFile, string customImagePath, string? customName)
     {
-        var slot = new CardSlot { FrontId = placeholderId, FrontName = placeholderId, SourceFile = sourceFile };
-        slot.ApplyCustomImage(customImagePath, placeholderId, placeholderName, placeholderQuery);
+        var slot = new CardSlot
+        {
+            FrontId = string.Empty,
+            FrontName = customName ?? Path.GetFileName(customImagePath),
+            CustomFrontImagePath = customImagePath,
+            CustomFrontName = customName,
+            SourceFile = sourceFile,
+        };
         Cards.Add(new CardSlotViewModel(slot, Cards.Count, _imageCache, _dispatcher));
         EnsureGroupIsOrdered(sourceFile);
 
@@ -661,6 +681,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         try
         {
             ThrowIfGlobalCardbackMissing();
+            await RestoreCustomCardbackNameAsync(cancellationToken);
             var order = BuildCurrentOrder();
             var exporter = new OrderPackageExporter();
 
@@ -683,6 +704,21 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         finally
         {
             IsBusy = false;
+        }
+    }
+
+    private async Task RestoreCustomCardbackNameAsync(CancellationToken cancellationToken)
+    {
+        if (!HasCustomCardback || string.IsNullOrWhiteSpace(CardbackId)
+            || (!string.IsNullOrWhiteSpace(CardbackName) && !string.Equals(CardbackName, CardbackId, StringComparison.Ordinal)))
+        {
+            return;
+        }
+
+        var info = await LookupCardInfoAsync(CardbackId, cancellationToken);
+        if (!string.IsNullOrWhiteSpace(info?.Name))
+        {
+            CardbackName = info.Name;
         }
     }
 
@@ -776,16 +812,42 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             EnsureGroupIsOrdered(key);
         }
 
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var orderedGroups = _groupOrder
+            .Where(availableGroups.ContainsKey)
+            .Select(key => GetOrCreateGroupVm(key, availableGroups[key]))
+            .ToList();
 
-        GroupedCards.Clear();
-        foreach (var key in _groupOrder.Where(availableGroups.ContainsKey))
+        // Do not clear and repopulate the bound collection. Besides creating unnecessary work,
+        // that briefly removes every Expander from the visual tree whenever cards refresh. That
+        // makes a header interaction look like its group disappeared, and can interrupt the
+        // Expander's own expand/collapse transition. Keep the same group view-model instances
+        // and reconcile their positions instead.
+        for (var index = 0; index < orderedGroups.Count; index++)
         {
-            seen.Add(key);
-            GroupedCards.Add(GetOrCreateGroupVm(key, availableGroups[key]));
+            var group = orderedGroups[index];
+            if (index < GroupedCards.Count && ReferenceEquals(GroupedCards[index], group))
+            {
+                continue;
+            }
+
+            var currentIndex = GroupedCards.IndexOf(group);
+            if (currentIndex >= 0)
+            {
+                GroupedCards.Move(currentIndex, index);
+            }
+            else
+            {
+                GroupedCards.Insert(index, group);
+            }
         }
 
-        foreach (var staleKey in _groupsBySourceFile.Keys.Where(k => !seen.Contains(k)).ToList())
+        while (GroupedCards.Count > orderedGroups.Count)
+        {
+            GroupedCards.RemoveAt(GroupedCards.Count - 1);
+        }
+
+        var activeKeys = orderedGroups.Select(group => group.SourceFile).ToHashSet(StringComparer.Ordinal);
+        foreach (var staleKey in _groupsBySourceFile.Keys.Where(k => !activeKeys.Contains(k)).ToList())
         {
             _groupsBySourceFile.Remove(staleKey);
         }

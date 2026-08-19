@@ -48,13 +48,12 @@
             <Button x:Name="LocalFileButton" Content="Use a local file instead…" Click="OnUseLocalFileClicked" />
         </StackPanel>
 
-        <!-- Shown only once a local file has been picked (LocalFileModeVisibility), replacing
-             the free-text search prompt with an explanation that a selection here now chooses
-             the placeholder identity the local image "pretends to be", not the image itself. -->
+        <!-- A locally picked image is used directly; search remains available only as optional
+             reference for its user-supplied name. -->
         <InfoBar Grid.Row="1" IsOpen="{x:Bind State.IsInLocalFileMode, Mode=OneWay}"
                  Severity="Informational" IsClosable="False"
-                 Title="Choose a placeholder"
-                 Message="Search and pick the card this local image should pretend to be. Its search result never overwrites your file — only its identity is used.">
+                 Title="Use local image"
+                 Message="This file is used directly. Search results are optional and do not change its identity.">
             <InfoBar.ActionButton>
                 <Button Content="Change file…" Click="OnUseLocalFileClicked" />
             </InfoBar.ActionButton>

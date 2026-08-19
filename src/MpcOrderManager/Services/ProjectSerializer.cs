@@ -129,7 +129,8 @@ public static class ProjectSerializer
         // "Local File" entries pointing into a project's own images/ folder. So the slot indices
         // carrying a local image are read directly off the raw XML first, before Parse discards
         // the <sourceType> markers that identify them.
-        var localImageSlots = FindLocalImageSlots(orderElement);
+        var localFrontImageSlots = FindLocalImageSlots(orderElement, "fronts");
+        var localBackImageSlots = FindLocalImageSlots(orderElement, "backs");
 
         var order = OrderXmlSerializer.Parse(
             new XDocument(orderElement), Path.GetFileNameWithoutExtension(path));
@@ -166,16 +167,17 @@ public static class ProjectSerializer
 
         var extractedByFileName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var (slotIndex, fileName) in localImageSlots)
+        foreach (var (slotIndex, fileName) in localFrontImageSlots)
         {
             if (slotIndex >= order.Slots.Count)
             {
                 continue;
             }
 
-            if (!extractedByFileName.TryGetValue(fileName, out var extractedPath))
+            var archiveFileName = Path.GetFileName(fileName);
+            if (!extractedByFileName.TryGetValue(archiveFileName, out var extractedPath))
             {
-                var entry = archive.GetEntry($"{ImagesFolderName}/{fileName}");
+                var entry = archive.GetEntry($"{ImagesFolderName}/{archiveFileName}");
                 if (entry is null)
                 {
                     // The image was unreadable at save time and got skipped; leave the slot
@@ -184,12 +186,40 @@ public static class ProjectSerializer
                 }
 
                 Directory.CreateDirectory(extractDirectory);
-                extractedPath = Path.Combine(extractDirectory, Path.GetFileName(entry.FullName));
+                extractedPath = Path.Combine(extractDirectory, archiveFileName);
                 ExtractImage(entry, extractedPath);
-                extractedByFileName[fileName] = extractedPath;
+                extractedByFileName[archiveFileName] = extractedPath;
             }
 
             order.Slots[slotIndex].CustomFrontImagePath = extractedPath;
+            order.Slots[slotIndex].CustomFrontName = order.Slots[slotIndex].FrontName;
+        }
+
+        foreach (var (slotIndex, fileName) in localBackImageSlots)
+        {
+            if (slotIndex >= order.Slots.Count)
+            {
+                continue;
+            }
+
+            var archiveFileName = Path.GetFileName(fileName);
+            if (!extractedByFileName.TryGetValue(archiveFileName, out var extractedPath))
+            {
+                var entry = archive.GetEntry($"{ImagesFolderName}/{archiveFileName}");
+                if (entry is null)
+                {
+                    continue;
+                }
+
+                Directory.CreateDirectory(extractDirectory);
+                extractedPath = Path.Combine(extractDirectory, archiveFileName);
+                ExtractImage(entry, extractedPath);
+                extractedByFileName[archiveFileName] = extractedPath;
+            }
+
+            order.Slots[slotIndex].CustomBackImagePath = extractedPath;
+            order.Slots[slotIndex].CustomBackName = order.Slots[slotIndex].BackName;
+            order.Slots[slotIndex].BackId = null;
         }
 
         // Unlike a Local-File front, plain <cardback>text</cardback> carries no sourceType
@@ -210,6 +240,10 @@ public static class ProjectSerializer
             order.CustomCardbackImagePath = extractedCardbackPath;
 
             var placeholder = root.Element("cardbackPlaceholder");
+            // project.xml uses the embedded image filename in <cardback> so it can find the
+            // archive entry. Restore the actual placeholder id before this order can be
+            // exported again; the desktop package must write that id, never the filename.
+            order.CardbackId = placeholder?.Attribute("id")?.Value ?? order.CardbackId;
             order.CardbackName = placeholder?.Attribute("name")?.Value;
             order.CardbackQuery = placeholder?.Attribute("query")?.Value;
         }
@@ -222,12 +256,12 @@ public static class ProjectSerializer
         };
     }
 
-    /// <summary>Maps each slot index carrying a "Local File" front to its images/ file name.</summary>
-    private static Dictionary<int, string> FindLocalImageSlots(XElement orderElement)
+    /// <summary>Maps each slot index carrying a "Local File" face to its images/ file name.</summary>
+    private static Dictionary<int, string> FindLocalImageSlots(XElement orderElement, string faceElement)
     {
         var result = new Dictionary<int, string>();
 
-        foreach (var card in orderElement.Element("fronts")?.Elements("card") ?? [])
+        foreach (var card in orderElement.Element(faceElement)?.Elements("card") ?? [])
         {
             var sourceType = card.Element("sourceType")?.Value?.Trim();
             if (!string.Equals(sourceType, OrderXmlSerializer.LocalFileSourceType, StringComparison.Ordinal))
@@ -285,6 +319,7 @@ public static class ProjectSerializer
         if (project.Order.HasCustomCardback)
         {
             root.Add(new XElement("cardbackPlaceholder",
+                new XAttribute("id", project.Order.CardbackId ?? string.Empty),
                 new XAttribute("name", project.Order.CardbackName ?? string.Empty),
                 new XAttribute("query", project.Order.CardbackQuery ?? string.Empty)));
         }

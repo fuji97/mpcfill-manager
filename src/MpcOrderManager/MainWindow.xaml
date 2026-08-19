@@ -201,10 +201,7 @@
                   Background="Transparent"
                   ItemsSource="{x:Bind ViewModel.GroupedCards, Mode=OneWay}"
                   SelectionMode="None"
-                  CanDragItems="True"
-                  CanReorderItems="True"
                   AllowDrop="True"
-                  DragItemsCompleted="OnGroupsDragItemsCompleted"
                   IsItemClickEnabled="False">
             <ListView.ItemContainerStyle>
                 <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">

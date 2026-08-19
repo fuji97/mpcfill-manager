@@ -118,12 +118,9 @@ public sealed partial class ImageSearchDialog : ContentDialog
 
     private void EnterLocalFileMode()
     {
-        PrimaryButtonText = "Use as placeholder";
-        // No placeholder is chosen yet at this point (a fresh search grid, nothing selected) —
-        // re-disable until OnSelectionChanged picks a result, mirroring the plain Drive-picker
-        // flow's own IsPrimaryButtonEnabled="False" starting state.
-        IsPrimaryButtonEnabled = SelectedId is not null;
-        _state.StatusText = "Search for the card this local image should pretend to be.";
+        PrimaryButtonText = "Use local image";
+        IsPrimaryButtonEnabled = true;
+        _state.StatusText = "The local image will be used directly; selecting search results is optional.";
         _state.IsInLocalFileMode = true;
     }
 
@@ -320,7 +317,7 @@ public sealed partial class ImageSearchDialog : ContentDialog
         }
 
         SelectedId = selected?.DriveId;
-        IsPrimaryButtonEnabled = SelectedId is not null;
+        IsPrimaryButtonEnabled = _state.IsInLocalFileMode || SelectedId is not null;
     }
 
     private async void OnPreviousPage(object sender, RoutedEventArgs e)
