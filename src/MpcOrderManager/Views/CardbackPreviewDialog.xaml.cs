@@ -69,7 +69,7 @@ public sealed partial class CardbackPreviewDialog : ContentDialog
         if (!string.IsNullOrWhiteSpace(globalId))
         {
             // Every slot without an explicit override prints the global back.
-            var usingGlobal = viewModel.Cards.Count(c => !c.Slot.HasCustomBack);
+            var usingGlobal = viewModel.Cards.Count(c => !c.Slot.HasBackOverride);
             backs.Add(new CardbackPreview(
                 globalId,
                 "Default card back",

@@ -151,20 +151,20 @@ public static class OrderXmlSerializer
         foreach (var (card, slots) in GroupSlots(
                      order.Slots,
                      s => s.HasCustomFrontImage ? "\0local\0" + s.CustomFrontImagePath : s.FrontId,
-                     s => s.FrontName,
+                     s => s.HasCustomFrontImage ? s.CustomFrontName ?? s.FrontName : s.FrontName,
                      s => s.FrontQuery))
         {
             var first = order.Slots[slots[0]];
             if (first.HasCustomFrontImage)
             {
                 // <sourceType>Local File</sourceType> makes the desktop tool treat <id> as a path
-                // and skip Drive entirely. The id is the bare file name because the tool resolves
-                // it relative to its working directory, which is where the package is unzipped.
+                // and skip Drive entirely. The id is relative to the working directory, where
+                // the package's copied files live under cards/.
                 fronts.Add(CardElement(
-                    imagePlan?.FileNameFor(first) ?? LocalFileName(first),
+                    LocalFilePath(imagePlan?.FileNameFor(first) ?? LocalFileName(first)),
                     slots,
-                    first.FrontName,
-                    first.FrontQuery,
+                    first.CustomFrontName ?? first.FrontName,
+                    first.CustomFrontName ?? first.FrontQuery,
                     sourceType: LocalFileSourceType));
             }
             else
@@ -184,20 +184,25 @@ public static class OrderXmlSerializer
         // Only slots whose back differs from the global cardback belong in <backs>.
         var overrides = order.Slots
             .Select((slot, index) => (slot, index))
-            .Where(x => x.slot.HasCustomBack && x.slot.BackId != order.CardbackId)
+            .Where(x => x.slot.HasBackOverride && (x.slot.HasCustomBackImage || x.slot.BackId != order.CardbackId))
             .ToList();
 
         if (overrides.Count > 0)
         {
             var backs = new XElement("backs");
-            foreach (var group in overrides
-                         .GroupBy(x => (Id: x.slot.BackId!, Name: x.slot.BackName, Query: x.slot.BackQuery)))
+            foreach (var group in overrides.GroupBy(x => x.slot.HasCustomBackImage
+                         ? "\0local\0" + x.slot.CustomBackImagePath
+                         : x.slot.BackId!))
             {
+                var first = group.First().slot;
                 backs.Add(CardElement(
-                    group.Key.Id,
+                    first.HasCustomBackImage
+                        ? LocalFilePath(imagePlan?.FileNameForCustomBack(first) ?? LocalBackFileName(first))
+                        : first.BackId!,
                     group.Select(x => x.index).OrderBy(i => i),
-                    group.Key.Name,
-                    group.Key.Query));
+                    first.HasCustomBackImage ? first.CustomBackName ?? first.BackName : first.BackName,
+                    first.HasCustomBackImage ? first.CustomBackName ?? first.BackQuery : first.BackQuery,
+                    first.HasCustomBackImage ? LocalFileSourceType : null));
             }
 
             root.Add(backs);
@@ -205,9 +210,9 @@ public static class OrderXmlSerializer
 
         if (order.HasCustomCardback)
         {
-            // A package or project copies this image into its cards/images directory, so its
-            // <cardback> must name that local file. A standalone XML export has no image to
-            // carry alongside it and opts into the placeholder Drive id instead.
+            // The desktop tool retains the placeholder Drive id in <cardback> and derives its
+            // own "name (id).ext" cache path. Package exports opt into that id while copying
+            // the custom image under the matching derived filename.
             root.Add(new XElement(
                 "cardback",
                 useCustomCardbackPlaceholderId
@@ -234,7 +239,12 @@ public static class OrderXmlSerializer
     /// original file's name, and always run through the tool's own sanitiser.
     /// </summary>
     public static string LocalFileName(CardSlot slot) =>
-        LocalFileNameFor(slot.CustomFrontImagePath, slot.FrontName);
+        LocalFileNameFor(slot.CustomFrontImagePath, slot.CustomFrontName ?? slot.FrontName);
+
+    public static string LocalBackFileName(CardSlot slot) =>
+        LocalFileNameFor(slot.CustomBackImagePath, slot.CustomBackName ?? slot.BackName);
+
+    private static string LocalFilePath(string fileName) => $"cards/{fileName}";
 
     /// <summary>
     /// File name used for the order's custom global back inside the package's <c>cards/</c>

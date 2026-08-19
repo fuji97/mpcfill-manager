@@ -21,6 +21,7 @@ public sealed class CustomImageExportPlan
 
     internal IReadOnlyList<OrderPackageExporter.WorkItem> Items { get; }
     public string FileNameFor(CardSlot slot) => _names[slot.CustomFrontImagePath!];
+    public string FileNameForCustomBack(CardSlot slot) => _names[slot.CustomBackImagePath!];
     public string FileNameFor(MpcOrder order) => _names[order.CustomCardbackImagePath!];
 }
 
@@ -67,7 +68,8 @@ public sealed class OrderPackageExporter
             OrderXmlSerializer.Save(
                 order,
                 Path.Combine(staging, OrderFileName),
-                plan);
+                plan,
+                useCustomCardbackPlaceholderId: true);
             ValidatePackage(staging, plan, order);
             if (stageInsideDestination)
                 ReplacePackageContents(staging, destination);
@@ -96,6 +98,8 @@ public sealed class OrderPackageExporter
         }
         foreach (var slot in order.Slots.Where(s => s.HasCustomFrontImage))
             Add(slot.CustomFrontImagePath!, OrderXmlSerializer.LocalFileName(slot));
+        foreach (var slot in order.Slots.Where(s => s.HasCustomBackImage))
+            Add(slot.CustomBackImagePath!, OrderXmlSerializer.LocalBackFileName(slot));
         if (order.HasCustomCardback) Add(order.CustomCardbackImagePath!, OrderXmlSerializer.LocalFileName(order));
         return new CustomImageExportPlan(names, items);
     }
@@ -119,19 +123,13 @@ public sealed class OrderPackageExporter
             throw new InvalidDataException("Package XML does not contain the complete order slot set.");
 
         var exportedCardback = doc.Root?.Element("cardback")?.Value;
-        var expectedCardback = expectedOrder.HasCustomCardback
-            ? plan.FileNameFor(expectedOrder)
-            : expectedOrder.CardbackId;
-        if (!string.Equals(exportedCardback, expectedCardback, StringComparison.Ordinal))
-            throw new InvalidDataException("Package XML does not contain the expected global cardback.");
-        if (expectedOrder.HasCustomCardback &&
-            !File.Exists(Path.Combine(directory, CardsFolderName, exportedCardback!)))
-            throw new InvalidDataException($"Package XML references missing global cardback image '{exportedCardback}'.");
+        if (!string.Equals(exportedCardback, expectedOrder.CardbackId, StringComparison.Ordinal))
+            throw new InvalidDataException("Package XML does not contain the global cardback placeholder id.");
 
         var ids = doc.Descendants("card").Where(c => c.Element("sourceType")?.Value == OrderXmlSerializer.LocalFileSourceType)
             .Select(c => c.Element("id")?.Value).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.OrdinalIgnoreCase);
         foreach (var id in ids)
-            if (!File.Exists(Path.Combine(directory, CardsFolderName, id!))) throw new InvalidDataException($"Package XML references missing image '{id}'.");
+            if (!File.Exists(Path.Combine(directory, id!))) throw new InvalidDataException($"Package XML references missing image '{id}'.");
         foreach (var item in plan.Items)
             if (!File.Exists(Path.Combine(directory, CardsFolderName, item.FileName))) throw new InvalidDataException("Package image copy failed.");
     }

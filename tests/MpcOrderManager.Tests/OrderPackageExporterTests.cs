@@ -61,7 +61,7 @@ public class OrderPackageExporterTests : IDisposable
 
         var local = cards.Single(c => c.Element("sourceType") is not null);
         Assert.Equal("Local File", local.Element("sourceType")!.Value);
-        Assert.Equal("Sol Ring.png", local.Element("id")!.Value);
+        Assert.Equal("cards/Sol Ring.png", local.Element("id")!.Value);
         Assert.Equal("1", local.Element("slots")!.Value);
     }
 
@@ -123,9 +123,33 @@ public class OrderPackageExporterTests : IDisposable
 
         // The XML's id must name the file that actually landed in cards/.
         var id = XDocument.Load(xml).Root!.Element("fronts")!.Element("card")!.Element("id")!.Value;
-        Assert.Equal("Sol Ring.png", id);
+        Assert.Equal("cards/Sol Ring.png", id);
         Assert.True(File.Exists(
-            Path.Combine(destination, OrderPackageExporter.CardsFolderName, id)));
+            Path.Combine(destination, id)));
+    }
+
+    [Fact]
+    public async Task ExportWritesCustomPerCardBackAsRelativeLocalFile()
+    {
+        var customBack = NewFile("alter-back.png", "BACK-CONTENT");
+        var order = new MpcOrder { CardbackId = "GLOBAL" };
+        order.Slots.Add(new CardSlot
+        {
+            FrontId = "FRONT",
+            FrontName = "Front.png",
+            CustomBackImagePath = customBack,
+            CustomBackName = "Alternate Back",
+        });
+
+        var destination = Path.Combine(_root, "package-local-back");
+        await new OrderPackageExporter().ExportAsync(order, destination);
+
+        var doc = XDocument.Load(Path.Combine(destination, OrderPackageExporter.OrderFileName));
+        var back = Assert.Single(doc.Root!.Element("backs")!.Elements("card"));
+        Assert.Equal(OrderXmlSerializer.LocalFileSourceType, back.Element("sourceType")!.Value);
+        Assert.Equal("cards/Alternate Back.png", back.Element("id")!.Value);
+        Assert.Equal("Alternate Back", back.Element("name")!.Value);
+        Assert.Equal("BACK-CONTENT", File.ReadAllText(Path.Combine(destination, "cards", "Alternate Back.png")));
     }
 
     /// <summary>A missing custom image prevents an incomplete printable package.</summary>
@@ -194,7 +218,7 @@ public class OrderPackageExporterTests : IDisposable
         var reloaded = OrderXmlSerializer.Parse(OrderXmlSerializer.Build(order), "test");
 
         var slot = Assert.Single(reloaded.Slots);
-        Assert.Equal("Kept Card.png", slot.FrontId);
+        Assert.Equal("cards/Kept Card.png", slot.FrontId);
     }
 
     /// <summary>
@@ -213,6 +237,17 @@ public class OrderPackageExporterTests : IDisposable
 
         Assert.Null(cardback.Element("id"));
         Assert.Equal("Placeholder Back (BACKDRIVE).png", cardback.Value);
+    }
+
+    [Fact]
+    public void CustomCardbackFileNameUsesPlaceholderNameAndId()
+    {
+        var order = new MpcOrder();
+        order.ApplyCustomCardback("C:\\temp\\back.png", "1JWov7kc6HgQ1hxPD7hCYc_0EA7qPzo1K", "Paradox Engine", null);
+
+        Assert.Equal(
+            "Paradox Engine (1JWov7kc6HgQ1hxPD7hCYc_0EA7qPzo1K).png",
+            OrderXmlSerializer.LocalFileName(order));
     }
 
     /// <summary>Export must copy the order's custom back into cards/ alongside slot fronts.</summary>
@@ -236,12 +271,12 @@ public class OrderPackageExporterTests : IDisposable
             Path.Combine(destination, OrderPackageExporter.CardsFolderName, "Back Card (BACKDRIVE).png")));
 
         var doc = XDocument.Load(Path.Combine(destination, OrderPackageExporter.OrderFileName));
-        Assert.Equal("Back Card (BACKDRIVE).png", doc.Root!.Element("cardback")!.Value);
+        Assert.Equal("BACKDRIVE", doc.Root!.Element("cardback")!.Value);
     }
 
     /// <summary>
     /// A front and the packaged custom-cardback image that sanitize to the same file name must
-    /// not collide. The exported global cardback must name its disambiguated local file, while
+    /// not collide. The exported global cardback keeps its placeholder Drive id in XML, while
     /// both local image files still land intact in cards/ under distinct names.
     /// </summary>
     [Fact]
@@ -269,10 +304,11 @@ public class OrderPackageExporterTests : IDisposable
         var frontId = doc.Root!.Element("fronts")!.Element("card")!.Element("id")!.Value;
         var backId = doc.Root.Element("cardback")!.Value;
         Assert.NotEqual(frontId, backId);
-        Assert.Equal("Same Name (BACKDRIVE).png", backId);
-        Assert.True(File.Exists(Path.Combine(cardsDir, frontId)));
-        Assert.True(File.Exists(Path.Combine(cardsDir, backId)));
-        Assert.Equal("BACK-CONTENT", File.ReadAllText(Path.Combine(cardsDir, backId)));
+        Assert.Equal("BACKDRIVE", backId);
+        Assert.True(File.Exists(Path.Combine(destination, frontId)));
+        var backFile = Path.Combine(cardsDir, "Same Name (BACKDRIVE).png");
+        Assert.True(File.Exists(backFile));
+        Assert.Equal("BACK-CONTENT", File.ReadAllText(backFile));
     }
 
     [Fact]

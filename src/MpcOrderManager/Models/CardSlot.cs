@@ -16,6 +16,12 @@ public sealed class CardSlot
     public string? BackName { get; set; }
     public string? BackQuery { get; set; }
 
+    /// <summary>Local image replacing this slot's back, independent of any Drive identity.</summary>
+    public string? CustomBackImagePath { get; set; }
+
+    /// <summary>Optional user-facing/exported name for <see cref="CustomBackImagePath"/>.</summary>
+    public string? CustomBackName { get; set; }
+
     /// <summary>
     /// Group this slot belongs to — the file it was loaded from, or a user-chosen name for a
     /// manually created group. Mutable (not init-only) so <see cref="MainViewModel"/> can rename a
@@ -25,17 +31,21 @@ public sealed class CardSlot
 
     /// <summary>
     /// Absolute path to a user-supplied image replacing the front face, or null when the
-    /// front comes from Google Drive. Set via "Custom image" in the grid's context menu, which
-    /// always pairs it with an explicit placeholder (<see cref="ApplyCustomImage"/>) — the user
-    /// picks what this image "pretends to be" every time, rather than inheriting whatever front
-    /// the slot happened to have before. The file is copied into the exported package's
+    /// front comes from Google Drive. The file is copied into the exported package's
     /// <c>cards/</c> folder and the entry is written with
     /// <c>&lt;sourceType&gt;Local File&lt;/sourceType&gt;</c>, so the desktop tool uses it
     /// verbatim instead of trying to download <see cref="FrontId"/>.
     /// </summary>
     public string? CustomFrontImagePath { get; set; }
 
+    /// <summary>Optional user-facing/exported name for <see cref="CustomFrontImagePath"/>.</summary>
+    public string? CustomFrontName { get; set; }
+
     public bool HasCustomBack => !string.IsNullOrWhiteSpace(BackId);
+
+    public bool HasCustomBackImage => !string.IsNullOrWhiteSpace(CustomBackImagePath);
+
+    public bool HasBackOverride => HasCustomBack || HasCustomBackImage;
 
     public bool HasCustomFrontImage => !string.IsNullOrWhiteSpace(CustomFrontImagePath);
 
@@ -69,7 +79,10 @@ public sealed class CardSlot
         BackId = BackId,
         BackName = BackName,
         BackQuery = BackQuery,
+        CustomBackImagePath = CustomBackImagePath,
+        CustomBackName = CustomBackName,
         SourceFile = SourceFile,
         CustomFrontImagePath = CustomFrontImagePath,
+        CustomFrontName = CustomFrontName,
     };
 }

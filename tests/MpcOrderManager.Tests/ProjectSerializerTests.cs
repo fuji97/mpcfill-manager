@@ -264,6 +264,7 @@ public class ProjectSerializerTests : IDisposable
         var loaded = ProjectSerializer.Load(path);
 
         Assert.True(loaded.Order.HasCustomCardback);
+        Assert.Equal("BACKDRIVE", loaded.Order.CardbackId);
         Assert.True(File.Exists(loaded.Order.CustomCardbackImagePath));
         Assert.Equal(File.ReadAllBytes(backPath), File.ReadAllBytes(loaded.Order.CustomCardbackImagePath!));
         Assert.NotEqual(backPath, loaded.Order.CustomCardbackImagePath);

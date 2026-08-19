@@ -37,6 +37,19 @@ public sealed partial class MainWindow : Window
 
     public MainViewModel ViewModel { get; }
 
+    /// <summary>Loads a project passed to the executable by Windows' file association.</summary>
+    internal async Task OpenProjectFromCommandLineAsync(string path)
+    {
+        try
+        {
+            await ViewModel.LoadProjectAsync(path);
+        }
+        catch (Exception ex)
+        {
+            await ShowMessageAsync("Open project failed", ex.Message);
+        }
+    }
+
     private nint Hwnd => WinRT.Interop.WindowNative.GetWindowHandle(this);
 
     private void ConfigureTitleBar()
@@ -444,16 +457,18 @@ public sealed partial class MainWindow : Window
         var dialog = new ImageSearchDialog(ViewModel, seedQuery: null, Hwnd) { XamlRoot = Content.XamlRoot };
         var result = await dialog.ShowAsync();
 
-        if (result != ContentDialogResult.Primary || dialog.SelectedId is not { } selectedId)
+        if (result != ContentDialogResult.Primary)
         {
             return;
         }
 
         if (dialog.PendingCustomImagePath is { } localPath)
         {
-            ViewModel.AddCardToGroup(sourceFile, localPath, selectedId, placeholderName: null, placeholderQuery: null);
+            var name = await AskCustomImageNameAsync(localPath, suggestedName: null);
+            if (!name.Accepted) return;
+            ViewModel.AddCardToGroup(sourceFile, localPath, name.Name);
         }
-        else
+        else if (dialog.SelectedId is { } selectedId)
         {
             ViewModel.AddCardToGroup(sourceFile, selectedId, name: null, query: null);
         }
@@ -645,26 +660,26 @@ public sealed partial class MainWindow : Window
         var dialog = new ImageSearchDialog(ViewModel, seedQuery, Hwnd) { XamlRoot = Content.XamlRoot };
         var result = await dialog.ShowAsync();
 
-        if (result != ContentDialogResult.Primary || dialog.SelectedId is not { } selectedId)
+        if (result != ContentDialogResult.Primary)
         {
             return;
         }
 
-        // A per-slot back override has no local-image concept (scope keeps CardSlot.BackId
-        // Drive-id-only) — a local file picked while flipped to the back is silently not
-        // supported, so fall through to treating the search result as an ordinary Drive pick.
-        if (card.ShowingBack)
+        if (dialog.PendingCustomImagePath is { } localPath)
+        {
+            var name = await AskCustomImageNameAsync(localPath, card.ShowingBack ? card.Slot.BackName : card.Slot.FrontName);
+            if (!name.Accepted) return;
+            card.SetCustomImage(localPath, name.Name);
+        }
+        else if (dialog.SelectedId is { } selectedId && card.ShowingBack)
         {
             card.SetBackImageId(selectedId, name: null, query: seedQuery);
         }
-        else if (dialog.PendingCustomImagePath is { } localPath)
+        else if (dialog.SelectedId is { } frontId)
         {
-            card.SetCustomImageWithPlaceholder(localPath, selectedId, placeholderName: null, placeholderQuery: seedQuery);
+            card.SetFrontImageId(frontId, name: null, query: seedQuery);
         }
-        else
-        {
-            card.SetFrontImageId(selectedId, name: null, query: seedQuery);
-        }
+        else return;
 
         ViewModel.Status = $"Slot {card.SlotLabel} image updated.";
         _ = ViewModel.ValidateAgainstApiAsync();
@@ -682,7 +697,15 @@ public sealed partial class MainWindow : Window
 
         if (dialog.PendingCustomImagePath is { } localPath)
         {
-            ViewModel.SetCustomCardback(localPath, selectedId, placeholderName: null, placeholderQuery: null);
+            var placeholderName = (await ViewModel.LookupCardInfoAsync(selectedId))?.Name;
+            if (string.IsNullOrWhiteSpace(placeholderName))
+            {
+                var name = await AskCustomImageNameAsync(localPath, suggestedName: null);
+                if (!name.Accepted) return;
+                placeholderName = name.Name;
+            }
+
+            ViewModel.SetCustomCardback(localPath, selectedId, placeholderName, placeholderQuery: null);
         }
         else
         {
@@ -727,21 +750,42 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var seedQuery = card.Slot.FrontQuery ?? card.Slot.FrontName;
-        var dialog = new ImageSearchDialog(ViewModel, seedQuery, Hwnd, initialLocalFilePath: croppedPath)
+        var name = await AskCustomImageNameAsync(croppedPath, card.ShowingBack ? card.Slot.BackName : card.Slot.FrontName);
+        if (!name.Accepted) return;
+        card.SetCustomImage(croppedPath, name.Name);
+        ViewModel.Status = $"Slot {card.SlotLabel} now uses {Path.GetFileName(file.Path)}.";
+    }
+
+    private async Task<(bool Accepted, string? Name)> AskCustomImageNameAsync(string path, string? suggestedName)
+    {
+        var nameBox = new TextBox
+        {
+            Text = suggestedName ?? string.Empty,
+            PlaceholderText = "Optional name for search and export",
+        };
+        var dialog = new ContentDialog
         {
             XamlRoot = Content.XamlRoot,
+            Title = "Name local image",
+            Content = new StackPanel
+            {
+                Spacing = 8,
+                Children =
+                {
+                    new TextBlock { Text = Path.GetFileName(path), Opacity = 0.7 },
+                    nameBox,
+                },
+            },
+            PrimaryButtonText = "Use image",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
         };
-        var result = await dialog.ShowAsync();
-
-        if (result != ContentDialogResult.Primary || dialog.SelectedId is not { } selectedId)
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
         {
-            ViewModel.Status = "Custom image cancelled — no placeholder was chosen.";
-            return;
+            return (false, null);
         }
 
-        card.SetCustomImageWithPlaceholder(croppedPath, selectedId, placeholderName: null, placeholderQuery: seedQuery);
-        ViewModel.Status = $"Slot {card.SlotLabel} now uses {Path.GetFileName(file.Path)}.";
+        return (true, string.IsNullOrWhiteSpace(nameBox.Text) ? null : nameBox.Text.Trim());
     }
 
     private void OnClearCustomImage(object sender, RoutedEventArgs e)
@@ -842,14 +886,6 @@ public sealed partial class MainWindow : Window
         if (args.Item is CardSlotViewModel card)
         {
             _ = card.LoadImageAsync();
-        }
-    }
-
-    private void OnGroupsDragItemsCompleted(ListViewBase sender, DragItemsCompletedEventArgs args)
-    {
-        if (args.DropResult != DataPackageOperation.None)
-        {
-            ViewModel.ReorderGroups(ViewModel.GroupedCards);
         }
     }
 

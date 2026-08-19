@@ -43,9 +43,9 @@ public sealed partial class CardDetailsDialog : ContentDialog
 
         _cache = viewModel.ImageCache;
         _imageId = card.CurrentImageId;
-        _customImagePath = !card.ShowingBack && card.Slot.HasCustomFrontImage
-            ? card.Slot.CustomFrontImagePath
-            : null;
+        _customImagePath = card.ShowingBack
+            ? card.Slot.CustomBackImagePath
+            : card.Slot.CustomFrontImagePath;
 
         CardTitle = card.DisplayName;
         Rows = BuildRows(viewModel, card);
@@ -71,7 +71,8 @@ public sealed partial class CardDetailsDialog : ContentDialog
 
         rows.Add(new CardDetailRow(
             "Source Type",
-            card.Slot.HasCustomFrontImage && !card.ShowingBack ? "Local File" : "Google Drive"));
+            (!card.ShowingBack && card.Slot.HasCustomFrontImage) || (card.ShowingBack && card.Slot.HasCustomBackImage)
+                ? "Local File" : "Google Drive"));
 
         if (!string.IsNullOrWhiteSpace(info?.CardType))
         {
