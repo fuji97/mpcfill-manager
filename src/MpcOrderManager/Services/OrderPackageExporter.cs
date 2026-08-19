@@ -41,8 +41,18 @@ public sealed class OrderPackageExporter
     {
         var plan = CreatePlan(order);
         Preflight(plan);
-        var parent = Path.GetDirectoryName(Path.GetFullPath(destinationDirectory))!;
-        var staging = Path.Combine(parent, $".{Path.GetFileName(destinationDirectory)}.staging-{Guid.NewGuid():N}");
+        var destination = Path.GetFullPath(destinationDirectory);
+        // FolderPicker always gives us an existing folder.  Staging beside that folder requires
+        // write access to its parent (which a user may not have, even when they can write inside
+        // the chosen folder), and replacing the whole folder could remove unrelated files.
+        // Stage the package contents inside an existing destination and replace only the two
+        // files/directories owned by a package.  A new destination can still use the atomic
+        // directory swap below.
+        var stageInsideDestination = Directory.Exists(destination);
+        var parent = Path.GetDirectoryName(destination)!;
+        var staging = stageInsideDestination
+            ? Path.Combine(destination, $".mpc-package.staging-{Guid.NewGuid():N}")
+            : Path.Combine(parent, $".{Path.GetFileName(destination)}.staging-{Guid.NewGuid():N}");
         try
         {
             var cards = Path.Combine(staging, CardsFolderName);
@@ -56,9 +66,12 @@ public sealed class OrderPackageExporter
             }
             OrderXmlSerializer.Save(order, Path.Combine(staging, OrderFileName), plan);
             ValidatePackage(staging, plan);
-            ReplaceDirectory(staging, destinationDirectory);
+            if (stageInsideDestination)
+                ReplacePackageContents(staging, destination);
+            else
+                ReplaceDirectory(staging, destination);
             progress?.Report(new Progress(plan.Items.Count, plan.Items.Count, "Done"));
-            return Task.FromResult(new Result(destinationDirectory, plan.Items.Count, 0));
+            return Task.FromResult(new Result(destination, plan.Items.Count, 0));
         }
         finally
         {
@@ -115,6 +128,45 @@ public sealed class OrderPackageExporter
         catch
         {
             if (!Directory.Exists(destination) && hadDestination && Directory.Exists(backup)) Directory.Move(backup, destination);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Commits a staged package into an existing user-selected directory without requiring write
+    /// access to its parent or disturbing files outside the package.  The old package contents
+    /// are kept in a sibling backup within the selected folder until both replacements succeed.
+    /// </summary>
+    internal static void ReplacePackageContents(string staging, string destination)
+    {
+        var backup = Path.Combine(destination, $".mpc-package.backup-{Guid.NewGuid():N}");
+        var destinationCards = Path.Combine(destination, CardsFolderName);
+        var destinationOrder = Path.Combine(destination, OrderFileName);
+        var stagedCards = Path.Combine(staging, CardsFolderName);
+        var stagedOrder = Path.Combine(staging, OrderFileName);
+        var backupCards = Path.Combine(backup, CardsFolderName);
+        var backupOrder = Path.Combine(backup, OrderFileName);
+        var movedCards = false;
+        var movedOrder = false;
+
+        Directory.CreateDirectory(backup);
+        try
+        {
+            if (Directory.Exists(destinationCards)) Directory.Move(destinationCards, backupCards);
+            if (File.Exists(destinationOrder)) File.Move(destinationOrder, backupOrder);
+
+            Directory.Move(stagedCards, destinationCards);
+            movedCards = true;
+            File.Move(stagedOrder, destinationOrder);
+            movedOrder = true;
+            Directory.Delete(backup, recursive: true);
+        }
+        catch
+        {
+            if (movedOrder && File.Exists(destinationOrder)) File.Delete(destinationOrder);
+            if (movedCards && Directory.Exists(destinationCards)) Directory.Delete(destinationCards, recursive: true);
+            if (File.Exists(backupOrder)) File.Move(backupOrder, destinationOrder);
+            if (Directory.Exists(backupCards)) Directory.Move(backupCards, destinationCards);
             throw;
         }
     }

@@ -11,6 +11,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 {
     private readonly ImageCache _imageCache = new();
     private readonly MpcFillApiClient _api = new();
+    private readonly SearchFiltersStore _searchFiltersStore;
     private readonly DispatcherQueue _dispatcher;
     private readonly Dictionary<string, MpcCardInfo> _cardInfoById = new(StringComparer.Ordinal);
     private CancellationTokenSource? _validationCts;
@@ -29,18 +30,30 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool HasMissingGlobalCardback { get; set; }
     [ObservableProperty] public partial bool HasCards { get; set; }
     [ObservableProperty] public partial bool ShowOnlyCustomBacks { get; set; }
+    [ObservableProperty] public partial bool ShowOnlyInvalidCards { get; set; }
+    [ObservableProperty] public partial bool HasAppliedGlobalFilters { get; set; }
+    [ObservableProperty] public partial int InvalidCardCount { get; set; }
 
     /// <summary>
-    /// The last filters used in <see cref="Views.ImageSearchDialog"/>, persisted for the app
-    /// session so reopening the dialog restores them — reset only on app restart, never written
-    /// to disk. Not an [ObservableProperty]: nothing binds to it via x:Bind, it's read/written
-    /// directly by the dialog's code-behind.
+    /// The last filters used in <see cref="Views.ImageSearchDialog"/>. They are cached locally
+    /// so both the global dialog and image pickers restore them after an app restart.
     /// </summary>
-    public SearchFilters CurrentSearchFilters { get; set; } = SearchFilters.Default;
+    private SearchFilters _currentSearchFilters = SearchFilters.Default;
+    public SearchFilters CurrentSearchFilters
+    {
+        get => _currentSearchFilters;
+        set
+        {
+            _currentSearchFilters = value;
+            _searchFiltersStore.Save(value);
+        }
+    }
 
-    public MainViewModel(DispatcherQueue dispatcher)
+    public MainViewModel(DispatcherQueue dispatcher, SearchFiltersStore? searchFiltersStore = null)
     {
         _dispatcher = dispatcher;
+        _searchFiltersStore = searchFiltersStore ?? new SearchFiltersStore();
+        _currentSearchFilters = _searchFiltersStore.Load();
         Cards.CollectionChanged += (_, _) =>
         {
             unchecked { _validationVersion++; }
@@ -118,11 +131,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>Searches mpcfill.com's catalogue for alternate art. See <see cref="MpcFillApiClient.SearchAsync"/>.</summary>
-    public Task<IReadOnlyList<string>> SearchImagesAsync(
+    public async Task<IReadOnlyList<string>> SearchImagesAsync(
         string query,
         SearchFilters? filters = null,
-        CancellationToken cancellationToken = default) =>
-        _api.SearchAsync(query, filters?.CardType ?? "CARD", filters, cancellationToken);
+        CancellationToken cancellationToken = default)
+    {
+        filters ??= CurrentSearchFilters;
+        var searches = filters.AllowedCardTypes
+            .Select(cardType => _api.SearchAsync(query, cardType, filters, cancellationToken));
+        var results = await Task.WhenAll(searches).ConfigureAwait(true);
+        return results.SelectMany(ids => ids).Distinct(StringComparer.Ordinal).ToList();
+    }
 
     /// <summary>Full cardback catalogue from mpcfill.com. See <see cref="MpcFillApiClient.GetCardbacksAsync"/>.</summary>
     public Task<IReadOnlyList<string>> GetCardbacksAsync(
@@ -161,6 +180,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public bool HasMissing => MissingCount > 0;
 
+    public bool HasInvalidCards => HasAppliedGlobalFilters && InvalidCardCount > 0;
+
+    public Visibility InvalidCardsVisibility => HasInvalidCards ? Visibility.Visible : Visibility.Collapsed;
+
     public bool CanExport => HasCards && !HasMissingGlobalCardback && !IsBusy;
 
     public bool CanEdit => !IsBusy;
@@ -186,6 +209,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public Visibility EmptyStateVisibility =>
         HasCards || GroupedCards.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
+
+    /// <summary>Commits the home filter dialog's working copy and starts a fresh validation pass.</summary>
+    public void ApplyGlobalFilters(SearchFilters filters)
+    {
+        CurrentSearchFilters = filters;
+        HasAppliedGlobalFilters = true;
+        _ = ValidateAgainstApiAsync();
+    }
 
     /// <summary>
     /// Loads orders and merges them. When the files disagree on the global cardback the
@@ -310,8 +341,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     {
                         card.IsMissingFromApi = false;
                         card.IsBackMissingFromApi = false;
+                        card.FrontInvalidReason = null;
+                        card.BackInvalidReason = null;
                     }
                     MissingCount = 0;
+                    InvalidCardCount = 0;
                     HasMissingGlobalCardback = false;
                 }
                 return;
@@ -333,6 +367,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 // report as missing.
                 card.IsMissingFromApi = !card.Slot.HasCustomFrontImage && missing.Contains(card.Slot.FrontId);
                 card.IsBackMissingFromApi = card.Slot.BackId is not null && missing.Contains(card.Slot.BackId);
+                if (HasAppliedGlobalFilters)
+                {
+                    card.FrontInvalidReason = ValidationReason("Front", card.Slot.HasCustomFrontImage, card.Slot.FrontId, card.IsMissingFromApi, result.Found);
+                    card.BackInvalidReason = card.Slot.BackId is null
+                        ? null
+                        : ValidationReason("Back", false, card.Slot.BackId, card.IsBackMissingFromApi, result.Found);
+                }
+                else
+                {
+                    card.FrontInvalidReason = null;
+                    card.BackInvalidReason = null;
+                }
             }
 
             HasMissingGlobalCardback = !hasCustomCardback
@@ -340,6 +386,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 && missing.Contains(cardbackId);
             MissingCount = cards.Sum(c => (c.IsMissingFromApi ? 1 : 0) + (c.IsBackMissingFromApi ? 1 : 0))
                 + (HasMissingGlobalCardback ? 1 : 0);
+            InvalidCardCount = HasAppliedGlobalFilters ? cards.Count(c => c.IsInvalid) : 0;
+            RefreshDisplayedCards();
             if (MissingCount > 0)
             {
                 Status = $"{Quantity} cards · {MissingCount} id(s) not found on mpcfill.com (dead links).";
@@ -353,6 +401,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             // Validation is a nicety; offline use must still work.
         }
+    }
+
+    private string? ValidationReason(string face, bool isCustomImage, string id, bool isMissing, IReadOnlyDictionary<string, MpcCardInfo> found)
+    {
+        if (isCustomImage) return null;
+        if (isMissing) return $"{face}: not recognised by mpcfill.com.";
+        if (!found.TryGetValue(id, out var info)) return $"{face}: metadata was not returned.";
+        var violations = CardFilterValidator.GetViolations(info, CurrentSearchFilters);
+        return violations.Count == 0 ? null : $"{face}: {string.Join("; ", violations)}.";
     }
 
     public void RemoveCards(IEnumerable<CardSlotViewModel> toRemove)
@@ -653,7 +710,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         DisplayedCards.Clear();
 
-        if (ShowOnlyCustomBacks)
+        if (ShowOnlyInvalidCards)
+        {
+            foreach (var card in Cards.Where(c => c.IsInvalid))
+            {
+                DisplayedCards.Add(card);
+            }
+        }
+        else if (ShowOnlyCustomBacks)
         {
             foreach (var card in Cards.Where(c => c.HasCustomBack))
             {
@@ -817,7 +881,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    partial void OnShowOnlyCustomBacksChanged(bool value) => RefreshDisplayedCards();
+    partial void OnShowOnlyCustomBacksChanged(bool value)
+    {
+        if (value && ShowOnlyInvalidCards) ShowOnlyInvalidCards = false;
+        RefreshDisplayedCards();
+    }
+
+    partial void OnShowOnlyInvalidCardsChanged(bool value)
+    {
+        if (value && ShowOnlyCustomBacks) ShowOnlyCustomBacks = false;
+        RefreshDisplayedCards();
+    }
 
     private void Reindex()
     {
@@ -859,6 +933,26 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasMissing));
         OnPropertyChanged(nameof(MissingMessage));
         OnPropertyChanged(nameof(MissingVisibility));
+    }
+
+    partial void OnInvalidCardCountChanged(int value)
+    {
+        // Once validation no longer finds anything to review, its command button is hidden.
+        // Leave the filtered view at the same time so the user is never left with an empty
+        // grid and no visible way to restore the normal card list.
+        if (value == 0 && ShowOnlyInvalidCards)
+        {
+            ShowOnlyInvalidCards = false;
+        }
+
+        OnPropertyChanged(nameof(HasInvalidCards));
+        OnPropertyChanged(nameof(InvalidCardsVisibility));
+    }
+
+    partial void OnHasAppliedGlobalFiltersChanged(bool value)
+    {
+        OnPropertyChanged(nameof(HasInvalidCards));
+        OnPropertyChanged(nameof(InvalidCardsVisibility));
     }
 
     partial void OnHasCardsChanged(bool value)

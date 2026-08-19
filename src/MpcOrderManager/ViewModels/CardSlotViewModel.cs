@@ -26,6 +26,8 @@ public sealed partial class CardSlotViewModel : ObservableObject
     [ObservableProperty] public partial bool IsMissingFromApi { get; set; }
     [ObservableProperty] public partial bool IsBackMissingFromApi { get; set; }
     [ObservableProperty] public partial bool IsSelected { get; set; }
+    [ObservableProperty] public partial string? FrontInvalidReason { get; set; }
+    [ObservableProperty] public partial string? BackInvalidReason { get; set; }
 
     private CancellationTokenSource? _loadCts;
 
@@ -56,6 +58,17 @@ public sealed partial class CardSlotViewModel : ObservableObject
     public Visibility FailedVisibility => ImageFailed ? Visibility.Visible : Visibility.Collapsed;
 
     public Visibility MissingVisibility => IsMissingFromApi || IsBackMissingFromApi ? Visibility.Visible : Visibility.Collapsed;
+
+    public bool IsInvalid => !string.IsNullOrWhiteSpace(FrontInvalidReason) || !string.IsNullOrWhiteSpace(BackInvalidReason);
+
+    public Visibility WarningVisibility => IsInvalid || IsMissingFromApi || IsBackMissingFromApi
+        ? Visibility.Visible : Visibility.Collapsed;
+
+    public string WarningTooltip => IsInvalid
+        ? string.Join("\n", new[] { FrontInvalidReason, BackInvalidReason }.Where(reason => !string.IsNullOrWhiteSpace(reason)))
+        : IsMissingFromApi && IsBackMissingFromApi ? "Front and per-card back are not recognised by mpcfill.com."
+        : IsMissingFromApi ? "Front is not recognised by mpcfill.com."
+        : "Per-card back is not recognised by mpcfill.com.";
 
     /// <summary>Slot numbers shown to the user are 1-based; the XML itself is 0-based.</summary>
     public string SlotLabel => $"#{SlotIndex + 1}";
@@ -172,11 +185,22 @@ public sealed partial class CardSlotViewModel : ObservableObject
 
     partial void OnImageFailedChanged(bool value) => OnPropertyChanged(nameof(FailedVisibility));
 
-    partial void OnIsMissingFromApiChanged(bool value) => OnPropertyChanged(nameof(MissingVisibility));
+    partial void OnIsMissingFromApiChanged(bool value) { OnPropertyChanged(nameof(MissingVisibility)); OnPropertyChanged(nameof(WarningVisibility)); OnPropertyChanged(nameof(WarningTooltip)); }
 
-    partial void OnIsBackMissingFromApiChanged(bool value) => OnPropertyChanged(nameof(MissingVisibility));
+    partial void OnIsBackMissingFromApiChanged(bool value) { OnPropertyChanged(nameof(MissingVisibility)); OnPropertyChanged(nameof(WarningVisibility)); OnPropertyChanged(nameof(WarningTooltip)); }
+
+    partial void OnFrontInvalidReasonChanged(string? value) => NotifyInvalidChanged();
+
+    partial void OnBackInvalidReasonChanged(string? value) => NotifyInvalidChanged();
 
     partial void OnIsSelectedChanged(bool value) => OnPropertyChanged(nameof(SelectionVisibility));
+
+    private void NotifyInvalidChanged()
+    {
+        OnPropertyChanged(nameof(IsInvalid));
+        OnPropertyChanged(nameof(WarningVisibility));
+        OnPropertyChanged(nameof(WarningTooltip));
+    }
 
     partial void OnShowingBackChanged(bool value)
     {

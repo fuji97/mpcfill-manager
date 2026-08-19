@@ -10,13 +10,16 @@ public sealed partial class TagCheckItem : ObservableObject
     [ObservableProperty] public partial bool IsChecked { get; set; }
 
     public TagCheckItem(TagOption tag)
+        : this(tag.Name)
     {
-        Tag = tag.Name;
         foreach (var child in tag.Children)
         {
             Children.Add(new TagCheckItem(child));
         }
     }
+
+    /// <summary>Creates a saved selection whose tag is not currently in the fetched catalogue.</summary>
+    public TagCheckItem(string tag) => Tag = tag;
 
     public string Tag { get; }
 

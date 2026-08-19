@@ -42,7 +42,9 @@ public sealed partial class MainWindow : Window
         }
 
         ExtendsContentIntoTitleBar = true;
-        SetTitleBar(TitleBarDragRegion);
+        // Registering the whole row lets every unclaimed part of the command area drag the
+        // window. WinUI keeps interactive child controls, such as AppBarButtons, clickable.
+        SetTitleBar(TopBar);
 
         var titleBar = AppWindow.TitleBar;
         titleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
@@ -69,6 +71,18 @@ public sealed partial class MainWindow : Window
             card.IsSelected = false;
         }
     }
+
+    private async void OnOpenFilters(object sender, RoutedEventArgs e)
+    {
+        var dialog = new SearchFiltersDialog(ViewModel) { XamlRoot = Content.XamlRoot };
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        {
+            ViewModel.ApplyGlobalFilters(dialog.Editor.BuildFilters());
+        }
+    }
+
+    private void OnToggleInvalidCards(object sender, RoutedEventArgs e) =>
+        ViewModel.ShowOnlyInvalidCards = !ViewModel.ShowOnlyInvalidCards;
 
     private async void OnOpenFiles(object sender, RoutedEventArgs e)
     {

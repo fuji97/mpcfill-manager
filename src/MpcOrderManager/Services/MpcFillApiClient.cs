@@ -14,7 +14,9 @@ public sealed record MpcCardInfo
     [JsonPropertyName("size")] public long? Size { get; init; }
     [JsonPropertyName("language")] public string? Language { get; init; }
     [JsonPropertyName("sourceName")] public string? SourceName { get; init; }
+    [JsonPropertyName("sourceId")] public int? SourceId { get; init; }
     [JsonPropertyName("searchq")] public string? SearchQ { get; init; }
+    [JsonPropertyName("tags")] public IReadOnlyList<string> Tags { get; init; } = [];
 }
 
 /// <summary>Outcome of a metadata lookup, including IDs the API did not recognise.</summary>
@@ -34,10 +36,12 @@ public sealed record TagOption(string Name, IReadOnlyList<TagOption> Children);
 /// </summary>
 public sealed record SearchFilters
 {
+    public static readonly IReadOnlyList<string> AllCardTypes = ["CARD", "CARDBACK", "TOKEN"];
     /// <summary>Matches mpcfill.com's own frontend defaults (constants.ts).</summary>
     public static readonly SearchFilters Default = new();
 
-    public string CardType { get; init; } = "CARD";
+    /// <summary>Card types accepted by the shared picker and loaded-card validation. Defaults to all.</summary>
+    public IReadOnlyList<string> AllowedCardTypes { get; init; } = AllCardTypes;
     public int MinimumDpi { get; init; } = 0;
     public int MaximumDpi { get; init; } = 1500;
     public int MaximumSize { get; init; } = 30;

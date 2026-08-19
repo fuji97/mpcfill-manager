@@ -157,6 +157,28 @@ public class OrderPackageExporterTests : IDisposable
         Assert.Equal("old package", await File.ReadAllTextAsync(sentinel));
     }
 
+    [Fact]
+    public async Task ExportIntoExistingFolder_PreservesUnrelatedFiles()
+    {
+        var custom = NewFile("alter.png", "NEW-IMAGE");
+        var destination = Path.Combine(_root, "selected-folder");
+        Directory.CreateDirectory(destination);
+        await File.WriteAllTextAsync(Path.Combine(destination, "keep.txt"), "not part of package");
+        await File.WriteAllTextAsync(Path.Combine(destination, OrderPackageExporter.OrderFileName), "old order");
+        var oldCards = Directory.CreateDirectory(Path.Combine(destination, OrderPackageExporter.CardsFolderName));
+        await File.WriteAllTextAsync(Path.Combine(oldCards.FullName, "old.png"), "old image");
+
+        var order = new MpcOrder();
+        order.Slots.Add(Slot("DRIVE", "New Card.png", custom));
+
+        await new OrderPackageExporter().ExportAsync(order, destination);
+
+        Assert.Equal("not part of package", await File.ReadAllTextAsync(Path.Combine(destination, "keep.txt")));
+        Assert.True(File.Exists(Path.Combine(destination, OrderPackageExporter.CardsFolderName, "New Card.png")));
+        Assert.False(File.Exists(Path.Combine(destination, OrderPackageExporter.CardsFolderName, "old.png")));
+        Assert.Empty(Directory.GetDirectories(destination, ".mpc-package.*"));
+    }
+
     /// <summary>
     /// Custom images survive a save/load cycle only as far as the tool needs: the reloaded
     /// entry keeps the file name as its id. We assert the XML shape rather than a round-tripped
