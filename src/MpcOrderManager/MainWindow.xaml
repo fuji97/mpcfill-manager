@@ -76,6 +76,9 @@
                 <AppBarButton Icon="Download" Label="Export package…" Click="OnExportPackage"
                               IsEnabled="{x:Bind ViewModel.CanExport, Mode=OneWay}"
                               ToolTipService.ToolTip="Write order.xml plus a cards/ folder of images, ready for the desktop tool" />
+                <AppBarButton Icon="Play" Label="Autofill…" Click="OnAutofill"
+                              IsEnabled="{x:Bind ViewModel.CanExport, Mode=OneWay}"
+                              ToolTipService.ToolTip="Open a printing-site project and populate it in an external browser" />
                 <AppBarSeparator />
                 <AppBarButton Icon="Folder" Label="Open project…" Click="OnOpenProject"
                               IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"

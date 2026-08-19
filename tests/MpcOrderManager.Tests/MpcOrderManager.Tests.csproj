@@ -16,6 +16,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../../src/MpcOrderManager.Core/MpcOrderManager.Core.csproj" />
+    <ProjectReference Include="../../src/MpcOrderManager.Autofill/MpcOrderManager.Autofill.csproj" />
   </ItemGroup>
 
 </Project>

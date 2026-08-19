@@ -644,7 +644,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         ThrowIfGlobalCardbackMissing();
         var order = BuildCurrentOrder();
-        OrderXmlSerializer.Save(order, path);
+        OrderXmlSerializer.Save(order, path, useCustomCardbackPlaceholderId: true);
         Status = $"Exported {order.Quantity} cards (bracket {BracketCalculator.ForQuantity(order.Quantity)}) to {Path.GetFileName(path)}.";
     }
 

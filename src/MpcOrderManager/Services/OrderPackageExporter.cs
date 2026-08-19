@@ -64,8 +64,12 @@ public sealed class OrderPackageExporter
                 progress?.Report(new Progress(i, plan.Items.Count, item.FileName));
                 File.Copy(item.SourcePath, Path.Combine(cards, item.FileName));
             }
-            OrderXmlSerializer.Save(order, Path.Combine(staging, OrderFileName), plan);
-            ValidatePackage(staging, plan);
+            OrderXmlSerializer.Save(
+                order,
+                Path.Combine(staging, OrderFileName),
+                plan,
+                useCustomCardbackPlaceholderId: true);
+            ValidatePackage(staging, plan, order);
             if (stageInsideDestination)
                 ReplacePackageContents(staging, destination);
             else
@@ -104,9 +108,21 @@ public sealed class OrderPackageExporter
         if (missing.Count > 0) throw new CustomImagePreflightException(missing);
     }
 
-    private static void ValidatePackage(string directory, CustomImageExportPlan plan)
+    private static void ValidatePackage(string directory, CustomImageExportPlan plan, MpcOrder expectedOrder)
     {
         var doc = System.Xml.Linq.XDocument.Load(Path.Combine(directory, OrderFileName));
+
+        // Parse applies the format's slot invariants: fronts must cover every zero-based slot
+        // exactly once and the declared quantity must match. Do this before replacing an existing
+        // destination so a partial/malformed order can never be published as a successful package.
+        var parsed = OrderXmlSerializer.Parse(doc, OrderFileName);
+        if (parsed.Quantity != expectedOrder.Quantity)
+            throw new InvalidDataException("Package XML does not contain the complete order slot set.");
+
+        var exportedCardback = doc.Root?.Element("cardback")?.Value;
+        if (!string.Equals(exportedCardback, expectedOrder.CardbackId, StringComparison.Ordinal))
+            throw new InvalidDataException("Package XML does not contain the global cardback Drive id.");
+
         var ids = doc.Descendants("card").Where(c => c.Element("sourceType")?.Value == OrderXmlSerializer.LocalFileSourceType)
             .Select(c => c.Element("id")?.Value).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.OrdinalIgnoreCase);
         foreach (var id in ids)
