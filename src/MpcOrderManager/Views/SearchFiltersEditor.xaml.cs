@@ -20,6 +20,7 @@ public sealed partial class SearchFiltersEditor : UserControl
 
     private readonly MainViewModel _viewModel;
     private readonly SearchFilters _initialFilters;
+    private bool _tagsInitialized;
 
     public SearchFiltersEditor(MainViewModel viewModel, SearchFilters? filters = null)
     {
@@ -48,8 +49,14 @@ public sealed partial class SearchFiltersEditor : UserControl
             MaximumDpi = (int)DpiRangeSelector.RangeEnd,
             MaximumSize = (int)(double.IsNaN(MaxSizeBox.Value) ? 30 : MaxSizeBox.Value),
             Languages = string.IsNullOrEmpty(language) ? [] : [language],
-            IncludesTags = Flatten(IncludeTagItems).Where(t => t.IsChecked).Select(t => t.Tag).ToList(),
-            ExcludesTags = Flatten(ExcludeTagItems).Where(t => t.IsChecked).Select(t => t.Tag).ToList(),
+            // Loading the remote catalogue is asynchronous. Applying/closing before it finishes
+            // must retain the persisted selections instead of replacing them with empty lists.
+            IncludesTags = _tagsInitialized
+                ? Flatten(IncludeTagItems).Where(t => t.IsChecked).Select(t => t.Tag).ToList()
+                : _initialFilters.IncludesTags,
+            ExcludesTags = _tagsInitialized
+                ? Flatten(ExcludeTagItems).Where(t => t.IsChecked).Select(t => t.Tag).ToList()
+                : _initialFilters.ExcludesTags,
             FuzzySearch = FuzzySearchBox.IsChecked == true,
             // If the source catalogue could not load, retain the saved selection rather than
             // replacing it with "all sources" when this dialog is applied.
@@ -100,39 +107,28 @@ public sealed partial class SearchFiltersEditor : UserControl
         // or no longer returns a tag that was selected in a previous session.
         PopulateTags(IncludeTagItems, IncludeTagsTree, tags, _initialFilters.IncludesTags, UpdateIncludeTags);
         PopulateTags(ExcludeTagItems, ExcludeTagsTree, tags, _initialFilters.ExcludesTags, UpdateExcludeTags);
+        _tagsInitialized = true;
         UpdateIncludeTags(); UpdateExcludeTags();
     }
 
     private static void PopulateTags(ObservableCollection<TagCheckItem> items, TreeView tree, IReadOnlyList<TagOption> tags, IReadOnlyList<string> selected, Action changed)
     {
-        var selectedSet = selected.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var catalogueTags = FlattenTags(tags).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var tag in tags)
+        foreach (var tag in TagSelectionTree.Build(tags, selected))
         {
-            var item = CreateTagItem(tag, selectedSet, changed); items.Add(item);
-            var node = CreateNode(item); tree.RootNodes.Add(node);
-        }
-
-        foreach (var tag in selected.Where(tag => !catalogueTags.Contains(tag)))
-        {
-            var item = new TagCheckItem(tag) { IsChecked = true };
-            item.PropertyChanged += (_, _) => changed();
-            items.Add(item);
+            var item = CreateTagItem(tag, changed); items.Add(item);
             var node = CreateNode(item); tree.RootNodes.Add(node);
         }
     }
 
-    private static TagCheckItem CreateTagItem(TagOption tag, HashSet<string> selected, Action changed)
+    private static TagCheckItem CreateTagItem(TagSelectionNode tag, Action changed)
     {
-        var item = new TagCheckItem(tag) { IsChecked = selected.Contains(tag.Name) };
+        var item = new TagCheckItem(tag.Name) { IsChecked = tag.IsSelected };
         item.PropertyChanged += (_, _) => changed();
-        foreach (var child in item.Children) Subscribe(child, changed);
+        foreach (var child in tag.Children) item.Children.Add(CreateTagItem(child, changed));
         return item;
     }
-    private static void Subscribe(TagCheckItem item, Action changed) { item.PropertyChanged += (_, _) => changed(); foreach (var child in item.Children) Subscribe(child, changed); }
     private static TreeViewNode CreateNode(TagCheckItem item) { var node = new TreeViewNode { Content = item }; foreach (var child in item.Children) node.Children.Add(CreateNode(child)); return node; }
     private static IEnumerable<TagCheckItem> Flatten(IEnumerable<TagCheckItem> items) => items.SelectMany(item => new[] { item }.Concat(Flatten(item.Children)));
-    private static IEnumerable<string> FlattenTags(IEnumerable<TagOption> tags) => tags.SelectMany(tag => new[] { tag.Name }.Concat(FlattenTags(tag.Children)));
     private void OnRemoveIncludeTagClicked(object sender, RoutedEventArgs e) => RemoveTag(IncludeTagItems, IncludeTagsTree, sender);
     private void OnRemoveExcludeTagClicked(object sender, RoutedEventArgs e) => RemoveTag(ExcludeTagItems, ExcludeTagsTree, sender);
     private static void RemoveTag(IEnumerable<TagCheckItem> items, TreeView tree, object sender)

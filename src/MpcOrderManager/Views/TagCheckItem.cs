@@ -1,6 +1,5 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
-using MpcOrderManager.Services;
 
 namespace MpcOrderManager.Views;
 
@@ -9,16 +8,7 @@ public sealed partial class TagCheckItem : ObservableObject
 {
     [ObservableProperty] public partial bool IsChecked { get; set; }
 
-    public TagCheckItem(TagOption tag)
-        : this(tag.Name)
-    {
-        foreach (var child in tag.Children)
-        {
-            Children.Add(new TagCheckItem(child));
-        }
-    }
-
-    /// <summary>Creates a saved selection whose tag is not currently in the fetched catalogue.</summary>
+    /// <summary>Creates one row; the reconciled hierarchy is assembled by <c>SearchFiltersEditor</c>.</summary>
     public TagCheckItem(string tag) => Tag = tag;
 
     public string Tag { get; }

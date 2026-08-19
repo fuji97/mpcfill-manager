@@ -174,10 +174,19 @@ in `docs/mpcfill-api-research.md`; omitting `filters` (or passing `null`) falls 
 0–1500, 30 MB cap, no language/tag restriction) — this is what keeps `CropCalibrationDialog`'s
 existing no-filters call compiling and behaving unchanged.
 
-`MainViewModel.CurrentSearchFilters` persists the last filters used **for the app session only**
-(reset on restart, never written to disk) so reopening `ImageSearchDialog` mid-session restores
-them; `ImageSearchDialog.SeedFiltersFromViewModel()` reads it on construction and
-`BuildFiltersFromControls()` writes back to it on every search.
+`MainViewModel.CurrentSearchFilters` is the canonical **global** filter profile. Applying the
+global Filters dialog writes it to `%LocalAppData%/MpcOrderManager/search-filters.json`, and a new
+app session loads that profile before any search/import UI opens. Include/exclude selections must
+be restored recursively: a saved nested tag is checked at its actual depth in the tree, not only
+when it happens to be a root tag. Saved tags missing from the current remote catalogue remain
+visible as checked root entries so the user can still remove them.
+
+`ImageSearchDialog` receives a fresh copy of the current global profile whenever an update-card
+popup opens. Its editor is deliberately local to that one popup: changing it can refine that
+search, but must never mutate or persist back into `MainViewModel.CurrentSearchFilters`. Opening a
+later update-card popup starts from the global profile again. Because sources/tags load
+asynchronously, building filters before the catalogue finishes loading must retain the copied
+global selections rather than replacing them with empty lists.
 
 Sources and tags are populated from `MpcFillApiClient.GetSourcesAsync`/`GetTagsAsync`, both cached
 for the client's lifetime the same way the old private source-only cache worked — `SourceInfoDto`
