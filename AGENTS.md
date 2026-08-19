@@ -83,6 +83,15 @@ the same safety property extended to the one case it can't otherwise preserve.
 two orders whose custom backs happen to share a placeholder id are never collapsed into "the same
 option."
 
+### The two top bars
+
+Use **Window Command Title Bar** for `MainWindow.xaml`'s `TopBar` (row 0): it combines the app
+identity, primary commands, draggable title-bar space, and native caption-button inset. Use
+**Order Workspace Control Bar** for the unnamed row-1 strip directly below it: it contains
+order-wide print settings, catalogue/card-view controls, quick search, summary, and validation
+status. These names intentionally distinguish window chrome from controls that operate on the
+currently open order.
+
 ### The grid never binds directly to `Cards`
 
 `MainWindow.xaml`'s `GridView` binds to `MainViewModel.DisplayedCards`, a second

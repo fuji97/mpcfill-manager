@@ -31,6 +31,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool HasCards { get; set; }
     [ObservableProperty] public partial bool ShowOnlyCustomBacks { get; set; }
     [ObservableProperty] public partial bool ShowOnlyInvalidCards { get; set; }
+    [ObservableProperty] public partial string QuickSearchText { get; set; } = string.Empty;
     [ObservableProperty] public partial bool HasAppliedGlobalFilters { get; set; }
     [ObservableProperty] public partial int InvalidCardCount { get; set; }
 
@@ -718,36 +719,39 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Rebuilds <see cref="DisplayedCards"/> from <see cref="Cards"/>. When the custom-backs
-    /// filter is on, every card is forced to show its back face so the grid actually renders
-    /// the override image rather than the front.
+    /// Rebuilds <see cref="DisplayedCards"/> from <see cref="Cards"/>. The quick-search text
+    /// narrows the active card-view filter without changing its mode. When the custom-backs
+    /// filter is on, matching cards are forced to show their back face so the grid actually
+    /// renders the override image rather than the front.
     /// </summary>
     private void RefreshDisplayedCards()
     {
         DisplayedCards.Clear();
 
+        IEnumerable<CardSlotViewModel> visibleCards;
         if (ShowOnlyInvalidCards)
         {
-            foreach (var card in Cards.Where(c => c.IsInvalid))
-            {
-                DisplayedCards.Add(card);
-            }
+            visibleCards = Cards.Where(card => card.IsInvalid);
         }
         else if (ShowOnlyCustomBacks)
         {
-            foreach (var card in Cards.Where(c => c.HasCustomBack))
-            {
-                card.ShowingBack = true;
-                DisplayedCards.Add(card);
-            }
+            visibleCards = Cards.Where(card => card.HasCustomBack);
         }
         else
         {
-            foreach (var card in Cards)
+            visibleCards = Cards;
+        }
+
+        var searchText = QuickSearchText.Trim();
+        foreach (var card in visibleCards)
+        {
+            if (!MatchesQuickSearch(card, searchText))
             {
-                card.ShowingBack = false;
-                DisplayedCards.Add(card);
+                continue;
             }
+
+            card.ShowingBack = ShowOnlyCustomBacks;
+            DisplayedCards.Add(card);
         }
 
         RebuildGroups();
@@ -907,6 +911,28 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (value && ShowOnlyCustomBacks) ShowOnlyCustomBacks = false;
         RefreshDisplayedCards();
+    }
+
+    partial void OnQuickSearchTextChanged(string value) => RefreshDisplayedCards();
+
+    private static bool MatchesQuickSearch(CardSlotViewModel card, string searchText)
+    {
+        if (string.IsNullOrWhiteSpace(searchText))
+        {
+            return true;
+        }
+
+        var comparison = StringComparison.OrdinalIgnoreCase;
+        return Contains(card.DisplayName) ||
+               Contains(card.SourceFile) ||
+               Contains(card.Slot.FrontId) ||
+               Contains(card.Slot.FrontName) ||
+               Contains(card.Slot.FrontQuery) ||
+               Contains(card.Slot.BackId) ||
+               Contains(card.Slot.BackName) ||
+               Contains(card.Slot.BackQuery);
+
+        bool Contains(string? value) => value?.Contains(searchText, comparison) == true;
     }
 
     private void Reindex()

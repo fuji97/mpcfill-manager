@@ -177,7 +177,7 @@ public class OrderXmlSerializerTests
         var cardback = OrderXmlSerializer.Build(order).Root!.Element("cardback")!;
 
         Assert.False(cardback.HasElements);
-        Assert.Equal("Placeholder Back.png", cardback.Value);
+        Assert.Equal("Placeholder Back (BACKDRIVE).png", cardback.Value);
     }
 
     /// <summary>
@@ -239,7 +239,7 @@ public class OrderXmlSerializerTests
 
         var reloaded = OrderXmlSerializer.Parse(OrderXmlSerializer.Build(order), "test");
 
-        Assert.Equal("Placeholder Back.png", reloaded.CardbackId);
+        Assert.Equal("Placeholder Back (BACKDRIVE).png", reloaded.CardbackId);
         Assert.Null(reloaded.CustomCardbackImagePath);
         Assert.False(reloaded.HasCustomCardback);
     }
