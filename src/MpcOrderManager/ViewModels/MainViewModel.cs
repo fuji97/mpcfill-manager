@@ -157,6 +157,22 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public Task<IReadOnlyList<TagOption>> GetTagsAsync(CancellationToken cancellationToken = default) =>
         _api.GetTagsAsync(cancellationToken);
 
+    /// <summary>
+    /// Starts the filter-catalogue requests during app startup. Failures are intentionally
+    /// non-fatal: a dialog can retry through the normal getters when it is opened later.
+    /// </summary>
+    public async Task PreloadFilterCatalogAsync()
+    {
+        try
+        {
+            await Task.WhenAll(_api.GetSourcesAsync(), _api.GetTagsAsync()).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // Startup must remain usable when mpcfill.com is offline or slow.
+        }
+    }
+
     public List<string> LoadedFiles { get; } = [];
 
     /// <summary>

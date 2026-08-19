@@ -296,7 +296,6 @@ public sealed class MpcFillApiClient(HttpClient? httpClient = null) : IDisposabl
                 return cachedAfterWait;
             }
 
-            IReadOnlyList<TagOption> tags;
             try
             {
                 var response = await _http
@@ -309,19 +308,21 @@ public sealed class MpcFillApiClient(HttpClient? httpClient = null) : IDisposabl
                     .ReadFromJsonAsync<TagsResponseDto>(cancellationToken)
                     .ConfigureAwait(false);
 
-                tags = payload?.Tags?
+                var tags = payload?.Tags?
                     .Where(tag => string.IsNullOrWhiteSpace(tag.Name) is false)
                     .Select(TagOptionFromDto)
                     .ToList()
                     ?? [];
+
+                _tagsCache = tags;
+                return tags;
             }
             catch (Exception) when (cancellationToken.IsCancellationRequested is false)
             {
-                tags = [];
+                // Do not cache a transient startup failure. Opening a filter dialog later should
+                // get another chance to populate the catalogue after connectivity recovers.
+                return [];
             }
-
-            _tagsCache = tags;
-            return tags;
         }
         finally
         {

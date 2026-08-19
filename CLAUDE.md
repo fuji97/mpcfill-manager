@@ -181,6 +181,11 @@ be restored recursively: a saved nested tag is checked at its actual depth in th
 when it happens to be a root tag. Saved tags missing from the current remote catalogue remain
 visible as checked root entries so the user can still remove them.
 
+Tag trees use native `TreeView SelectionMode="Multiple"` checkboxes and synchronize
+`SelectionChanged` through the node's `TagCheckItem`. Do not replace them with checkboxes in an
+item template: native TreeView selection supplies parent/child propagation and indeterminate
+ancestor state, while custom two-way checkbox bindings have repeatedly lost that state at runtime.
+
 `ImageSearchDialog` receives a fresh copy of the current global profile whenever an update-card
 popup opens. Its editor is deliberately local to that one popup: changing it can refine that
 search, but must never mutate or persist back into `MainViewModel.CurrentSearchFilters`. Opening a
@@ -195,6 +200,12 @@ Sources flyout has display names to show. **`/2/tags/` is unverified** against a
 (not covered by `docs/mpcfill-api-research.md`, unlike the other four endpoints); `GetTagsAsync`
 treats any fetch/parse failure as "no tags," not an error, so a wrong response shape degrades the
 tag pickers to empty rather than breaking the rest of the dialog.
+
+`MainWindow` starts `MainViewModel.PreloadFilterCatalogAsync` immediately after constructing the
+view model. It warms sources and tags concurrently without blocking window startup; filter editors
+also load both concurrently and share the same cached/in-flight client requests. A failed tag
+warm-up must not cache an empty result, so opening a dialog later can retry after connectivity
+recovers.
 
 The DPI range control is `CommunityToolkit.WinUI.Controls.RangeSelector` (package
 `CommunityToolkit.WinUI.Controls.RangeSelector`, xmlns `using:CommunityToolkit.WinUI.Controls`) —
