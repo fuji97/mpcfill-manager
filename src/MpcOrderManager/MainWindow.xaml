@@ -134,7 +134,17 @@
                             IsEnabled="{x:Bind ViewModel.HasCards, Mode=OneWay}" VerticalAlignment="Center" />
                 </StackPanel>
 
-                <TextBlock Grid.Column="2" VerticalAlignment="Center" FontWeight="SemiBold"
+                <AutoSuggestBox Grid.Column="2"
+                                Width="240"
+                                HorizontalAlignment="Left"
+                                VerticalAlignment="Center"
+                                QueryIcon="Find"
+                                PlaceholderText="Search cards"
+                                AutomationProperties.Name="Quick search cards"
+                                ToolTipService.ToolTip="Filter cards by name, search query, Drive ID, or source group"
+                                Text="{x:Bind ViewModel.QuickSearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+
+                <TextBlock Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" FontWeight="SemiBold"
                            Text="{x:Bind ViewModel.SummaryText, Mode=OneWay}" />
 
                 <!-- Problems deliberately live at the end of the command row, away from setup controls. -->

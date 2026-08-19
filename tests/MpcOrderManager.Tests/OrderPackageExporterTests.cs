@@ -212,7 +212,7 @@ public class OrderPackageExporterTests : IDisposable
         var cardback = OrderXmlSerializer.Build(order).Root!.Element("cardback")!;
 
         Assert.Null(cardback.Element("id"));
-        Assert.Equal("Placeholder Back.png", cardback.Value);
+        Assert.Equal("Placeholder Back (BACKDRIVE).png", cardback.Value);
     }
 
     /// <summary>Export must copy the order's custom back into cards/ alongside slot fronts.</summary>
@@ -233,16 +233,16 @@ public class OrderPackageExporterTests : IDisposable
         Assert.True(File.Exists(
             Path.Combine(destination, OrderPackageExporter.CardsFolderName, "Front Card.png")));
         Assert.True(File.Exists(
-            Path.Combine(destination, OrderPackageExporter.CardsFolderName, "Back Card.png")));
+            Path.Combine(destination, OrderPackageExporter.CardsFolderName, "Back Card (BACKDRIVE).png")));
 
         var doc = XDocument.Load(Path.Combine(destination, OrderPackageExporter.OrderFileName));
-        Assert.Equal("BACKDRIVE", doc.Root!.Element("cardback")!.Value);
+        Assert.Equal("Back Card (BACKDRIVE).png", doc.Root!.Element("cardback")!.Value);
     }
 
     /// <summary>
     /// A front and the packaged custom-cardback image that sanitize to the same file name must
-    /// not collide. The exported global cardback remains the placeholder Drive id, while both
-    /// local image files still land intact in cards/ under distinct names.
+    /// not collide. The exported global cardback must name its disambiguated local file, while
+    /// both local image files still land intact in cards/ under distinct names.
     /// </summary>
     [Fact]
     public async Task CustomCardbackNameCollisionWithFrontIsDisambiguated()
@@ -269,9 +269,10 @@ public class OrderPackageExporterTests : IDisposable
         var frontId = doc.Root!.Element("fronts")!.Element("card")!.Element("id")!.Value;
         var backId = doc.Root.Element("cardback")!.Value;
         Assert.NotEqual(frontId, backId);
-        Assert.Equal("BACKDRIVE", backId);
+        Assert.Equal("Same Name (BACKDRIVE).png", backId);
         Assert.True(File.Exists(Path.Combine(cardsDir, frontId)));
-        Assert.Contains(files, file => File.ReadAllText(file) == "BACK-CONTENT");
+        Assert.True(File.Exists(Path.Combine(cardsDir, backId)));
+        Assert.Equal("BACK-CONTENT", File.ReadAllText(Path.Combine(cardsDir, backId)));
     }
 
     [Fact]
@@ -285,7 +286,7 @@ public class OrderPackageExporterTests : IDisposable
         var result = await new OrderPackageExporter().ExportAsync(order, destination);
 
         Assert.Equal(1, result.CustomImages);
-        var copied = Path.Combine(destination, OrderPackageExporter.CardsFolderName, "My Back.png");
+        var copied = Path.Combine(destination, OrderPackageExporter.CardsFolderName, "My Back (BACKDRIVE).png");
         Assert.True(File.Exists(copied));
         Assert.Equal("BACK-CONTENT", File.ReadAllText(copied));
     }
