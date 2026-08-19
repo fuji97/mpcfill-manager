@@ -149,7 +149,7 @@ public class MpcFillApiClientTests
 
         var filters = new SearchFilters
         {
-            CardType = "TOKEN",
+            AllowedCardTypes = ["TOKEN"],
             MinimumDpi = 300,
             MaximumDpi = 600,
             MaximumSize = 10,
@@ -206,6 +206,25 @@ public class MpcFillApiClientTests
         Assert.Equal(2, sources.Count);
         Assert.Contains(sources, s => s.Pk == 1 && s.Name == "A" && s.SourceType == "Google Drive");
         Assert.Contains(sources, s => s.Pk == 2 && s.Name == "B" && s.SourceType == "Google Drive");
+    }
+
+    [Fact]
+    public async Task LookupAsync_DeserializesSourceIdAndTags()
+    {
+        var handler = new FakeHandler { Respond = req => Json(new
+        {
+            results = new Dictionary<string, object>
+            {
+                ["id"] = new { identifier = "id", sourceId = 17, tags = new[] { "Borderless", "Modern" } },
+            },
+        }) };
+        using var client = MakeClient(handler);
+
+        var result = await client.LookupAsync(["id"]);
+
+        var info = result.Found["id"];
+        Assert.Equal(17, info.SourceId);
+        Assert.Equal(["Borderless", "Modern"], info.Tags);
     }
 
     [Fact]

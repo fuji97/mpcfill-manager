@@ -1,7 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Linq;
 using CommunityToolkit.Mvvm.ComponentModel;
-using CommunityToolkit.WinUI.Controls;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -33,34 +32,18 @@ public sealed partial class ImageSearchDialog : ContentDialog
     private const double CellWidth = 204;
     private const double CellHeight = 282;
     private const int MinColumns = 3;
-    private const int MinRows = 2;
+    private const int MinRows = 1;
     private const double MaximumDialogHeight = 1400;
-
-    // Curated static list — mpcfill.com doesn't expose a /2/languages/ endpoint documented in
-    // docs/mpcfill-api-research.md, so this mirrors the language set MPC itself prints in,
-    // matching mpc-autofill's frontend/src/common/constants.ts CardLanguages. "All" (empty
-    // string) means no language filter, matching FilterSettings.languages = [].
-    private static readonly (string Label, string Code)[] LanguageOptions =
-    [
-        ("All languages", ""),
-        ("English", "EN"),
-        ("German", "DE"),
-        ("French", "FR"),
-        ("Italian", "IT"),
-        ("Spanish", "ES"),
-        ("Portuguese", "PT"),
-        ("Japanese", "JP"),
-        ("Korean", "KO"),
-        ("Chinese (Simplified)", "CS"),
-        ("Chinese (Traditional)", "CT"),
-        ("Russian", "RU"),
-    ];
 
     private readonly MainViewModel _viewModel;
     private readonly ImageCache _cache;
     private readonly nint _hwnd;
 
     private readonly PagedImagePickerController _pager;
+    private readonly SearchFiltersEditor FilterEditor;
+    // These filters are a short-lived refinement for this replacement-art search. They must not
+    // change CurrentSearchFilters, which governs global validation and batch imports.
+    private SearchFilters _localSearchFilters;
 
     private readonly Notifier _state = new();
 
@@ -71,6 +54,9 @@ public sealed partial class ImageSearchDialog : ContentDialog
         _viewModel = viewModel;
         _cache = viewModel.ImageCache;
         _hwnd = hwnd;
+        // Begin each card-picker session with the persisted global filters, then keep any
+        // refinements made here private to this dialog instance.
+        _localSearchFilters = viewModel.CurrentSearchFilters;
 
         _state.StatusText = "Search for a card to see alternate art.";
         _state.PageLabel = "Page 0 of 0";
@@ -93,12 +79,8 @@ public sealed partial class ImageSearchDialog : ContentDialog
         QueryBox.Text = seedQuery ?? string.Empty;
         PendingCustomImagePath = initialLocalFilePath;
 
-        foreach (var (label, _) in LanguageOptions)
-        {
-            LanguageBox.Items.Add(new ComboBoxItem { Content = label });
-        }
-
-        SeedFiltersFromViewModel();
+        FilterEditor = new SearchFiltersEditor(viewModel, _localSearchFilters);
+        FilterHost.Content = FilterEditor;
 
         if (PendingCustomImagePath is not null)
         {
@@ -108,14 +90,12 @@ public sealed partial class ImageSearchDialog : ContentDialog
         Loaded += (_, _) =>
         {
             SizeGridAreaToWindow();
+            DispatcherQueue.TryEnqueue(SizeGridAreaToWindow);
 
             if (XamlRoot is not null)
             {
                 XamlRoot.Changed += OnXamlRootChanged;
             }
-
-            _ = LoadSourceItemsAsync();
-            _ = LoadTagItemsAsync();
 
             if (!string.IsNullOrWhiteSpace(QueryBox.Text))
             {
@@ -218,45 +198,23 @@ public sealed partial class ImageSearchDialog : ContentDialog
         }
     }
 
-    /// <summary>Restores the last filters used this session (see <see cref="MainViewModel.CurrentSearchFilters"/>).</summary>
-    private void SeedFiltersFromViewModel()
-    {
-        var filters = _viewModel.CurrentSearchFilters;
-
-        CardTypeBox.SelectedIndex = filters.CardType switch
-        {
-            "CARDBACK" => 1,
-            "TOKEN" => 2,
-            _ => 0,
-        };
-
-        DpiRangeSelector.RangeStart = filters.MinimumDpi;
-        DpiRangeSelector.RangeEnd = filters.MaximumDpi;
-        UpdateDpiRangeLabel();
-
-        MaxSizeBox.Value = filters.MaximumSize;
-        FuzzySearchBox.IsChecked = filters.FuzzySearch;
-
-        var language = filters.Languages.Count > 0 ? filters.Languages[0] : "";
-        var languageIndex = Array.FindIndex(LanguageOptions, o => o.Code == language);
-        LanguageBox.SelectedIndex = languageIndex >= 0 ? languageIndex : 0;
-    }
-
-    private void UpdateDpiRangeLabel() =>
-        _state.DpiRangeLabel = $"DPI range ({(int)DpiRangeSelector.RangeStart}–{(int)DpiRangeSelector.RangeEnd})";
-
-    private void OnDpiRangeChanged(object sender, RangeChangedEventArgs e) => UpdateDpiRangeLabel();
-
     // XamlRoot.Changed fires for the app window's actual resize, not for our own dialog-content
     // layout changes — this is what makes page size track "if the popup is constrained by the
     // system" without re-triggering itself off the page repopulating PageTiles.
     private void OnXamlRootChanged(XamlRoot sender, XamlRootChangedEventArgs args) => SizeGridAreaToWindow();
 
+    private void OnFiltersExpanding(Expander sender, ExpanderExpandingEventArgs args) =>
+        DispatcherQueue.TryEnqueue(SizeGridAreaToWindow);
+
+    private void OnFiltersCollapsed(Expander sender, ExpanderCollapsedEventArgs args) =>
+        DispatcherQueue.TryEnqueue(SizeGridAreaToWindow);
+
     /// <summary>
     /// Sizes GridArea (and derives _pageSize from it) from the available window size alone —
     /// never from GridArea's own content, which would create a resize/reload feedback loop every
-    /// time a page turn repopulates PageTiles. Falls back to a minimum 3x2 grid when the window
-    /// is very small (e.g. a constrained/low-res display), rather than overflowing it.
+    /// time a page turn repopulates PageTiles. The actual height of the query controls, optional
+    /// local-filter expander, and pagination is reserved first, so neither Next nor the dialog
+    /// actions can be pushed out of the picker on a short display.
     /// </summary>
     private void SizeGridAreaToWindow()
     {
@@ -269,13 +227,20 @@ public sealed partial class ImageSearchDialog : ContentDialog
         var dialogWidth = Math.Max(MinColumns * CellWidth + 64, Math.Min(1600, available.Width * 0.9));
         // Leave the picker close to the available window height. The previous 85% cap left the
         // result grid just short of its last row, producing an otherwise-useless tiny scrollbar.
-        var dialogHeight = Math.Max(MinRows * CellHeight + 160, Math.Min(MaximumDialogHeight, available.Height * 0.95));
+        var dialogHeight = Math.Min(MaximumDialogHeight, available.Height * 0.95);
 
         Resources["ContentDialogMaxWidth"] = dialogWidth;
         Resources["ContentDialogMaxHeight"] = dialogHeight;
 
         var gridWidth = dialogWidth - 64;
-        var gridHeight = dialogHeight - 160;
+        // The final 112px allows for ContentDialog's title, action buttons, and template chrome.
+        // ActualHeight is zero only during the first layout pass; conservative fallbacks preserve
+        // a usable first paint before the queued second pass above refines it.
+        var reservedHeight = Math.Max(40, SearchHeader.ActualHeight)
+            + Math.Max(36, FilterExpander.ActualHeight)
+            + Math.Max(32, PaginationPanel.ActualHeight)
+            + 112;
+        var gridHeight = Math.Max(CellHeight, dialogHeight - reservedHeight);
 
         var columns = Math.Max(MinColumns, (int)(gridWidth / CellWidth));
         var rows = Math.Max(MinRows, (int)(gridHeight / CellHeight));
@@ -293,213 +258,6 @@ public sealed partial class ImageSearchDialog : ContentDialog
 
     public ObservableCollection<PickerTile> PageTiles { get; } = [];
 
-    /// <summary>Backs the Sources flyout checklist; populated once from <see cref="LoadSourceItemsAsync"/>.</summary>
-    public ObservableCollection<SourceCheckItem> SourceItems { get; } = [];
-
-    private async Task LoadSourceItemsAsync()
-    {
-        IReadOnlyList<SourceOption> sources;
-        try
-        {
-            sources = await _viewModel.GetSourcesAsync().ConfigureAwait(true);
-        }
-        catch (Exception)
-        {
-            // Source picker is a convenience filter, not required for a search to work — if the
-            // fetch fails, leave the flyout empty (search still runs against every source, same
-            // as ActiveSourcePks = null).
-            return;
-        }
-
-        var activePks = _viewModel.CurrentSearchFilters.ActiveSourcePks;
-
-        SourceItems.Clear();
-        foreach (var source in sources)
-        {
-            var item = new SourceCheckItem(source.Pk, source.Name)
-            {
-                IsChecked = activePks is null || activePks.Contains(source.Pk),
-            };
-            item.PropertyChanged += (_, _) => UpdateSourcesSummary();
-            SourceItems.Add(item);
-        }
-
-        UpdateSourcesSummary();
-    }
-
-    private void UpdateSourcesSummary()
-    {
-        if (SourceItems.Count == 0)
-        {
-            _state.SourcesSummary = "All sources";
-            return;
-        }
-
-        var checkedCount = SourceItems.Count(s => s.IsChecked);
-        _state.SourcesSummary = checkedCount == SourceItems.Count
-            ? "All sources"
-            : $"{checkedCount} of {SourceItems.Count} sources";
-    }
-
-    private void OnSourcesButtonClicked(object sender, RoutedEventArgs e)
-    {
-        // Flyout opens declaratively via Button.Flyout in XAML; this only needs to exist so the
-        // Click event has a handler (Button requires one even when Flyout does all the work).
-    }
-
-    private void OnSelectAllSourcesClicked(object sender, RoutedEventArgs e)
-    {
-        foreach (var item in SourceItems)
-        {
-            item.IsChecked = true;
-        }
-
-        UpdateSourcesSummary();
-    }
-
-    private void OnSelectNoSourcesClicked(object sender, RoutedEventArgs e)
-    {
-        foreach (var item in SourceItems)
-        {
-            item.IsChecked = false;
-        }
-
-        UpdateSourcesSummary();
-    }
-
-    /// <summary>Backs the include/exclude tag flyout checklists; populated once from <see cref="LoadTagItemsAsync"/>.</summary>
-    public ObservableCollection<TagCheckItem> IncludeTagItems { get; } = [];
-
-    public ObservableCollection<TagCheckItem> ExcludeTagItems { get; } = [];
-
-    private async Task LoadTagItemsAsync()
-    {
-        IReadOnlyList<TagOption> tags;
-        try
-        {
-            tags = await _viewModel.GetTagsAsync().ConfigureAwait(true);
-        }
-        catch (Exception)
-        {
-            // Tag pickers are a convenience filter, so a fetch failure leaves both flyouts empty
-            // rather than breaking the rest of the dialog.
-            return;
-        }
-
-        var filters = _viewModel.CurrentSearchFilters;
-        PopulateTagItems(IncludeTagItems, tags, filters.IncludesTags, UpdateIncludeTagsSummary);
-        PopulateTagItems(ExcludeTagItems, tags, filters.ExcludesTags, UpdateExcludeTagsSummary);
-        PopulateTagTree(IncludeTagsTree, IncludeTagItems);
-        PopulateTagTree(ExcludeTagsTree, ExcludeTagItems);
-        UpdateIncludeTagsSummary();
-        UpdateExcludeTagsSummary();
-    }
-
-    private static void PopulateTagItems(
-        ObservableCollection<TagCheckItem> items,
-        IReadOnlyList<TagOption> tags,
-        IReadOnlyList<string> selected,
-        Action onChanged)
-    {
-        var selectedSet = new HashSet<string>(selected, StringComparer.OrdinalIgnoreCase);
-
-        items.Clear();
-        foreach (var tag in tags)
-        {
-            var item = CreateTagItem(tag, selectedSet, onChanged);
-            items.Add(item);
-        }
-    }
-
-    private static TagCheckItem CreateTagItem(TagOption tag, HashSet<string> selected, Action onChanged)
-    {
-        var item = new TagCheckItem(tag) { IsChecked = selected.Contains(tag.Name) };
-        SubscribeToTagChanges(item, onChanged);
-        return item;
-    }
-
-    private static void SubscribeToTagChanges(TagCheckItem item, Action onChanged)
-    {
-        item.PropertyChanged += (_, _) => onChanged();
-        foreach (var child in item.Children)
-        {
-            SubscribeToTagChanges(child, onChanged);
-        }
-    }
-
-    private static void PopulateTagTree(TreeView tree, IEnumerable<TagCheckItem> items)
-    {
-        tree.RootNodes.Clear();
-        foreach (var item in items)
-        {
-            var node = CreateTagTreeNode(item);
-            tree.RootNodes.Add(node);
-            RestoreSelectedTagNodes(tree, node);
-        }
-    }
-
-    private static TreeViewNode CreateTagTreeNode(TagCheckItem item)
-    {
-        var node = new TreeViewNode { Content = item };
-        foreach (var child in item.Children)
-        {
-            node.Children.Add(CreateTagTreeNode(child));
-        }
-
-        return node;
-    }
-
-    private static void RestoreSelectedTagNodes(TreeView tree, TreeViewNode node)
-    {
-        if (node.Content is TagCheckItem { IsChecked: true })
-        {
-            tree.SelectedNodes.Add(node);
-        }
-
-        foreach (var child in node.Children)
-        {
-            RestoreSelectedTagNodes(tree, child);
-        }
-    }
-
-    private void OnTagTreeSelectionChanged(TreeView sender, TreeViewSelectionChangedEventArgs args)
-    {
-        foreach (var added in args.AddedItems)
-        {
-            if (TagItemFromTreeSelection(added) is { } item)
-            {
-                item.IsChecked = true;
-            }
-        }
-
-        foreach (var removed in args.RemovedItems)
-        {
-            if (TagItemFromTreeSelection(removed) is { } item)
-            {
-                item.IsChecked = false;
-            }
-        }
-    }
-
-    private static TagCheckItem? TagItemFromTreeSelection(object item) => item switch
-    {
-        TagCheckItem tag => tag,
-        TreeViewNode { Content: TagCheckItem tag } => tag,
-        _ => null,
-    };
-
-    private void UpdateIncludeTagsSummary() =>
-        _state.IncludeTagsSummary = TagsSummary(IncludeTagItems, "Include tags");
-
-    private void UpdateExcludeTagsSummary() =>
-        _state.ExcludeTagsSummary = TagsSummary(ExcludeTagItems, "Exclude tags");
-
-    private static string TagsSummary(ObservableCollection<TagCheckItem> items, string placeholder)
-    {
-        var checkedCount = FlattenTags(items).Count(i => i.IsChecked);
-        return checkedCount == 0 ? placeholder : $"{checkedCount} selected";
-    }
-
     private void OnQueryBoxKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (e.Key == VirtualKey.Enter)
@@ -509,37 +267,6 @@ public sealed partial class ImageSearchDialog : ContentDialog
     }
 
     private void OnSearchClicked(object sender, RoutedEventArgs e) => _ = RunSearchAsync();
-
-    /// <summary>Reads current filter control values into a <see cref="SearchFilters"/> and persists it to the view model.</summary>
-    private SearchFilters BuildFiltersFromControls()
-    {
-        var cardType = (CardTypeBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "CARD";
-        var languageIndex = LanguageBox.SelectedIndex >= 0 ? LanguageBox.SelectedIndex : 0;
-        var language = LanguageOptions[languageIndex].Code;
-
-        var activePks = SourceItems.Count == 0 || SourceItems.All(s => s.IsChecked)
-            ? null
-            : SourceItems.Where(s => s.IsChecked).Select(s => s.Pk).ToList();
-
-        var filters = new SearchFilters
-        {
-            CardType = cardType,
-            MinimumDpi = (int)DpiRangeSelector.RangeStart,
-            MaximumDpi = (int)DpiRangeSelector.RangeEnd,
-            MaximumSize = (int)(MaxSizeBox.Value is double.NaN ? 30 : MaxSizeBox.Value),
-            Languages = string.IsNullOrEmpty(language) ? [] : [language],
-            IncludesTags = FlattenTags(IncludeTagItems).Where(t => t.IsChecked).Select(t => t.Tag).ToList(),
-            ExcludesTags = FlattenTags(ExcludeTagItems).Where(t => t.IsChecked).Select(t => t.Tag).ToList(),
-            FuzzySearch = FuzzySearchBox.IsChecked == true,
-            ActiveSourcePks = activePks,
-        };
-
-        _viewModel.CurrentSearchFilters = filters;
-        return filters;
-    }
-
-    private static IEnumerable<TagCheckItem> FlattenTags(IEnumerable<TagCheckItem> items) =>
-        items.SelectMany(item => new[] { item }.Concat(FlattenTags(item.Children)));
 
     private async Task RunSearchAsync()
     {
@@ -556,8 +283,8 @@ public sealed partial class ImageSearchDialog : ContentDialog
 
         try
         {
-            var filters = BuildFiltersFromControls();
-            var ids = await _viewModel.SearchImagesAsync(query, filters).ConfigureAwait(true);
+            _localSearchFilters = FilterEditor.BuildFilters();
+            var ids = await _viewModel.SearchImagesAsync(query, _localSearchFilters).ConfigureAwait(true);
 
             if (ids.Count == 0)
             {

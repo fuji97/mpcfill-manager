@@ -39,8 +39,9 @@
 
         <!--
             The app commands and native caption buttons share one custom title-bar row. The
-            spacer tracks Windows' live caption-button inset, while only TitleBarDragRegion is
-            registered as draggable so every CommandBar button remains interactive.
+            spacer tracks Windows' live caption-button inset. The entire row is registered as the
+            title bar, so its unused space drags the window while the CommandBar buttons remain
+            interactive.
         -->
         <Grid x:Name="TopBar" Grid.Row="0" MinHeight="48"
               Background="{ThemeResource LayerFillColorDefaultBrush}"
@@ -52,7 +53,7 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <Grid x:Name="TitleBarDragRegion" Grid.Column="0" Padding="16,0,12,0"
+            <Grid Grid.Column="0" Padding="16,0,12,0"
                   Background="Transparent">
                 <TextBlock Text="MPC Order Manager"
                            VerticalAlignment="Center"
@@ -99,41 +100,81 @@
         <!-- LayerFillColorDefaultBrush is semi-transparent, so Mica reads through this strip. -->
         <Border Grid.Row="1" Padding="12,8" Background="{ThemeResource LayerFillColorDefaultBrush}"
                 BorderThickness="0,0,0,1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
-            <StackPanel Orientation="Horizontal" Spacing="20" VerticalAlignment="Center">
+            <Grid ColumnSpacing="20" VerticalAlignment="Center">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Order-wide print settings stay together at the start of the bar. -->
                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                     <TextBlock Text="Stock" VerticalAlignment="Center" />
                     <ComboBox MinWidth="200"
                               ItemsSource="{x:Bind ViewModel.StockOptions}"
                               SelectedItem="{x:Bind ViewModel.Stock, Mode=TwoWay}" />
+                    <CheckBox Content="Foil" IsChecked="{x:Bind ViewModel.Foil, Mode=TwoWay}" VerticalAlignment="Center" />
                 </StackPanel>
 
-                <CheckBox Content="Foil" IsChecked="{x:Bind ViewModel.Foil, Mode=TwoWay}" VerticalAlignment="Center" />
+                <!-- Catalogue and card-view controls form a separate working group. -->
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <Button Content="Filters" Click="OnOpenFilters" VerticalAlignment="Center"
+                            ToolTipService.ToolTip="Set the shared catalogue filters used by image search and batch import" />
+                    <ToggleSwitch Header="" OnContent="Show backs" OffContent="Show backs"
+                                  IsOn="{x:Bind ViewModel.ShowOnlyCustomBacks, Mode=TwoWay}"
+                                  VerticalAlignment="Center"
+                                  ToolTipService.ToolTip="Show only the cards with a per-card back override" />
+                    <Button Content="Expand all" Click="OnExpandAllGroups"
+                            IsEnabled="{x:Bind ViewModel.HasCards, Mode=OneWay}" VerticalAlignment="Center" />
+                    <Button Content="Collapse all" Click="OnCollapseAllGroups"
+                            IsEnabled="{x:Bind ViewModel.HasCards, Mode=OneWay}" VerticalAlignment="Center" />
+                </StackPanel>
 
-                <ToggleSwitch Header="" OnContent="Show backs" OffContent="Show backs"
-                              IsOn="{x:Bind ViewModel.ShowOnlyCustomBacks, Mode=TwoWay}"
-                              VerticalAlignment="Center"
-                              ToolTipService.ToolTip="Show only the cards with a per-card back override" />
-
-                <Button Content="Expand all" Click="OnExpandAllGroups"
-                        IsEnabled="{x:Bind ViewModel.HasCards, Mode=OneWay}" VerticalAlignment="Center" />
-                <Button Content="Collapse all" Click="OnCollapseAllGroups"
-                        IsEnabled="{x:Bind ViewModel.HasCards, Mode=OneWay}" VerticalAlignment="Center" />
-
-                <TextBlock VerticalAlignment="Center" FontWeight="SemiBold"
+                <TextBlock Grid.Column="2" VerticalAlignment="Center" FontWeight="SemiBold"
                            Text="{x:Bind ViewModel.SummaryText, Mode=OneWay}" />
 
-                <InfoBar IsOpen="{x:Bind ViewModel.HasMissing, Mode=OneWay}"
-                         Severity="Warning"
-                         IsClosable="False"
-                         Message="{x:Bind ViewModel.MissingMessage, Mode=OneWay}"
-                         Visibility="{x:Bind ViewModel.MissingVisibility, Mode=OneWay}" />
+                <!-- Problems deliberately live at the end of the command row, away from setup controls. -->
+                <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <InfoBar IsOpen="{x:Bind ViewModel.HasMissing, Mode=OneWay}"
+                             Severity="Warning"
+                             IsClosable="False"
+                             Message="{x:Bind ViewModel.MissingMessage, Mode=OneWay}"
+                             Visibility="{x:Bind ViewModel.MissingVisibility, Mode=OneWay}" />
 
-                <InfoBar IsOpen="{x:Bind ViewModel.IsOversize, Mode=OneWay}"
-                         Severity="Error"
-                         IsClosable="False"
-                         Message="{x:Bind ViewModel.OversizeMessage, Mode=OneWay}"
-                         Visibility="{x:Bind ViewModel.OversizeVisibility, Mode=OneWay}" />
-            </StackPanel>
+                    <InfoBar IsOpen="{x:Bind ViewModel.IsOversize, Mode=OneWay}"
+                             Severity="Error"
+                             IsClosable="False"
+                             Message="{x:Bind ViewModel.OversizeMessage, Mode=OneWay}"
+                             Visibility="{x:Bind ViewModel.OversizeVisibility, Mode=OneWay}" />
+
+                    <Button Click="OnToggleInvalidCards" VerticalAlignment="Center"
+                            Padding="12,7"
+                            Background="{ThemeResource SystemFillColorCautionBrush}"
+                            BorderBrush="{ThemeResource SystemFillColorCautionBrush}"
+                            Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                            FontWeight="SemiBold"
+                            Visibility="{x:Bind ViewModel.InvalidCardsVisibility, Mode=OneWay}"
+                            ToolTipService.ToolTip="Show only cards that are missing or fail the applied filters">
+                        <!-- Keep the warning treatment through every interaction state. -->
+                        <Button.Resources>
+                            <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#FFF7C843" />
+                            <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="#FFF7C843" />
+                            <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="#FF1F1F1F" />
+                            <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#FFD18A00" />
+                            <SolidColorBrush x:Key="ButtonBorderBrushPressed" Color="#FFD18A00" />
+                            <SolidColorBrush x:Key="ButtonForegroundPressed" Color="#FFFFFFFF" />
+                        </Button.Resources>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon Glyph="&#xE7BA;" FontSize="16" />
+                            <TextBlock Text="Review invalid cards" />
+                            <Border Background="#33000000" CornerRadius="9" Padding="6,1">
+                                <TextBlock Text="{x:Bind ViewModel.InvalidCardCount, Mode=OneWay}" />
+                            </Border>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Grid>
         </Border>
 
         <!--
@@ -301,11 +342,12 @@
                                                 <TextBlock Text="{x:Bind SlotLabel}" Foreground="White" FontSize="11" />
                                             </Border>
 
-                                            <!-- Dead-link marker -->
+                                            <!-- API/filter validity marker. -->
                                             <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="4"
                                                     Background="#C0B00020" CornerRadius="4" Padding="6,2"
-                                                    Visibility="{x:Bind MissingVisibility, Mode=OneWay}">
-                                                <TextBlock Text="not on mpcfill" Foreground="White" FontSize="11" />
+                                                    Visibility="{x:Bind WarningVisibility, Mode=OneWay}"
+                                                    ToolTipService.ToolTip="{x:Bind WarningTooltip, Mode=OneWay}">
+                                                <FontIcon Glyph="&#xE7BA;" Foreground="White" FontSize="14" />
                                             </Border>
 
                                             <!-- Marks a front replaced by a user-supplied file. -->

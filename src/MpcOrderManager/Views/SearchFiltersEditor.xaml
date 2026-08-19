@@ -1,0 +1,74 @@
+<UserControl
+    x:Class="MpcOrderManager.Views.SearchFiltersEditor"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:CommunityToolkit.WinUI.Controls"
+    xmlns:views="using:MpcOrderManager.Views">
+    <Grid RowSpacing="16" Padding="4">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Grid ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.1*" />
+                <ColumnDefinition Width="1.65*" />
+                <ColumnDefinition Width="1.25*" />
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}" CornerRadius="8" Padding="16">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="Card types" FontWeight="SemiBold" />
+                    <TextBlock Text="Show these catalogue items" Opacity="0.7" FontSize="12" />
+                    <Grid ColumnSpacing="12" RowSpacing="4">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                        <CheckBox Grid.Row="0" Grid.Column="0" x:Name="CardTypeCheck" Content="Card" Tag="CARD" IsChecked="True" />
+                        <CheckBox Grid.Row="0" Grid.Column="1" x:Name="CardbackTypeCheck" Content="Back" Tag="CARDBACK" IsChecked="True" />
+                        <CheckBox Grid.Row="1" Grid.Column="0" x:Name="TokenTypeCheck" Content="Token" Tag="TOKEN" IsChecked="True" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <Border Grid.Column="1" Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}" CornerRadius="8" Padding="16">
+                <Grid RowSpacing="10">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                    <StackPanel Grid.Row="0" Spacing="4">
+                        <TextBlock Text="{x:Bind State.DpiRangeLabel, Mode=OneWay}" FontWeight="SemiBold" />
+                        <controls:RangeSelector x:Name="DpiRangeSelector" Minimum="0" Maximum="1500" StepFrequency="10" ValueChanged="OnDpiRangeChanged" />
+                    </StackPanel>
+                    <CheckBox Grid.Row="1" x:Name="FuzzySearchBox" Content="Include fuzzy matches" />
+                    <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <TextBlock Text="Max size" Opacity="0.7" FontSize="12" VerticalAlignment="Center" />
+                        <NumberBox x:Name="MaxSizeBox" Width="108" SpinButtonPlacementMode="Compact" SmallChange="5" Minimum="1" Maximum="30" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <Border Grid.Column="2" Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}" CornerRadius="8" Padding="16">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="Catalogue" FontWeight="SemiBold" />
+                    <StackPanel Spacing="4"><TextBlock Text="Language" Opacity="0.7" FontSize="12" /><ComboBox x:Name="LanguageBox" HorizontalAlignment="Stretch" /></StackPanel>
+                    <StackPanel Spacing="4"><TextBlock Text="Sources" Opacity="0.7" FontSize="12" /><Button Content="{x:Bind State.SourcesSummary, Mode=OneWay}" HorizontalAlignment="Left"><Button.Flyout><Flyout Placement="Bottom"><StackPanel Spacing="8" MaxHeight="320" Width="260"><StackPanel Orientation="Horizontal" Spacing="8"><HyperlinkButton Content="All" Click="OnSelectAllSourcesClicked" Padding="0" /><HyperlinkButton Content="None" Click="OnSelectNoSourcesClicked" Padding="0" /></StackPanel><ScrollViewer MaxHeight="260"><ItemsControl ItemsSource="{x:Bind SourceItems}"><ItemsControl.ItemTemplate><DataTemplate x:DataType="views:SourceCheckItem"><CheckBox Content="{x:Bind Name}" IsChecked="{x:Bind IsChecked, Mode=TwoWay}" /></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></ScrollViewer></StackPanel></Flyout></Button.Flyout></Button></StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <Border Grid.Row="1" Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}" CornerRadius="8" Padding="16">
+            <Grid ColumnSpacing="20">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Spacing="8">
+                    <TextBlock Text="Include tags" FontWeight="SemiBold" />
+                    <TextBlock Text="Results must have every selected tag." Opacity="0.7" FontSize="12" />
+                    <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions><Button Content="Add tags" VerticalAlignment="Top"><Button.Flyout><Flyout Placement="Bottom"><ScrollViewer MaxHeight="320" Width="260"><TreeView x:Name="IncludeTagsTree" SelectionMode="None"><TreeView.ItemTemplate><DataTemplate><CheckBox Content="{Binding Content.Tag}" IsChecked="{Binding Content.IsChecked, Mode=TwoWay}" /></DataTemplate></TreeView.ItemTemplate></TreeView></ScrollViewer></Flyout></Button.Flyout></Button><ScrollViewer Grid.Column="1" MaxHeight="156" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><ItemsControl ItemsSource="{x:Bind IncludeSelectedTags}"><ItemsControl.ItemsPanel><ItemsPanelTemplate><views:WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel><ItemsControl.ItemTemplate><DataTemplate x:DataType="views:TagCheckItem"><Border Background="{ThemeResource CardBackgroundFillColorTertiaryBrush}" CornerRadius="12" Padding="8,3"><StackPanel Orientation="Horizontal" Spacing="4"><TextBlock Text="{x:Bind Tag}" VerticalAlignment="Center" MaxWidth="120" TextTrimming="CharacterEllipsis" /><Button CommandParameter="{x:Bind Tag}" Click="OnRemoveIncludeTagClicked" Padding="2" MinWidth="0"><FontIcon Glyph="&#xE711;" FontSize="10" /></Button></StackPanel></Border></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></ScrollViewer></Grid>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Spacing="8">
+                    <TextBlock Text="Exclude tags" FontWeight="SemiBold" />
+                    <TextBlock Text="Hide results with any selected tag." Opacity="0.7" FontSize="12" />
+                    <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions><Button Content="Add tags" VerticalAlignment="Top"><Button.Flyout><Flyout Placement="Bottom"><ScrollViewer MaxHeight="320" Width="260"><TreeView x:Name="ExcludeTagsTree" SelectionMode="None"><TreeView.ItemTemplate><DataTemplate><CheckBox Content="{Binding Content.Tag}" IsChecked="{Binding Content.IsChecked, Mode=TwoWay}" /></DataTemplate></TreeView.ItemTemplate></TreeView></ScrollViewer></Flyout></Button.Flyout></Button><ScrollViewer Grid.Column="1" MaxHeight="156" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><ItemsControl ItemsSource="{x:Bind ExcludeSelectedTags}"><ItemsControl.ItemsPanel><ItemsPanelTemplate><views:WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel><ItemsControl.ItemTemplate><DataTemplate x:DataType="views:TagCheckItem"><Border Background="{ThemeResource CardBackgroundFillColorTertiaryBrush}" CornerRadius="12" Padding="8,3"><StackPanel Orientation="Horizontal" Spacing="4"><TextBlock Text="{x:Bind Tag}" VerticalAlignment="Center" MaxWidth="120" TextTrimming="CharacterEllipsis" /><Button CommandParameter="{x:Bind Tag}" Click="OnRemoveExcludeTagClicked" Padding="2" MinWidth="0"><FontIcon Glyph="&#xE711;" FontSize="10" /></Button></StackPanel></Border></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></ScrollViewer></Grid>
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>
