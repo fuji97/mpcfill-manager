@@ -13,9 +13,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly MpcFillApiClient _api = new();
     private readonly SearchFiltersStore _searchFiltersStore;
     private readonly DispatcherQueue _dispatcher;
+    private readonly DispatcherQueueTimer _quickSearchDebounceTimer;
     private readonly Dictionary<string, MpcCardInfo> _cardInfoById = new(StringComparer.Ordinal);
     private CancellationTokenSource? _validationCts;
     private int _validationVersion;
+    private string _appliedQuickSearchText = string.Empty;
 
     // Partial properties (not fields) so the CsWinRT generators emit correct WinRT marshalling.
     [ObservableProperty] public partial string Status { get; set; } = "Open one or more MPC Autofill order XML files to begin.";
@@ -53,6 +55,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public MainViewModel(DispatcherQueue dispatcher, SearchFiltersStore? searchFiltersStore = null)
     {
         _dispatcher = dispatcher;
+        _quickSearchDebounceTimer = _dispatcher.CreateTimer();
+        _quickSearchDebounceTimer.Interval = TimeSpan.FromMilliseconds(250);
+        _quickSearchDebounceTimer.Tick += OnQuickSearchDebounceTimerTick;
         _searchFiltersStore = searchFiltersStore ?? new SearchFiltersStore();
         _currentSearchFilters = _searchFiltersStore.Load();
         Cards.CollectionChanged += (_, _) =>
@@ -275,7 +280,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             {
                 try
                 {
-                    orders.Add(await Task.Run(() => OrderXmlSerializer.Load(path)).ConfigureAwait(true));
+                    var loaded = await Task.Run(() => OrderXmlSerializer.LoadSkippingInvalidSlots(path)).ConfigureAwait(true);
+                    orders.Add(loaded.Order);
+                    if (loaded.SkippedSlotReferences > 0)
+                    {
+                        failures.Add($"{Path.GetFileName(path)}: skipped {loaded.SkippedSlotReferences} invalid slot reference(s)");
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -336,7 +346,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             LoadedFilePaths.AddRange(paths.Select(path => Path.GetFileName(path) ?? path));
 
             Status = $"Loaded {merged.Quantity} cards from {merged.SourceFiles.Count} file(s)."
-                     + (failures.Count > 0 ? $" Skipped {failures.Count} unreadable file(s)." : string.Empty);
+                     + (failures.Count > 0 ? " " + string.Join("; ", failures) : string.Empty);
 
             _ = ValidateAgainstApiAsync();
         }
@@ -778,7 +788,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             visibleCards = Cards;
         }
 
-        var searchText = QuickSearchText.Trim();
+        var searchText = _appliedQuickSearchText.Trim();
         foreach (var card in visibleCards)
         {
             if (!MatchesQuickSearch(card, searchText))
@@ -975,7 +985,20 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         RefreshDisplayedCards();
     }
 
-    partial void OnQuickSearchTextChanged(string value) => RefreshDisplayedCards();
+    partial void OnQuickSearchTextChanged(string value)
+    {
+        // Rebuilding the groups starts their enter/exit animations. Wait for a brief pause in
+        // typing so those animations cannot overlap for every character entered.
+        _quickSearchDebounceTimer.Stop();
+        _quickSearchDebounceTimer.Start();
+    }
+
+    private void OnQuickSearchDebounceTimerTick(DispatcherQueueTimer sender, object args)
+    {
+        sender.Stop();
+        _appliedQuickSearchText = QuickSearchText;
+        RefreshDisplayedCards();
+    }
 
     private static bool MatchesQuickSearch(CardSlotViewModel card, string searchText)
     {
@@ -1088,6 +1111,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        _quickSearchDebounceTimer.Stop();
+        _quickSearchDebounceTimer.Tick -= OnQuickSearchDebounceTimerTick;
         _validationCts?.Cancel();
         _validationCts?.Dispose();
         _imageCache.Dispose();

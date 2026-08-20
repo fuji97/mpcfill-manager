@@ -20,17 +20,45 @@ public sealed partial class SearchFiltersEditor : UserControl
 
     private readonly MainViewModel _viewModel;
     private readonly SearchFilters _initialFilters;
+    private readonly bool _compactLayout;
     private bool _tagsInitialized;
 
-    public SearchFiltersEditor(MainViewModel viewModel, SearchFilters? filters = null)
+    public SearchFiltersEditor(MainViewModel viewModel, SearchFilters? filters = null, bool compactLayout = false)
     {
         InitializeComponent();
         _viewModel = viewModel;
         _initialFilters = filters ?? viewModel.CurrentSearchFilters;
+        _compactLayout = compactLayout;
+        if (_compactLayout)
+        {
+            ConfigureCompactLayout();
+        }
         foreach (var (label, _) in Languages) LanguageBox.Items.Add(new ComboBoxItem { Content = label });
         Seed(_initialFilters);
         Loaded += async (_, _) =>
             await Task.WhenAll(LoadSourcesAsync(), LoadTagsAsync()).ConfigureAwait(true);
+    }
+
+    private void ConfigureCompactLayout()
+    {
+        StackVertically(TopFilters, 12, CardTypesSection, DpiSection, CatalogueSection);
+        StackVertically(TagFilters, 20, IncludeTagsSection, ExcludeTagsSection);
+    }
+
+    private static void StackVertically(Grid grid, double rowSpacing, params FrameworkElement[] sections)
+    {
+        grid.ColumnDefinitions.Clear();
+        grid.RowDefinitions.Clear();
+        grid.ColumnSpacing = 0;
+        grid.RowSpacing = rowSpacing;
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+
+        for (var index = 0; index < sections.Length; index++)
+        {
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Grid.SetColumn(sections[index], 0);
+            Grid.SetRow(sections[index], index);
+        }
     }
 
     public Notifier State { get; } = new();

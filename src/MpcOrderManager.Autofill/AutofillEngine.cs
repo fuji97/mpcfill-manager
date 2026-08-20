@@ -23,16 +23,14 @@ public sealed class AutofillEngine : IAutofillEngine
         ArgumentNullException.ThrowIfNull(order);
         ArgumentNullException.ThrowIfNull(imageSource);
         ArgumentNullException.ThrowIfNull(interaction);
-        Validate(order, options);
-
-        var projects = Split(order, options.ProjectSizes);
+        var projects = AutofillPreflight.Build(order, options);
         var completed = 0;
         try
         {
             for (var i = 0; i < projects.Count; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                await RunProjectAsync(projects[i], options, imageSource, progress, interaction, i, projects.Count, cancellationToken)
+                await RunProjectAsync(projects[i], options, imageSource, progress, interaction, cancellationToken)
                     .ConfigureAwait(false);
                 completed++;
                 if (i + 1 < projects.Count)
@@ -53,10 +51,13 @@ public sealed class AutofillEngine : IAutofillEngine
         }
     }
 
-    private static async Task RunProjectAsync(MpcOrder order, AutofillOptions options, IAutofillImageSource source,
-        IProgress<AutofillProgress>? progress, IAutofillInteraction interaction, int index, int count, CancellationToken token)
+    private static async Task RunProjectAsync(AutofillProjectPlan plan, AutofillOptions options, IAutofillImageSource source,
+        IProgress<AutofillProgress>? progress, IAutofillInteraction interaction, CancellationToken token)
     {
-        var images = await PrepareAsync(order, source, progress, index, count, token).ConfigureAwait(false);
+        var order = plan.Order;
+        var index = plan.ProjectIndex - 1;
+        var count = plan.ProjectCount;
+        var images = await PrepareAsync(plan, source, progress, token).ConfigureAwait(false);
         var target = TargetSites.For(options.TargetSite);
         using var driver = CreateDriver(options);
         driver.Manage().Timeouts().ImplicitWait = TimeSpan.FromSeconds(5);
@@ -80,25 +81,19 @@ public sealed class AutofillEngine : IAutofillEngine
             message: "Cards populated. Review the project in the browser; cart and checkout are never automated.");
     }
 
-    private static async Task<List<PreparedImage>> PrepareAsync(MpcOrder order, IAutofillImageSource source,
-        IProgress<AutofillProgress>? progress, int index, int count, CancellationToken token)
+    private static async Task<List<PreparedImage>> PrepareAsync(AutofillProjectPlan plan, IAutofillImageSource source,
+        IProgress<AutofillProgress>? progress, CancellationToken token)
     {
-        var requests = new Dictionary<string, (CardSlot? Slot, string Id, string? Name, List<int> Slots)>(StringComparer.Ordinal);
-        for (var slot = 0; slot < order.Slots.Count; slot++)
-        {
-            var card = order.Slots[slot];
-            Add("front:" + (card.HasCustomFrontImage ? card.CustomFrontImagePath : card.FrontId), card, card.FrontId, card.FrontName, slot);
-            var backId = card.BackId ?? order.CardbackId;
-            var backName = card.BackName ?? order.CardbackName;
-            if (!string.IsNullOrWhiteSpace(backId)) Add("back:" + (card.BackId is null && order.HasCustomCardback ? order.CustomCardbackImagePath : backId),
-                card.BackId is null && order.HasCustomCardback ? null : card, backId!, backName, slot);
-        }
+        var order = plan.Order;
+        var index = plan.ProjectIndex - 1;
+        var count = plan.ProjectCount;
+        var requests = plan.ImageRequests;
         var result = new List<PreparedImage>();
         var done = 0;
         foreach (var item in requests)
         {
             token.ThrowIfCancellationRequested();
-            var value = item.Value;
+            var value = item;
             Report(progress, AutofillPhase.PreparingImages, index, count, done, requests.Count, message: $"Preparing {value.Name ?? value.Id}…");
             var path = await source.ResolveAsync(value.Slot, order, value.Id, value.Name, token).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) throw new InvalidOperationException($"Could not prepare image '{value.Name ?? value.Id}'.");
@@ -107,16 +102,6 @@ public sealed class AutofillEngine : IAutofillEngine
         }
         Report(progress, AutofillPhase.PreparingImages, index, count, done, requests.Count, message: "Images prepared.");
         return result;
-
-        void Add(string key, CardSlot? slot, string id, string? name, int slotIndex)
-        {
-            if (!requests.TryGetValue(key, out var request))
-            {
-                request = (slot, id, name, []);
-                requests[key] = request;
-            }
-            request.Slots.Add(slotIndex);
-        }
     }
 
     private static IWebDriver CreateDriver(AutofillOptions options)
@@ -233,22 +218,6 @@ public sealed class AutofillEngine : IAutofillEngine
         var bracket = select.Options.Select(x => int.TryParse(x.GetAttribute("value"), out var v) ? v : 0).Where(v => v >= quantity).DefaultIfEmpty().Min();
         if (bracket == 0) throw new InvalidOperationException($"No available project bracket can contain {quantity} cards.");
         select.SelectByValue(bracket.ToString(System.Globalization.CultureInfo.InvariantCulture));
-    }
-    private static void Validate(MpcOrder order, AutofillOptions options)
-    {
-        if (order.Quantity == 0) throw new InvalidOperationException("There are no cards to autofill.");
-        if (string.IsNullOrWhiteSpace(order.CardbackId)) throw new InvalidOperationException("A global card back is required.");
-        options.ImagePostProcessing?.Validate(); options.PdfExport?.Validate();
-    }
-    private static List<MpcOrder> Split(MpcOrder order, IReadOnlyList<int>? sizes)
-    {
-        if (order.Quantity <= BracketCalculator.ProjectMaxSize) return [order];
-        sizes ??= Enumerable.Repeat(BracketCalculator.ProjectMaxSize, order.Quantity / BracketCalculator.ProjectMaxSize)
-            .Append(order.Quantity % BracketCalculator.ProjectMaxSize).Where(x => x > 0).ToArray();
-        if (sizes.Any(x => x < 1 || x > BracketCalculator.ProjectMaxSize) || sizes.Sum() != order.Quantity) throw new InvalidOperationException("Project sizes must be between 1 and 612 and sum to the order quantity.");
-        var result = new List<MpcOrder>(); var offset = 0;
-        foreach (var size in sizes) { var copy = new MpcOrder { CardbackId = order.CardbackId, CustomCardbackImagePath = order.CustomCardbackImagePath, CardbackName = order.CardbackName, CardbackQuery = order.CardbackQuery, Details = new OrderDetails { Stock = order.Details.Stock, Foil = order.Details.Foil } }; copy.Slots.AddRange(order.Slots.Skip(offset).Take(size).Select(x => x.Clone())); result.Add(copy); offset += size; }
-        return result;
     }
     private static string CanonicalStock(string stock) => stock.StartsWith("(S27)", StringComparison.Ordinal) ? "(S27) Smooth" : stock.StartsWith("(M31)", StringComparison.Ordinal) ? "(M31) Linen" : stock;
     private static void Report(IProgress<AutofillProgress>? sink, AutofillPhase phase, int project, int count, int downloaded = 0, int downloadTotal = 0, int uploaded = 0, int uploadTotal = 0, int placed = 0, int placeTotal = 0, string message = "") => sink?.Report(new(phase, project + 1, count, downloaded, downloadTotal, uploaded, uploadTotal, placed, placeTotal, message));

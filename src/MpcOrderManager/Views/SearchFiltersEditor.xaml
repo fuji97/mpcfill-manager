@@ -10,14 +10,14 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <Grid ColumnSpacing="12">
+        <Grid x:Name="TopFilters" ColumnSpacing="12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="1.1*" />
                 <ColumnDefinition Width="1.65*" />
                 <ColumnDefinition Width="1.25*" />
             </Grid.ColumnDefinitions>
 
-            <Border Grid.Column="0" Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}" CornerRadius="8" Padding="16">
+            <Border x:Name="CardTypesSection" Grid.Column="0" Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}" CornerRadius="8" Padding="16">
                 <StackPanel Spacing="8">
                     <TextBlock Text="Card types" FontWeight="SemiBold" />
                     <TextBlock Text="Show these catalogue items" Opacity="0.7" FontSize="12" />
@@ -31,7 +31,7 @@
                 </StackPanel>
             </Border>
 
-            <Border Grid.Column="1" Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}" CornerRadius="8" Padding="16">
+            <Border x:Name="DpiSection" Grid.Column="1" Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}" CornerRadius="8" Padding="16">
                 <Grid RowSpacing="10">
                     <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                     <StackPanel Grid.Row="0" Spacing="4">
@@ -46,7 +46,7 @@
                 </Grid>
             </Border>
 
-            <Border Grid.Column="2" Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}" CornerRadius="8" Padding="16">
+            <Border x:Name="CatalogueSection" Grid.Column="2" Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}" CornerRadius="8" Padding="16">
                 <StackPanel Spacing="8">
                     <TextBlock Text="Catalogue" FontWeight="SemiBold" />
                     <StackPanel Spacing="4"><TextBlock Text="Language" Opacity="0.7" FontSize="12" /><ComboBox x:Name="LanguageBox" HorizontalAlignment="Stretch" /></StackPanel>
@@ -56,14 +56,14 @@
         </Grid>
 
         <Border Grid.Row="1" Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}" CornerRadius="8" Padding="16">
-            <Grid ColumnSpacing="20">
+            <Grid x:Name="TagFilters" ColumnSpacing="20">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                <StackPanel Grid.Column="0" Spacing="8">
+                <StackPanel x:Name="IncludeTagsSection" Grid.Column="0" Spacing="8">
                     <TextBlock Text="Include tags" FontWeight="SemiBold" />
                     <TextBlock Text="Results must have every selected tag." Opacity="0.7" FontSize="12" />
                     <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions><Button Content="Add tags" VerticalAlignment="Top"><Button.Flyout><Flyout Placement="Bottom"><ScrollViewer MaxHeight="320" Width="260"><TreeView x:Name="IncludeTagsTree" SelectionMode="Multiple" SelectionChanged="OnTagTreeSelectionChanged" /></ScrollViewer></Flyout></Button.Flyout></Button><ScrollViewer Grid.Column="1" MaxHeight="156" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><ItemsControl ItemsSource="{x:Bind IncludeSelectedTags}"><ItemsControl.ItemsPanel><ItemsPanelTemplate><views:WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel><ItemsControl.ItemTemplate><DataTemplate x:DataType="views:TagCheckItem"><Border Background="{ThemeResource CardBackgroundFillColorTertiaryBrush}" CornerRadius="12" Padding="8,3"><StackPanel Orientation="Horizontal" Spacing="4"><TextBlock Text="{x:Bind Tag}" VerticalAlignment="Center" MaxWidth="120" TextTrimming="CharacterEllipsis" /><Button CommandParameter="{x:Bind Tag}" Click="OnRemoveIncludeTagClicked" Padding="2" MinWidth="0"><FontIcon Glyph="&#xE711;" FontSize="10" /></Button></StackPanel></Border></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></ScrollViewer></Grid>
                 </StackPanel>
-                <StackPanel Grid.Column="1" Spacing="8">
+                <StackPanel x:Name="ExcludeTagsSection" Grid.Column="1" Spacing="8">
                     <TextBlock Text="Exclude tags" FontWeight="SemiBold" />
                     <TextBlock Text="Hide results with any selected tag." Opacity="0.7" FontSize="12" />
                     <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions><Button Content="Add tags" VerticalAlignment="Top"><Button.Flyout><Flyout Placement="Bottom"><ScrollViewer MaxHeight="320" Width="260"><TreeView x:Name="ExcludeTagsTree" SelectionMode="Multiple" SelectionChanged="OnTagTreeSelectionChanged" /></ScrollViewer></Flyout></Button.Flyout></Button><ScrollViewer Grid.Column="1" MaxHeight="156" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><ItemsControl ItemsSource="{x:Bind ExcludeSelectedTags}"><ItemsControl.ItemsPanel><ItemsPanelTemplate><views:WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel><ItemsControl.ItemTemplate><DataTemplate x:DataType="views:TagCheckItem"><Border Background="{ThemeResource CardBackgroundFillColorTertiaryBrush}" CornerRadius="12" Padding="8,3"><StackPanel Orientation="Horizontal" Spacing="4"><TextBlock Text="{x:Bind Tag}" VerticalAlignment="Center" MaxWidth="120" TextTrimming="CharacterEllipsis" /><Button CommandParameter="{x:Bind Tag}" Click="OnRemoveExcludeTagClicked" Padding="2" MinWidth="0"><FontIcon Glyph="&#xE711;" FontSize="10" /></Button></StackPanel></Border></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></ScrollViewer></Grid>
