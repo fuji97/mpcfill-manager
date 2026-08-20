@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/MpcOrderManager.Core/MpcOrderManager.Core.csproj" />
     <Project Path="src/MpcOrderManager.Autofill/MpcOrderManager.Autofill.csproj" />
+    <Project Path="src/MpcOrderManager.Autofill.Cli/MpcOrderManager.Autofill.Cli.csproj" />
     <Project Path="src/MpcOrderManager/MpcOrderManager.csproj" />
   </Folder>
   <Folder Name="/tests/">
