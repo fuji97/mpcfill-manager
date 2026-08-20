@@ -61,6 +61,7 @@ public sealed class AutofillEngine : IAutofillEngine
         var target = TargetSites.For(options.TargetSite);
         using var driver = CreateDriver(options);
         driver.Manage().Timeouts().ImplicitWait = TimeSpan.FromSeconds(5);
+        driver.Manage().Timeouts().PageLoad = TimeSpan.FromSeconds(45);
         Report(progress, AutofillPhase.StartingBrowser, index, count, 0, images.Count, message: "Opening printing site…");
 
         if (options.AutoSaveThreshold is not null || options.Fulfilment != AutofillFulfilment.NewProject)
@@ -115,8 +116,8 @@ public sealed class AutofillEngine : IAutofillEngine
             _ => throw new ArgumentOutOfRangeException()
         };
     }
-    private static IWebDriver CreateEdge(string? binary) { var o = new EdgeOptions(); o.AddAdditionalOption("detach", true); if (binary is not null) o.BinaryLocation = binary; return new EdgeDriver(o); }
-    private static IWebDriver CreateChrome(string? binary) { var o = new ChromeOptions(); o.AddAdditionalOption("detach", true); if (binary is not null) o.BinaryLocation = binary; return new ChromeDriver(o); }
+    private static IWebDriver CreateEdge(string? binary) { var o = new EdgeOptions { LeaveBrowserRunning = true }; if (binary is not null) o.BinaryLocation = binary; return new EdgeDriver(o); }
+    private static IWebDriver CreateChrome(string? binary) { var o = new ChromeOptions { LeaveBrowserRunning = true }; if (binary is not null) o.BinaryLocation = binary; return new ChromeDriver(o); }
 
     private static async Task AuthenticateAsync(IWebDriver driver, TargetSiteDefinition target, IAutofillInteraction interaction,
         IProgress<AutofillProgress>? progress, int index, int count, CancellationToken token)
