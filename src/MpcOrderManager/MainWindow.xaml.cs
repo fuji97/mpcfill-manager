@@ -18,8 +18,12 @@ namespace MpcOrderManager;
 
 public sealed partial class MainWindow : Window
 {
+    private string? _projectFilePath;
+
     /// <summary>The last card explicitly clicked (not ctrl/shift), anchoring a shift-click range.</summary>
     private CardSlotViewModel? _selectionAnchor;
+
+    private bool _isShowingCardDetails;
 
     public MainWindow()
     {
@@ -43,6 +47,7 @@ public sealed partial class MainWindow : Window
         try
         {
             await ViewModel.LoadProjectAsync(path);
+            _projectFilePath = path;
         }
         catch (Exception ex)
         {
@@ -326,7 +331,25 @@ public sealed partial class MainWindow : Window
         return await warning.ShowAsync() == ContentDialogResult.Primary;
     }
 
-    private async void OnSaveProject(object sender, RoutedEventArgs e)
+    private async void OnSaveProject(SplitButton sender, SplitButtonClickEventArgs e)
+    {
+        if (!ViewModel.HasCards)
+        {
+            return;
+        }
+
+        if (_projectFilePath is not null)
+        {
+            await SaveProjectAsync(_projectFilePath);
+            return;
+        }
+
+        await SaveProjectAsAsync();
+    }
+
+    private async void OnSaveProjectAs(object sender, RoutedEventArgs e) => await SaveProjectAsAsync();
+
+    private async Task SaveProjectAsAsync()
     {
         if (!ViewModel.HasCards)
         {
@@ -348,9 +371,15 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        await SaveProjectAsync(file.Path);
+    }
+
+    private async Task SaveProjectAsync(string path)
+    {
         try
         {
-            await ViewModel.SaveProjectAsync(file.Path);
+            await ViewModel.SaveProjectAsync(path);
+            _projectFilePath = path;
         }
         catch (Exception ex)
         {
@@ -396,6 +425,7 @@ public sealed partial class MainWindow : Window
         try
         {
             await ViewModel.LoadProjectAsync(file.Path);
+            _projectFilePath = file.Path;
         }
         catch (Exception ex)
         {
@@ -596,12 +626,13 @@ public sealed partial class MainWindow : Window
     private void OnFlipButtonTapped(object sender, TappedRoutedEventArgs e) => e.Handled = true;
 
     /// <summary>
-    /// Handles tile selection and opens the card details dialog. Selection is tracked manually
+    /// Handles tile selection and opens the card details dialog for an already-selected tile. Selection is tracked manually
     /// (<see cref="CardSlotViewModel.IsSelected"/>) rather than via native GridView selection,
     /// since each source-file section is its own GridView and ctrl/shift-click must be able to
-    /// select across section boundaries. A plain click selects just this card and opens its
-    /// details; ctrl-click toggles it into/out of the selection; shift-click extends the
-    /// selection from the last anchor card to this one, over the flat slot order.
+    /// select across section boundaries. A plain click on an unselected card selects just that
+    /// card; clicking it again opens its details. Ctrl-click toggles it into/out of the
+    /// selection; shift-click extends the selection from the last anchor card to this one, over
+    /// the flat slot order.
     /// </summary>
     private async void OnCardTapped(object sender, TappedRoutedEventArgs e)
     {
@@ -638,12 +669,64 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (card.IsSelected)
+        {
+            await ShowCardDetailsAsync(card);
+            return;
+        }
+
         ClearSelection();
         card.IsSelected = true;
         _selectionAnchor = card;
+    }
 
-        var dialog = new CardDetailsDialog(ViewModel, card) { XamlRoot = Content.XamlRoot };
-        await dialog.ShowAsync();
+    /// <summary>
+    /// WinUI promotes a rapid second tap to DoubleTapped instead of sending it through the
+    /// ordinary tap path, so open the details dialog explicitly for that gesture.
+    /// </summary>
+    private async void OnCardDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        if (CardFor(sender) is not { } card)
+        {
+            return;
+        }
+
+        if (!card.IsSelected)
+        {
+            ClearSelection();
+            card.IsSelected = true;
+            _selectionAnchor = card;
+        }
+
+        await ShowCardDetailsAsync(card);
+        e.Handled = true;
+    }
+
+    private async void OnShowCardDetails(object sender, RoutedEventArgs e)
+    {
+        if (CardFor(sender) is { } card)
+        {
+            await ShowCardDetailsAsync(card);
+        }
+    }
+
+    private async Task ShowCardDetailsAsync(CardSlotViewModel card)
+    {
+        if (_isShowingCardDetails)
+        {
+            return;
+        }
+
+        _isShowingCardDetails = true;
+        try
+        {
+            var dialog = new CardDetailsDialog(ViewModel, card) { XamlRoot = Content.XamlRoot };
+            await dialog.ShowAsync();
+        }
+        finally
+        {
+            _isShowingCardDetails = false;
+        }
     }
 
     private async void OnUpdateImage(object sender, RoutedEventArgs e)
@@ -847,14 +930,14 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async void OnClearAll(object sender, RoutedEventArgs e)
+    private async void OnNewProject(object sender, RoutedEventArgs e)
     {
         var dialog = new ContentDialog
         {
             XamlRoot = Content.XamlRoot,
-            Title = "Clear all cards?",
-            Content = $"This removes all {ViewModel.Quantity} cards from the current order.",
-            PrimaryButtonText = "Clear",
+            Title = "Start a new project?",
+            Content = $"This removes all {ViewModel.Quantity} cards from the current project.",
+            PrimaryButtonText = "New project",
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Close,
         };
@@ -864,6 +947,7 @@ public sealed partial class MainWindow : Window
             ViewModel.RemoveCards(ViewModel.Cards.ToList());
             ViewModel.LoadedFiles.Clear();
             ViewModel.LoadedFilePaths.Clear();
+            _projectFilePath = null;
         }
     }
 

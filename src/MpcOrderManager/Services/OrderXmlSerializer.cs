@@ -17,14 +17,33 @@ namespace MpcOrderManager.Services;
 public static class OrderXmlSerializer
 {
     public static MpcOrder Load(string path)
+        => LoadCore(path, skipInvalidSlots: false).Order;
+
+    /// <summary>
+    /// Loads an order while discarding malformed, duplicate, sparse, and orphaned slot
+    /// declarations. Remaining front slots are compacted into a valid physical-card sequence.
+    /// Intended for user-supplied imports where retaining valid cards is preferable to rejecting
+    /// the entire file; exported files always use the strict, contiguous representation.
+    /// </summary>
+    public static OrderXmlLoadResult LoadSkippingInvalidSlots(string path) =>
+        LoadCore(path, skipInvalidSlots: true);
+
+    private static OrderXmlLoadResult LoadCore(string path, bool skipInvalidSlots)
     {
         // Explicit UTF-8 so typographic characters in names (e.g. "Yuna’s Pilgrimage") survive.
         using var reader = new StreamReader(path, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
         var doc = XDocument.Load(reader, LoadOptions.None);
-        return Parse(doc, Path.GetFileNameWithoutExtension(path));
+        return ParseCore(doc, Path.GetFileNameWithoutExtension(path), skipInvalidSlots);
     }
 
     public static MpcOrder Parse(XDocument doc, string sourceFile)
+        => ParseCore(doc, sourceFile, skipInvalidSlots: false).Order;
+
+    /// <summary>Parses XML while retaining and compacting only valid front slots.</summary>
+    public static OrderXmlLoadResult ParseSkippingInvalidSlots(XDocument doc, string sourceFile) =>
+        ParseCore(doc, sourceFile, skipInvalidSlots: true);
+
+    private static OrderXmlLoadResult ParseCore(XDocument doc, string sourceFile, bool skipInvalidSlots)
     {
         var root = doc.Root
             ?? throw new InvalidDataException("Order XML has no root element.");
@@ -51,21 +70,30 @@ public static class OrderXmlSerializer
         // Slot index -> card. Input may be out of order, but must ultimately be contiguous.
         var bySlot = new SortedDictionary<int, CardSlot>();
 
+        var skippedReferences = 0;
         foreach (var card in root.Element("fronts")?.Elements("card") ?? [])
         {
             var id = Trimmed(card.Element("id")?.Value);
             if (id is null)
             {
+                if (skipInvalidSlots) skippedReferences += CountSlotReferences(card.Element("slots")?.Value);
                 continue;
             }
 
             var name = Trimmed(card.Element("name")?.Value) ?? id;
             var query = Trimmed(card.Element("query")?.Value);
 
-            foreach (var slot in ParseSlots(card.Element("slots")?.Value))
+            var slots = ParseSlots(card.Element("slots")?.Value, skipInvalidSlots);
+            skippedReferences += slots.SkippedReferences;
+            foreach (var slot in slots.Slots)
             {
                 if (bySlot.ContainsKey(slot))
                 {
+                    if (skipInvalidSlots)
+                    {
+                        skippedReferences++;
+                        continue;
+                    }
                     throw new InvalidDataException($"Slot {slot} is declared more than once.");
                 }
                 bySlot[slot] = new CardSlot
@@ -84,16 +112,24 @@ public static class OrderXmlSerializer
             var id = Trimmed(card.Element("id")?.Value);
             if (id is null)
             {
+                if (skipInvalidSlots) skippedReferences += CountSlotReferences(card.Element("slots")?.Value);
                 continue;
             }
 
             var name = Trimmed(card.Element("name")?.Value) ?? id;
             var query = Trimmed(card.Element("query")?.Value);
 
-            foreach (var slot in ParseSlots(card.Element("slots")?.Value))
+            var slots = ParseSlots(card.Element("slots")?.Value, skipInvalidSlots);
+            skippedReferences += slots.SkippedReferences;
+            foreach (var slot in slots.Slots)
             {
                 if (!bySlot.TryGetValue(slot, out var target))
                 {
+                    if (skipInvalidSlots)
+                    {
+                        skippedReferences++;
+                        continue;
+                    }
                     throw new InvalidDataException($"Back slot {slot} has no corresponding front.");
                 }
 
@@ -103,22 +139,38 @@ public static class OrderXmlSerializer
             }
         }
 
-        for (var i = 0; i < bySlot.Count; i++)
+        if (skipInvalidSlots)
         {
-            if (!bySlot.ContainsKey(i)) throw new InvalidDataException("Order slots must be contiguous and zero-based.");
-            order.Slots.Add(bySlot[i]);
+            order.Slots.AddRange(bySlot.Values);
+        }
+        else
+        {
+            for (var i = 0; i < bySlot.Count; i++)
+            {
+                if (!bySlot.ContainsKey(i)) throw new InvalidDataException("Order slots must be contiguous and zero-based.");
+                order.Slots.Add(bySlot[i]);
+            }
         }
 
         var quantityText = Trimmed(details?.Element("quantity")?.Value);
         if (quantityText is not null)
         {
             if (!int.TryParse(quantityText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var declaredQuantity)
-                || declaredQuantity < 0 || declaredQuantity != order.Slots.Count)
+                || declaredQuantity < 0)
+            {
+                throw new InvalidDataException("The declared order quantity must match the contiguous slot count.");
+            }
+
+            if (skipInvalidSlots)
+            {
+                skippedReferences += Math.Max(0, declaredQuantity - order.Slots.Count);
+            }
+            else if (declaredQuantity != order.Slots.Count)
             {
                 throw new InvalidDataException("The declared order quantity must match the contiguous slot count.");
             }
         }
-        return order;
+        return new OrderXmlLoadResult(order, skippedReferences);
     }
 
     public static void Save(
@@ -333,20 +385,35 @@ public static class OrderXmlSerializer
     }
 
     /// <summary>Parses validated zero-based slot indices.</summary>
-    private static IEnumerable<int> ParseSlots(string? raw)
+    private static ParsedSlots ParseSlots(string? raw, bool skipInvalidSlots)
     {
+        var slots = new List<int>();
+        var skippedReferences = 0;
         if (string.IsNullOrWhiteSpace(raw))
         {
-            yield break;
+            return new(slots, skippedReferences);
         }
 
         foreach (var part in raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             if (!int.TryParse(part, NumberStyles.Integer, CultureInfo.InvariantCulture, out var slot) || slot < 0)
+            {
+                if (skipInvalidSlots)
+                {
+                    skippedReferences++;
+                    continue;
+                }
                 throw new InvalidDataException($"Invalid slot index '{part}'.");
-            yield return slot;
+            }
+            slots.Add(slot);
         }
+        return new(slots, skippedReferences);
     }
+
+    private static int CountSlotReferences(string? raw) =>
+        string.IsNullOrWhiteSpace(raw) ? 0 : raw.Split(',', StringSplitOptions.RemoveEmptyEntries).Length;
+
+    private sealed record ParsedSlots(IReadOnlyList<int> Slots, int SkippedReferences);
 
     private static bool ParseBool(string? value) =>
         !string.IsNullOrWhiteSpace(value)
@@ -355,3 +422,6 @@ public static class OrderXmlSerializer
     private static string? Trimmed(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 }
+
+/// <summary>Result of a recovering order import.</summary>
+public sealed record OrderXmlLoadResult(MpcOrder Order, int SkippedSlotReferences);

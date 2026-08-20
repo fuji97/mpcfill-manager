@@ -4,7 +4,6 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:views="using:MpcOrderManager.Views"
-    Title="Change card back"
     PrimaryButtonText="Use selected back"
     CloseButtonText="Cancel"
     DefaultButton="Primary"
@@ -18,6 +17,20 @@
         <x:Double x:Key="ContentDialogMaxHeight">1200</x:Double>
     </ContentDialog.Resources>
 
+    <!-- This dialog is the default-card-back picker. Keep the local-file action beside its
+         title so it is equally discoverable as the normal catalogue route. -->
+    <ContentDialog.Title>
+        <StackPanel Orientation="Horizontal" Spacing="12">
+            <TextBlock Text="Change card back" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" />
+            <Button x:Name="LocalFileButton" Click="OnUseLocalFileClicked">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <SymbolIcon Symbol="OpenFile" />
+                    <TextBlock Text="Use local file" />
+                </StackPanel>
+            </Button>
+        </StackPanel>
+    </ContentDialog.Title>
+
     <!-- Two top-level children occupying the same space: the ordinary catalogue UI, and (only
          while cropping a freshly-picked local file) ImageCropControl in its place. Cropping swaps
          content within this single ContentDialog rather than opening a second ContentDialog for
@@ -27,24 +40,19 @@
     <Grid>
         <!-- GridArea has a fixed size computed once in code-behind (SizeDialogToWindow), from the
              window size alone — never from the tile content — so repopulating PageTiles on every
-             page turn can't feed back into a resize. Row 3 (pagination) sits below the grid,
+             page turn can't feed back into a resize. The pagination row sits below the grid,
              outside any scrollable region, so it's always reachable. -->
         <Grid RowSpacing="12" Visibility="{x:Bind State.CatalogueAreaVisibility, Mode=OneWay}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-
-        <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="8">
-            <Button x:Name="LocalFileButton" Content="Use a local file instead…" Click="OnUseLocalFileClicked" />
-        </StackPanel>
 
         <!-- Shown only once a local file has been picked, replacing the plain catalogue browse
              with an explanation that a selection here now chooses the placeholder identity the
              local image "pretends to be", not the back image itself. -->
-        <InfoBar Grid.Row="1" IsOpen="{x:Bind State.IsInLocalFileMode, Mode=OneWay}"
+        <InfoBar Grid.Row="0" IsOpen="{x:Bind State.IsInLocalFileMode, Mode=OneWay}"
                  Severity="Informational" IsClosable="False"
                  Title="Choose a placeholder"
                  Message="Pick the card back this local image should pretend to be. Its catalogue art never overwrites your file — only its identity is used.">
@@ -53,7 +61,7 @@
             </InfoBar.ActionButton>
         </InfoBar>
 
-        <Grid x:Name="GridArea" Grid.Row="2">
+        <Grid x:Name="GridArea" Grid.Row="1">
             <ProgressRing IsActive="{x:Bind State.IsLoading, Mode=OneWay}" Width="32" Height="32" />
 
             <TextBlock Text="{x:Bind State.StatusText, Mode=OneWay}"
@@ -76,6 +84,21 @@
                         <Setter Property="Margin" Value="0,0,4,4" />
                         <Setter Property="MinWidth" Value="0" />
                         <Setter Property="MinHeight" Value="0" />
+                        <!-- PickerTile owns the rounded selection ring. Replacing the default
+                             container template prevents GridView's rectangular selected/focus
+                             chrome from rendering as a second border underneath it. -->
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="GridViewItem">
+                                    <ContentPresenter Content="{TemplateBinding Content}"
+                                                      ContentTemplate="{TemplateBinding ContentTemplate}"
+                                                      ContentTemplateSelector="{TemplateBinding ContentTemplateSelector}"
+                                                      ContentTransitions="{TemplateBinding ContentTransitions}"
+                                                      HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                      VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
                     </Style>
                 </GridView.ItemContainerStyle>
                 <GridView.ItemTemplate>
@@ -99,7 +122,7 @@
             </GridView>
         </Grid>
 
-        <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+        <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
             <Button Content="Previous" Click="OnPreviousPage" IsEnabled="{x:Bind State.CanGoPrevious, Mode=OneWay}" />
             <TextBlock Text="{x:Bind State.PageLabel, Mode=OneWay}" VerticalAlignment="Center" />
             <Button Content="Next" Click="OnNextPage" IsEnabled="{x:Bind State.CanGoNext, Mode=OneWay}" />

@@ -41,6 +41,9 @@ public sealed partial class ImageSearchDialog : ContentDialog
 
     private readonly PagedImagePickerController _pager;
     private readonly SearchFiltersEditor FilterEditor;
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _searchDebounceTimer;
+    private CancellationTokenSource? _searchCancellation;
+    private int _searchGeneration;
     // These filters are a short-lived refinement for this replacement-art search. They must not
     // change CurrentSearchFilters, which governs global validation and batch imports.
     private SearchFilters _localSearchFilters;
@@ -64,6 +67,9 @@ public sealed partial class ImageSearchDialog : ContentDialog
         _state.SourcesSummary = "All sources";
         _state.IncludeTagsSummary = "Include tags";
         _state.ExcludeTagsSummary = "Exclude tags";
+        _searchDebounceTimer = DispatcherQueue.CreateTimer();
+        _searchDebounceTimer.Interval = TimeSpan.FromMilliseconds(250);
+        _searchDebounceTimer.Tick += OnSearchDebounceTimerTick;
         _pager = new PagedImagePickerController(_cache, PageTiles, MinColumns * MinRows,
             (label, previous, next) =>
             {
@@ -79,7 +85,10 @@ public sealed partial class ImageSearchDialog : ContentDialog
         QueryBox.Text = seedQuery ?? string.Empty;
         PendingCustomImagePath = initialLocalFilePath;
 
-        FilterEditor = new SearchFiltersEditor(viewModel, _localSearchFilters);
+        // The picker flyout is deliberately narrow enough to fit above the card grid on a
+        // compact dialog. Ask the shared editor to stack its sections rather than letting its
+        // desktop-sized three-column layout overflow the Flyout.
+        FilterEditor = new SearchFiltersEditor(viewModel, _localSearchFilters, compactLayout: true);
         FilterHost.Content = FilterEditor;
 
         if (PendingCustomImagePath is not null)
@@ -99,12 +108,16 @@ public sealed partial class ImageSearchDialog : ContentDialog
 
             if (!string.IsNullOrWhiteSpace(QueryBox.Text))
             {
-                _ = RunSearchAsync();
+                StartSearchImmediately();
             }
         };
 
         Unloaded += (_, _) =>
         {
+            _searchDebounceTimer.Stop();
+            _searchDebounceTimer.Tick -= OnSearchDebounceTimerTick;
+            _searchCancellation?.Cancel();
+            _searchCancellation?.Dispose();
             _pager.Dispose();
             if (XamlRoot is not null)
             {
@@ -200,18 +213,12 @@ public sealed partial class ImageSearchDialog : ContentDialog
     // system" without re-triggering itself off the page repopulating PageTiles.
     private void OnXamlRootChanged(XamlRoot sender, XamlRootChangedEventArgs args) => SizeGridAreaToWindow();
 
-    private void OnFiltersExpanding(Expander sender, ExpanderExpandingEventArgs args) =>
-        DispatcherQueue.TryEnqueue(SizeGridAreaToWindow);
-
-    private void OnFiltersCollapsed(Expander sender, ExpanderCollapsedEventArgs args) =>
-        DispatcherQueue.TryEnqueue(SizeGridAreaToWindow);
-
     /// <summary>
     /// Sizes GridArea (and derives _pageSize from it) from the available window size alone —
     /// never from GridArea's own content, which would create a resize/reload feedback loop every
-    /// time a page turn repopulates PageTiles. The actual height of the query controls, optional
-    /// local-filter expander, and pagination is reserved first, so neither Next nor the dialog
-    /// actions can be pushed out of the picker on a short display.
+    /// time a page turn repopulates PageTiles. The query controls, fixed filter command, and
+    /// pagination are reserved first, so neither Next nor the dialog actions can be pushed out
+    /// of the picker on a short display.
     /// </summary>
     private void SizeGridAreaToWindow()
     {
@@ -231,10 +238,9 @@ public sealed partial class ImageSearchDialog : ContentDialog
 
         var gridWidth = dialogWidth - 64;
         // The final 112px allows for ContentDialog's title, action buttons, and template chrome.
-        // ActualHeight is zero only during the first layout pass; conservative fallbacks preserve
-        // a usable first paint before the queued second pass above refines it.
+        // The filter editor is a Flyout in SearchHeader, so its open state must never be included
+        // here: doing so would recalculate the page size and resize the result grid beneath it.
         var reservedHeight = Math.Max(40, SearchHeader.ActualHeight)
-            + Math.Max(36, FilterExpander.ActualHeight)
             + Math.Max(32, PaginationPanel.ActualHeight)
             + 112;
         var gridHeight = Math.Max(CellHeight, dialogHeight - reservedHeight);
@@ -259,17 +265,52 @@ public sealed partial class ImageSearchDialog : ContentDialog
     {
         if (e.Key == VirtualKey.Enter)
         {
-            _ = RunSearchAsync();
+            e.Handled = true;
+            StartSearchImmediately();
         }
     }
 
-    private void OnSearchClicked(object sender, RoutedEventArgs e) => _ = RunSearchAsync();
+    private void OnQueryBoxTextChanged(object sender, TextChangedEventArgs e)
+    {
+        // Match the workspace search: wait for a short pause before replacing the results, so
+        // its transitions are not restarted for every keystroke. The text is local to this dialog.
+        // Invalidate an in-flight request now; otherwise an older response could animate in
+        // during the debounce interval for the text the user has already replaced.
+        _searchGeneration++;
+        _searchCancellation?.Cancel();
+        _searchDebounceTimer.Stop();
+        _searchDebounceTimer.Start();
+    }
+
+    private void OnSearchDebounceTimerTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        sender.Stop();
+        _ = RunSearchAsync();
+    }
+
+    private void StartSearchImmediately()
+    {
+        _searchDebounceTimer.Stop();
+        _ = RunSearchAsync();
+    }
 
     private async Task RunSearchAsync()
     {
         var query = QueryBox.Text.Trim();
+        var searchGeneration = ++_searchGeneration;
+        _searchCancellation?.Cancel();
+        _searchCancellation?.Dispose();
+        var cancellation = _searchCancellation = new CancellationTokenSource();
+
         if (query.Length == 0)
         {
+            _state.StatusText = "Search for a card to see alternate art.";
+            _state.EmptyResultsVisibility = Visibility.Visible;
+            await _pager.ClearAsync().ConfigureAwait(true);
+            if (searchGeneration == _searchGeneration)
+            {
+                _state.IsSearching = false;
+            }
             return;
         }
 
@@ -281,7 +322,12 @@ public sealed partial class ImageSearchDialog : ContentDialog
         try
         {
             _localSearchFilters = FilterEditor.BuildFilters();
-            var ids = await _viewModel.SearchImagesAsync(query, _localSearchFilters).ConfigureAwait(true);
+            var ids = await _viewModel.SearchImagesAsync(query, _localSearchFilters, cancellation.Token).ConfigureAwait(true);
+
+            if (cancellation.IsCancellationRequested || searchGeneration != _searchGeneration)
+            {
+                return;
+            }
 
             if (ids.Count == 0)
             {
@@ -291,15 +337,27 @@ public sealed partial class ImageSearchDialog : ContentDialog
 
             await _pager.SetResultsAsync(ids).ConfigureAwait(true);
         }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            // A newer query owns the result area now.
+        }
         catch (Exception)
         {
+            if (searchGeneration != _searchGeneration)
+            {
+                return;
+            }
+
             _state.StatusText = "Search failed. Check your connection and try again.";
             _state.EmptyResultsVisibility = Visibility.Visible;
             await _pager.ClearAsync().ConfigureAwait(true);
         }
         finally
         {
-            _state.IsSearching = false;
+            if (searchGeneration == _searchGeneration)
+            {
+                _state.IsSearching = false;
+            }
         }
     }
 
