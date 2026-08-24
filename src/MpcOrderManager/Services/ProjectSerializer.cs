@@ -98,7 +98,7 @@ public static class ProjectSerializer
     /// <see cref="CardSlot.CustomFrontImagePath"/> to point there — the extracted copy, not
     /// whatever path the image originally lived at when the project was saved.
     /// </summary>
-    public static MpcProject Load(string path)
+    public static MpcProject Load(string path, string? extractionBaseDirectory = null)
     {
         using var archive = ZipFile.OpenRead(path);
         ValidateArchive(archive);
@@ -161,9 +161,10 @@ public static class ProjectSerializer
             .Where(v => !string.IsNullOrWhiteSpace(v))
             .ToList() ?? [];
 
-        var extractDirectory = Path.Combine(
+        extractionBaseDirectory ??= Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "MpcOrderManager", "projects", Guid.NewGuid().ToString("N"));
+            "MpcOrderManager", "projects");
+        var extractDirectory = Path.Combine(extractionBaseDirectory, Guid.NewGuid().ToString("N"));
 
         var extractedByFileName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 

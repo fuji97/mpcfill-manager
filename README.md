@@ -19,6 +19,8 @@ to mpcfill.com.
 - **Oversize warning** when an order exceeds MPC's 612-card project maximum.
 - **Self-contained projects** (`.mpcproj`) that embed custom artwork and preserve groups.
 - **Transactional package export** that verifies `order.xml` and custom artwork before replacement.
+- **Silhouette Cameo PDF export** with official A4/Letter standard-card layouts, selectable
+  3- or 4-mark registration, print bleed, and long-edge duplex back alignment.
 
 ## Requirements
 
@@ -30,6 +32,27 @@ to mpcfill.com.
   than what this app targets.
 
 No Visual Studio required — the app builds and runs with the .NET CLI alone.
+
+## Packaged installer (MSIX)
+
+Create a self-contained, signed MSIX installer for the current architecture:
+
+```powershell
+.\scripts\New-AppPackage.ps1 -Version 1.0.0
+```
+
+The command writes the `.msix`, its public signing certificate (`.cer`), and
+`Install-MpcOrderManager.ps1` to `artifacts/`. Install it with:
+
+```powershell
+.\artifacts\Install-MpcOrderManager.ps1 -PackagePath .\artifacts\MpcOrderManager-1.0.0.0-win-x64.msix -TrustSelfSignedCertificate
+```
+
+By default the script generates a development certificate for local/internal use. For a public
+release, pass a CA-trusted code-signing PFX via `-CertificatePath` and
+`-CertificatePassword`; the package manifest automatically uses that certificate's publisher.
+`-TrustSelfSignedCertificate` is only for a package made with the generated development certificate;
+it adds that certificate to the current user's trusted root store.
 
 ## Build and run
 
@@ -46,6 +69,7 @@ dotnet run   --project src/MpcOrderManager/MpcOrderManager.csproj
 | Project | Purpose |
 |---|---|
 | `src/MpcOrderManager.Core` | UI-free library: models, XML serializer, merger, API client, image cache. Compiles the files under `src/MpcOrderManager/{Models,Services}` so tests never need the Windows App SDK. |
+| `src/MpcOrderManager.Autofill` | UI-free browser automation and native PDF export services. |
 | `src/MpcOrderManager` | The WinUI 3 app (XAML, view models). |
 | `tests/MpcOrderManager.Tests` | xUnit tests. Tests needing the real order corpus skip themselves when it is absent. |
 
@@ -98,6 +122,22 @@ paths. Malformed or oversized project archives are rejected.
 Batch import accepts decklist text, five-column CSV, Drive file links, and the deck sites shown in
 the dialog; it is capped at MPC's 612-card maximum. The cache is under
 `%LOCALAPPDATA%\\MpcOrderManager`; deleting it is safe and simply re-downloads previews.
+
+## Silhouette Cameo printing
+
+Choose **Silhouette PDF** from the title-bar command area. The export uses the current order's
+full-resolution fronts, global back, per-card back overrides, and local custom images. It produces
+eight standard 63 × 88 mm cards per sheet and supports:
+
+- A4 with `a4-standard-v5.studio3`.
+- US Letter with `letter-standard-v6.studio3`.
+- Three registration marks for Cameo 1–5, or four marks for Cameo 5 Alpha.
+- Optional back pages, mirrored for long-edge duplex printing.
+
+Download the matching official cutting template from
+[Silhouette Card Maker's `cutting_templates` folder](https://github.com/Alan-Cha/silhouette-card-maker/tree/main/cutting_templates).
+Print the PDF at **actual size / 100%**; when backs are included, select **flip on long edge**.
+The PDF generator is native .NET and does not require Python or a separate script installation.
 
 ## Tests
 

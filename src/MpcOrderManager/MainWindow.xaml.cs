@@ -310,7 +310,156 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>Uses the same explicit oversize acknowledgement for every export format.</summary>
+    /// <summary>
+    /// Creates print-ready standard-card sheets that align with Silhouette Card Maker's
+    /// official cutting templates. Image preparation uses the same validated full-resolution
+    /// cache as browser Autofill.
+    /// </summary>
+    private async void OnExportSilhouettePdf(object sender, RoutedEventArgs e)
+    {
+        if (!ViewModel.HasCards || ViewModel.IsBusy)
+        {
+            return;
+        }
+
+        var options = await PickSilhouettePdfOptionsAsync();
+        if (options is null)
+        {
+            return;
+        }
+
+        var picker = new FileSavePicker
+        {
+            SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
+            SuggestedFileName = "silhouette-cards",
+        };
+        picker.FileTypeChoices.Add("PDF document", [".pdf"]);
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, Hwnd);
+
+        var file = await picker.PickSaveFileAsync();
+        if (file is null)
+        {
+            return;
+        }
+
+        ViewModel.IsBusy = true;
+        try
+        {
+            var order = ViewModel.BuildCurrentOrder();
+            var exporter = new SilhouettePdfExporter();
+            var source = new CachedAutofillImageSource(ViewModel.ImageCache);
+            var progress = new Progress<SilhouettePdfProgress>(p =>
+                ViewModel.Status = $"Preparing print images… {p.CompletedImages}/{p.TotalImages} — {p.CurrentImage}");
+            var result = await exporter.ExportAsync(
+                order,
+                file.Path,
+                options,
+                source,
+                progress);
+
+            ViewModel.Status = $"Exported {result.Sheets} Silhouette sheet(s) to {Path.GetFileName(result.Path)}.";
+            var duplexInstructions = options.IncludeBacks
+                ? "Print at actual size (100%) with duplex long-edge binding."
+                : "Print at actual size (100%).";
+            await ShowMessageAsync(
+                "Silhouette PDF exported",
+                $"Created {result.Pages} page(s) for {result.Sheets} sheet(s).\n\n"
+                + $"Cutting template: {result.CuttingTemplate}\n"
+                + $"{duplexInstructions}\n\n"
+                + "The matching template is available from the Silhouette Card Maker project's cutting_templates folder.");
+        }
+        catch (Exception ex)
+        {
+            await ShowMessageAsync("Silhouette PDF export failed", ex.Message);
+        }
+        finally
+        {
+            ViewModel.IsBusy = false;
+        }
+    }
+
+    private async Task<SilhouettePdfOptions?> PickSilhouettePdfOptionsAsync()
+    {
+        var paper = new ComboBox
+        {
+            Header = "Paper and cutting template",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            SelectedIndex = 0,
+            Items =
+            {
+                new ComboBoxItem { Content = "A4 — a4-standard-v5.studio3" },
+                new ComboBoxItem { Content = "US Letter — letter-standard-v6.studio3" },
+            },
+        };
+        var registration = new ComboBox
+        {
+            Header = "Registration marks",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            SelectedIndex = 0,
+            Items =
+            {
+                new ComboBoxItem { Content = "3 marks — Cameo 1–5" },
+                new ComboBoxItem { Content = "4 marks — Cameo 5 Alpha" },
+            },
+        };
+        var includeBacks = new CheckBox
+        {
+            Content = "Include card backs for duplex printing",
+            IsChecked = true,
+        };
+        var templatesLink = new HyperlinkButton
+        {
+            Content = "Silhouette Card Maker templates and instructions",
+            NavigateUri = new Uri("https://github.com/Alan-Cha/silhouette-card-maker/tree/main/cutting_templates"),
+            Padding = new Thickness(0),
+        };
+        var content = new StackPanel
+        {
+            Width = 420,
+            Spacing = 12,
+            Children =
+            {
+                new TextBlock
+                {
+                    Text = "Creates 63 × 88 mm standard-card sheets with the official 4 × 2 layout, registration marks, and print bleed.",
+                    TextWrapping = TextWrapping.Wrap,
+                },
+                paper,
+                registration,
+                includeBacks,
+                new TextBlock
+                {
+                    Text = "For two-sided cards, print at actual size and choose long-edge duplex binding.",
+                    TextWrapping = TextWrapping.Wrap,
+                    Opacity = 0.7,
+                },
+                templatesLink,
+            },
+        };
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Content.XamlRoot,
+            Title = "Export for Silhouette Cameo",
+            Content = content,
+            PrimaryButtonText = "Choose PDF",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        {
+            return null;
+        }
+
+        return new SilhouettePdfOptions(
+            paper.SelectedIndex == 1 ? SilhouettePaperSize.Letter : SilhouettePaperSize.A4,
+            registration.SelectedIndex == 1
+                ? SilhouetteRegistrationMarks.Four
+                : SilhouetteRegistrationMarks.Three,
+            includeBacks.IsChecked == true);
+    }
+
+    /// <summary>Uses the same explicit oversize acknowledgement for MPC project exports.</summary>
     private async Task<bool> ConfirmOversizeExportAsync()
     {
         if (!ViewModel.IsOversize)
