@@ -7,6 +7,7 @@ public sealed record TargetSiteDefinition(string BaseUrl, string StartingRoute, 
     public string StartingUrl => Url(StartingRoute);
     public string LoginUrl => Url("login.aspx");
     public string SavedProjectsUrl => Url("design/dn_temporary_designes.aspx");
+    public string PersonalizeUrl => Url("products/pro_item_process_flow.aspx");
     public string InsertFrontsUrl => Url("products/playingcard/design/dn_playingcards_front_dynamic.aspx");
 }
 

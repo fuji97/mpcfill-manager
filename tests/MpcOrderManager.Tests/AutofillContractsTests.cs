@@ -18,6 +18,8 @@ public class AutofillContractsTests
 
         Assert.Equal(supportsFoil, definition.SupportsFoil);
         Assert.StartsWith("https://", definition.StartingUrl, StringComparison.Ordinal);
+        Assert.EndsWith("/products/pro_item_process_flow.aspx", definition.PersonalizeUrl, StringComparison.Ordinal);
+        Assert.DoesNotContain("/design/products/", definition.PersonalizeUrl, StringComparison.Ordinal);
     }
 
     [Fact]

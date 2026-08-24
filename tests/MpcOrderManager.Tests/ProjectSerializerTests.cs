@@ -73,7 +73,7 @@ public class ProjectSerializerTests : IDisposable
         var path = ProjectPath();
         ProjectSerializer.Save(project, path);
 
-        var loaded = ProjectSerializer.Load(path);
+        var loaded = ProjectSerializer.Load(path, _root);
 
         Assert.Equal(3, loaded.Order.Slots.Count);
         Assert.Equal("BACK1", loaded.Order.CardbackId);
@@ -112,7 +112,7 @@ public class ProjectSerializerTests : IDisposable
         File.Delete(customPath);
         Assert.False(File.Exists(customPath));
 
-        var loaded = ProjectSerializer.Load(path);
+        var loaded = ProjectSerializer.Load(path, _root);
 
         var slot = Assert.Single(loaded.Order.Slots);
         Assert.True(slot.HasCustomFrontImage);
@@ -135,7 +135,7 @@ public class ProjectSerializerTests : IDisposable
         var path = ProjectPath();
         ProjectSerializer.Save(project, path);
 
-        var loaded = ProjectSerializer.Load(path);
+        var loaded = ProjectSerializer.Load(path, _root);
 
         Assert.Equal(2, loaded.Order.Slots.Count);
         Assert.Equal(loaded.Order.Slots[0].CustomFrontImagePath, loaded.Order.Slots[1].CustomFrontImagePath);
@@ -157,7 +157,7 @@ public class ProjectSerializerTests : IDisposable
 
         var path = ProjectPath();
         ProjectSerializer.Save(new MpcProject { Order = order }, path);
-        var loaded = ProjectSerializer.Load(path);
+        var loaded = ProjectSerializer.Load(path, _root);
 
         var actual = loaded.Order.Slots.Select(s => s.BackId ?? loaded.Order.CardbackId ?? "").ToList();
 
@@ -181,7 +181,7 @@ public class ProjectSerializerTests : IDisposable
 
         var path = ProjectPath();
         ProjectSerializer.Save(new MpcProject { Order = order }, path);
-        var loaded = ProjectSerializer.Load(path);
+        var loaded = ProjectSerializer.Load(path, _root);
 
         Assert.Equal("Group One", loaded.Order.Slots[0].SourceFile);
         Assert.Equal("Group Two", loaded.Order.Slots[1].SourceFile);
@@ -208,7 +208,7 @@ public class ProjectSerializerTests : IDisposable
 
         var path = ProjectPath();
         ProjectSerializer.Save(project, path);
-        var loaded = ProjectSerializer.Load(path);
+        var loaded = ProjectSerializer.Load(path, _root);
 
         Assert.Equal(["Empty Group One", "Empty Group Two"], loaded.EmptyExplicitGroups);
     }
@@ -261,7 +261,7 @@ public class ProjectSerializerTests : IDisposable
         var path = ProjectPath();
         ProjectSerializer.Save(project, path);
 
-        var loaded = ProjectSerializer.Load(path);
+        var loaded = ProjectSerializer.Load(path, _root);
 
         Assert.True(loaded.Order.HasCustomCardback);
         Assert.Equal("BACKDRIVE", loaded.Order.CardbackId);
@@ -289,7 +289,7 @@ public class ProjectSerializerTests : IDisposable
         File.Delete(backPath);
         Assert.False(File.Exists(backPath));
 
-        var loaded = ProjectSerializer.Load(path);
+        var loaded = ProjectSerializer.Load(path, _root);
 
         Assert.True(loaded.Order.HasCustomCardback);
         Assert.True(File.Exists(loaded.Order.CustomCardbackImagePath));
@@ -311,7 +311,7 @@ public class ProjectSerializerTests : IDisposable
         var path = ProjectPath();
         ProjectSerializer.Save(project, path);
 
-        var loaded = ProjectSerializer.Load(path);
+        var loaded = ProjectSerializer.Load(path, _root);
 
         Assert.True(loaded.Order.HasCustomCardback);
         Assert.NotEqual(loaded.Order.CustomCardbackImagePath, loaded.Order.Slots[0].CustomFrontImagePath);
@@ -328,7 +328,7 @@ public class ProjectSerializerTests : IDisposable
 
         var path = ProjectPath();
         ProjectSerializer.Save(new MpcProject { Order = order }, path);
-        var loaded = ProjectSerializer.Load(path);
+        var loaded = ProjectSerializer.Load(path, _root);
 
         Assert.Equal("BACK1", loaded.Order.CardbackId);
         Assert.False(loaded.Order.HasCustomCardback);
