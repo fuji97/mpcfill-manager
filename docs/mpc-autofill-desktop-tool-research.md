@@ -84,3 +84,10 @@ must be opt-in (`MPC_AUTOFILL_LIVE_TESTS=1`) and use disposable projects: single
 and per-slot backs across all six targets, with manual authenticated coverage for
 autosave/append/continue. Every live test ends at review and must not add a cart
 item or submit an order.
+
+For a repeatable local preflight, run `scripts/Test-Autofill.ps1 -InputPath <path>`.
+It accepts either an exported `order.xml` or a self-contained `.mpcproj` and does
+not open a browser by default. Add `-Live` to create a disposable project in Edge;
+the default live path is anonymous and non-interactive, stops at the review page,
+and leaves the browser open. Use `-Authenticated` or `-Interactive` only when the
+corresponding manual account flow is intentionally being tested.

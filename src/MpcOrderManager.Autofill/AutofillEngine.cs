@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Collections.Concurrent;
 using OpenQA.Selenium;
 using OpenQA.Selenium.Chrome;
 using OpenQA.Selenium.Edge;
@@ -14,6 +15,11 @@ namespace MpcOrderManager.Autofill;
 /// </summary>
 public sealed class AutofillEngine : IAutofillEngine
 {
+    // An Autofill run deliberately hands the live editor to the user. Keeping the driver rooted
+    // prevents Dispose/finalization from closing that browser while the app is still running;
+    // Chromium's detach option keeps it open when the CLI process itself exits.
+    private static readonly ConcurrentBag<IWebDriver> RetainedDrivers = [];
+
     private sealed record PreparedImage(string Id, string Name, string Path, IReadOnlyList<int> Slots);
 
     public async Task<AutofillRunResult> RunAsync(MpcOrder order, AutofillOptions options,
@@ -59,7 +65,8 @@ public sealed class AutofillEngine : IAutofillEngine
         var count = plan.ProjectCount;
         var images = await PrepareAsync(plan, source, progress, token).ConfigureAwait(false);
         var target = TargetSites.For(options.TargetSite);
-        using var driver = CreateDriver(options);
+        var driver = CreateDriver(options);
+        RetainedDrivers.Add(driver);
         driver.Manage().Timeouts().ImplicitWait = TimeSpan.FromSeconds(5);
         driver.Manage().Timeouts().PageLoad = TimeSpan.FromSeconds(45);
         Report(progress, AutofillPhase.StartingBrowser, index, count, 0, images.Count, message: "Opening printing site…");
@@ -74,10 +81,11 @@ public sealed class AutofillEngine : IAutofillEngine
 
         var fronts = images.Where(x => x.Id.StartsWith("front:", StringComparison.Ordinal)).ToList();
         await UploadFaceAsync(driver, fronts, AutofillPhase.UploadingFronts, order, options, progress, interaction, index, count, token).ConfigureAwait(false);
-        await PageToBacksAsync(driver, order, token).ConfigureAwait(false);
+        PageToBacks(driver, order, token);
         var backs = images.Where(x => x.Id.StartsWith("back:", StringComparison.Ordinal)).ToList();
         await UploadFaceAsync(driver, backs, AutofillPhase.UploadingBacks, order, options, progress, interaction, index, count, token).ConfigureAwait(false);
-        NextStep(driver); NextStep(driver);
+        NextStepAndWait(driver, token);
+        NextStepAndWait(driver, token);
         Report(progress, AutofillPhase.Reviewing, index, count, images.Count, images.Count, order.Quantity * 2, order.Quantity * 2,
             message: "Cards populated. Review the project in the browser; cart and checkout are never automated.");
     }
@@ -129,7 +137,7 @@ public sealed class AutofillEngine : IAutofillEngine
         await interaction.WaitForUserAsync("Sign in required", "Sign in to the printing site in the browser. Return here after the account page has loaded.", token).ConfigureAwait(false);
     }
 
-    private static async Task DefineNewProjectAsync(IWebDriver driver, TargetSiteDefinition target, MpcOrder order,
+    private static Task DefineNewProjectAsync(IWebDriver driver, TargetSiteDefinition target, MpcOrder order,
         IProgress<AutofillProgress>? progress, int index, int count, CancellationToken token)
     {
         driver.Navigate().GoToUrl(target.StartingUrl);
@@ -139,12 +147,17 @@ public sealed class AutofillEngine : IAutofillEngine
         new SelectElement(driver.FindElement(By.Id("dro_paper_type"))).SelectByText(siteStock);
         SelectSmallestBracket(driver, "dro_choosesize", order.Quantity);
         if (order.Details.Foil && target.SupportsFoil) new SelectElement(driver.FindElement(By.Id("dro_product_effect"))).SelectByValue("EF_055");
-        ((IJavaScriptExecutor)driver).ExecuteScript("doPersonalize('products/pro_item_process_flow.aspx');");
-        await Task.Delay(1000, token).ConfigureAwait(false);
-        driver.SwitchTo().Frame("sysifm_loginFrame");
-        var quantity = driver.FindElement(By.Id("txt_card_number")); quantity.Clear(); quantity.SendKeys(order.Quantity.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        ((IJavaScriptExecutor)driver).ExecuteScript(
+            "doPersonalize(arguments[0]);",
+            target.PersonalizeUrl);
+        WaitForFrameAndSwitch(driver, "sysifm_loginFrame", token);
+        var quantity = WaitForElement(driver, By.Id("txt_card_number"), token);
+        quantity.Clear();
+        quantity.SendKeys(order.Quantity.ToString(System.Globalization.CultureInfo.InvariantCulture));
         ((IJavaScriptExecutor)driver).ExecuteScript("setMode('ImageText', 0);");
         driver.SwitchTo().DefaultContent();
+        WaitForFrameToClose(driver, "sysifm_loginFrame", token);
+        return Task.CompletedTask;
     }
 
     private static async Task ContinueProjectAsync(IWebDriver driver, TargetSiteDefinition target, MpcOrder order, AutofillFulfilment fulfilment,
@@ -197,12 +210,65 @@ public sealed class AutofillEngine : IAutofillEngine
         }
     }
 
-    private static async Task PageToBacksAsync(IWebDriver driver, MpcOrder order, CancellationToken token)
+    private static void PageToBacks(IWebDriver driver, MpcOrder order, CancellationToken token)
     {
-        NextStep(driver); await Task.Delay(750, token).ConfigureAwait(false); NextStep(driver); await Task.Delay(750, token).ConfigureAwait(false);
-        ((IJavaScriptExecutor)driver).ExecuteScript($"setMode('ImageText', {(order.Slots.Select(s => s.BackId).Distinct().Count() <= 1 ? 1 : 0)});");
+        NextStepAndWait(driver, token);
+        NextStepAndWait(driver, token);
+        ((IJavaScriptExecutor)driver).ExecuteScript("""
+            try {
+                oDesign.layout.readyDesignCount();
+            } catch (error) {
+                // The current MPC page can throw from its save hook after showing the mode
+                // popup. If it failed before rendering, invoke the popup renderer directly.
+                try { oDesign.layout.renderDesignCount(); } catch (_) { }
+            }
+            """);
+        WaitForFrameAndSwitch(driver, "sysifm_loginFrame", token);
+        WaitForJavaScriptFunction(driver, "setMode", token);
+        var distinctBacks = order.Slots.Select(s =>
+            s.CustomBackImagePath ?? s.BackId
+            ?? order.CustomCardbackImagePath ?? order.CardbackId).Distinct(StringComparer.Ordinal).Count();
+        ((IJavaScriptExecutor)driver).ExecuteScript($"setMode('ImageText', {(distinctBacks <= 1 ? 1 : 0)});");
+        driver.SwitchTo().DefaultContent();
+        WaitForFrameToClose(driver, "sysifm_loginFrame", token);
     }
     private static void NextStep(IWebDriver driver) => ((IJavaScriptExecutor)driver).ExecuteScript("oDesign.setNextStep();");
+    private static void NextStepAndWait(IWebDriver driver, CancellationToken token)
+    {
+        WaitForEditorReady(driver, token);
+        var previousUrl = driver.Url;
+        NextStep(driver);
+        var wait = new WebDriverWait(driver, TimeSpan.FromSeconds(45))
+        {
+            Message = $"The printing site did not advance from {previousUrl}."
+        };
+        wait.IgnoreExceptionTypes(typeof(StaleElementReferenceException), typeof(WebDriverException));
+        wait.Until(d =>
+            !string.Equals(d.Url, previousUrl, StringComparison.Ordinal)
+            && string.Equals(
+                ((IJavaScriptExecutor)d).ExecuteScript("return document.readyState") as string,
+                "complete",
+                StringComparison.Ordinal), token);
+    }
+    private static void WaitForEditorReady(IWebDriver driver, CancellationToken token)
+    {
+        var wait = new WebDriverWait(driver, TimeSpan.FromSeconds(120))
+        {
+            Message = "The printing-site editor did not finish saving the populated card faces."
+        };
+        wait.IgnoreExceptionTypes(typeof(StaleElementReferenceException), typeof(WebDriverException));
+        wait.Until(d => ((IJavaScriptExecutor)d).ExecuteScript("""
+            return typeof oDesign !== 'undefined'
+                && typeof oDesign.setNextStep === 'function'
+                && (!oDesign.layout
+                    || (typeof oDesign.layout.checkAllowDo === 'function'
+                        && oDesign.layout.checkAllowDo()
+                        && typeof oDesign.layout.getEmptyDesigns === 'function'
+                        && oDesign.layout.getEmptyDesigns().length === 0))
+                && (typeof oLayer === 'undefined' || oLayer.LoadStatus !== 'Loading')
+                && (typeof oDesignImage === 'undefined' || oDesignImage.UploadStatus !== 'Uploading');
+            """) is true, token);
+    }
     private static async Task WaitForUploadAsync(IWebDriver driver, CancellationToken token)
     {
         for (var i = 0; i < 120; i++)
@@ -212,6 +278,62 @@ public sealed class AutofillEngine : IAutofillEngine
             await Task.Delay(500, token).ConfigureAwait(false);
         }
         throw new TimeoutException("The printing site did not finish uploading the image.");
+    }
+    private static IWebElement WaitForElement(IWebDriver driver, By by, CancellationToken token)
+    {
+        var wait = new WebDriverWait(driver, TimeSpan.FromSeconds(45))
+        {
+            Message = $"The printing site did not expose {by} before the editor timeout."
+        };
+        wait.IgnoreExceptionTypes(typeof(NoSuchElementException), typeof(StaleElementReferenceException));
+        return wait.Until(d => d.FindElement(by), token);
+    }
+    private static void WaitForFrameAndSwitch(IWebDriver driver, string frameName, CancellationToken token)
+    {
+        var wait = new WebDriverWait(driver, TimeSpan.FromSeconds(45))
+        {
+            Message = $"The printing site did not expose editor frame '{frameName}' before the timeout."
+        };
+        wait.IgnoreExceptionTypes(typeof(NoSuchFrameException), typeof(NoSuchElementException), typeof(StaleElementReferenceException));
+        wait.Until(d =>
+        {
+            foreach (var handle in d.WindowHandles)
+            {
+                d.SwitchTo().Window(handle);
+                d.SwitchTo().DefaultContent();
+                var frame = d.FindElements(By.TagName("iframe")).FirstOrDefault(candidate =>
+                    string.Equals(candidate.GetAttribute("name"), frameName, StringComparison.Ordinal)
+                    || string.Equals(candidate.GetAttribute("id"), frameName, StringComparison.Ordinal));
+                if (frame is null) continue;
+                d.SwitchTo().Frame(frame);
+                return true;
+            }
+            return false;
+        }, token);
+    }
+    private static void WaitForJavaScriptFunction(IWebDriver driver, string functionName, CancellationToken token)
+    {
+        var wait = new WebDriverWait(driver, TimeSpan.FromSeconds(45))
+        {
+            Message = $"The printing-site editor did not expose JavaScript function '{functionName}'."
+        };
+        wait.IgnoreExceptionTypes(typeof(WebDriverException));
+        wait.Until(d => string.Equals(
+            ((IJavaScriptExecutor)d).ExecuteScript($"return typeof {functionName}") as string,
+            "function",
+            StringComparison.Ordinal), token);
+    }
+    private static void WaitForFrameToClose(IWebDriver driver, string frameName, CancellationToken token)
+    {
+        var wait = new WebDriverWait(driver, TimeSpan.FromSeconds(45))
+        {
+            Message = $"The printing-site editor did not finish applying mode selection in frame '{frameName}'."
+        };
+        wait.IgnoreExceptionTypes(typeof(StaleElementReferenceException), typeof(WebDriverException));
+        wait.Until(d => d.FindElements(By.TagName("iframe")).All(frame =>
+            !(string.Equals(frame.GetAttribute("name"), frameName, StringComparison.Ordinal)
+              || string.Equals(frame.GetAttribute("id"), frameName, StringComparison.Ordinal))
+            || !frame.Displayed), token);
     }
     private static void SelectSmallestBracket(IWebDriver driver, string id, int quantity)
     {

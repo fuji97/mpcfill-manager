@@ -101,6 +101,10 @@
                 <AppBarButton Icon="Download" Label="Export package" Click="OnExportPackage"
                               IsEnabled="{x:Bind ViewModel.CanExport, Mode=OneWay}"
                               ToolTipService.ToolTip="Write order.xml plus a cards/ folder of images, ready for the desktop tool" />
+                <AppBarButton Icon="Print" Label="Silhouette PDF" Click="OnExportSilhouettePdf"
+                              IsEnabled="{x:Bind ViewModel.CanExport, Mode=OneWay}"
+                              AutomationProperties.Name="Export Silhouette PDF"
+                              ToolTipService.ToolTip="Create print-ready sheets for official Silhouette Card Maker cutting templates" />
                 <AppBarButton Icon="Play" Label="Autofill" Click="OnAutofill"
                               IsEnabled="{x:Bind ViewModel.CanExport, Mode=OneWay}"
                               ToolTipService.ToolTip="Open a printing-site project and populate it in an external browser" />

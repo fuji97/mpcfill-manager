@@ -4,20 +4,26 @@ using MpcOrderManager.Services;
 
 var arguments = args.ToList();
 var orderPath = OptionValue(arguments, "--order");
-if (string.IsNullOrWhiteSpace(orderPath) || !File.Exists(orderPath))
+var projectPath = OptionValue(arguments, "--project");
+if ((string.IsNullOrWhiteSpace(orderPath) == string.IsNullOrWhiteSpace(projectPath))
+    || !File.Exists(orderPath ?? projectPath))
 {
-    Console.Error.WriteLine("Usage: dotnet run --project src/MpcOrderManager.Autofill.Cli -- --order <order.xml> [--dry-run] [--anonymous] [--non-interactive]");
+    Console.Error.WriteLine("Usage: dotnet run --project src/MpcOrderManager.Autofill.Cli -- (--order <order.xml> | --project <project.mpcproj>) [--dry-run] [--anonymous] [--non-interactive]");
     return 64;
 }
 
-var loaded = OrderXmlSerializer.LoadSkippingInvalidSlots(orderPath);
+var inputPath = Path.GetFullPath(orderPath ?? projectPath!);
+using var projectExtraction = projectPath is null ? null : new TemporaryDirectory();
+var (order, skippedSlotReferences) = projectPath is not null
+    ? (ProjectSerializer.Load(inputPath, projectExtraction!.Path).Order, 0)
+    : LoadOrder(inputPath);
 var anonymous = arguments.Contains("--anonymous", StringComparer.OrdinalIgnoreCase);
 var nonInteractive = arguments.Contains("--non-interactive", StringComparer.OrdinalIgnoreCase);
 var options = new AutofillOptions(AutoSaveThreshold: anonymous ? null : 5);
-var plans = AutofillPreflight.Build(loaded.Order, options);
-Console.WriteLine($"Loaded {loaded.Order.Quantity} cards from {Path.GetFileName(orderPath)}.");
-if (loaded.SkippedSlotReferences > 0)
-    Console.WriteLine($"Skipped {loaded.SkippedSlotReferences} invalid slot reference(s).");
+var plans = AutofillPreflight.Build(order, options);
+Console.WriteLine($"Loaded {order.Quantity} cards from {Path.GetFileName(inputPath)}.");
+if (skippedSlotReferences > 0)
+    Console.WriteLine($"Skipped {skippedSlotReferences} invalid slot reference(s).");
 Console.WriteLine($"Prepared {plans.Count} project(s) with {plans.Sum(plan => plan.ImageRequests.Count)} unique image request(s).");
 if (anonymous)
     Console.WriteLine("Anonymous mode enabled: the new-project flow will not pause for sign-in.");
@@ -38,9 +44,9 @@ Console.CancelKeyPress += (_, eventArgs) =>
 using var cache = new ImageCache();
 var engine = new AutofillEngine();
 var result = await engine.RunAsync(
-    loaded.Order,
+    order,
     options,
-    new ConsoleAutofillImageSource(cache, Path.GetDirectoryName(Path.GetFullPath(orderPath))!),
+    new ConsoleAutofillImageSource(cache, Path.GetDirectoryName(inputPath)!),
     new ConsoleProgress(),
     new ConsoleInteraction(nonInteractive),
     cancellation.Token);
@@ -49,6 +55,12 @@ Console.WriteLine(result.Completed
     ? "Autofill reached the browser review page. Cart and checkout were not automated."
     : result.Error ?? "Autofill cancelled.");
 return result.Completed ? 0 : result.Cancelled ? 2 : 1;
+
+static (MpcOrder Order, int SkippedSlotReferences) LoadOrder(string path)
+{
+    var loaded = OrderXmlSerializer.LoadSkippingInvalidSlots(path);
+    return (loaded.Order, loaded.SkippedSlotReferences);
+}
 
 static string? OptionValue(IReadOnlyList<string> values, string option)
 {
@@ -90,6 +102,23 @@ sealed class ConsoleAutofillImageSource(ImageCache cache, string orderDirectory)
         var relative = Path.GetRelativePath(directory, path);
         return !relative.Equals("..", StringComparison.Ordinal)
                && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+    }
+}
+
+sealed class TemporaryDirectory : IDisposable
+{
+    public TemporaryDirectory()
+    {
+        Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "mpc-autofill-cli", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path);
+    }
+
+    public string Path { get; }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(Path))
+            Directory.Delete(Path, recursive: true);
     }
 }
 
