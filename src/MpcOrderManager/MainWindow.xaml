@@ -30,6 +30,18 @@
           Drop="OnDrop"
           DragLeave="OnDragLeave">
 
+        <Grid.KeyboardAccelerators>
+            <KeyboardAccelerator Key="N" Modifiers="Control" Invoked="OnNewProjectKeyboardAcceleratorInvoked" />
+            <KeyboardAccelerator Key="O" Modifiers="Control" Invoked="OnOpenProjectKeyboardAcceleratorInvoked" />
+            <KeyboardAccelerator Key="S" Modifiers="Control" Invoked="OnSaveProjectKeyboardAcceleratorInvoked" />
+            <KeyboardAccelerator Key="S" Modifiers="Control,Shift" Invoked="OnSaveProjectAsKeyboardAcceleratorInvoked" />
+            <KeyboardAccelerator Key="O" Modifiers="Control,Shift" Invoked="OnOpenFilesKeyboardAcceleratorInvoked" />
+            <KeyboardAccelerator Key="I" Modifiers="Control,Shift" Invoked="OnBatchImportKeyboardAcceleratorInvoked" />
+            <KeyboardAccelerator Key="G" Modifiers="Control" Invoked="OnCreateGroupKeyboardAcceleratorInvoked" />
+            <KeyboardAccelerator Key="F" Modifiers="Control" Invoked="OnQuickSearchKeyboardAcceleratorInvoked" />
+            <KeyboardAccelerator Key="Delete" Invoked="OnRemoveSelectedKeyboardAcceleratorInvoked" />
+        </Grid.KeyboardAccelerators>
+
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -66,55 +78,142 @@
                         HorizontalAlignment="Left" Background="Transparent">
                 <AppBarButton Icon="Add" Label="New" Click="OnNewProject"
                               IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
-                              ToolTipService.ToolTip="Start a new empty project" />
+                              ToolTipService.ToolTip="Start a new empty project (Ctrl+N)" />
                 <AppBarButton Icon="Folder" Label="Open" Click="OnOpenProject"
                               IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
-                              ToolTipService.ToolTip="Open a .mpcproj project file, replacing the cards currently loaded" />
+                              ToolTipService.ToolTip="Open a .mpcproj project file, replacing the cards currently loaded (Ctrl+O)" />
                 <AppBarElementContainer>
                     <SplitButton Click="OnSaveProject"
                                  IsEnabled="{x:Bind ViewModel.CanSaveProject, Mode=OneWay}"
+                                 HorizontalContentAlignment="Center"
+                                 VerticalContentAlignment="Center"
+                                 Padding="14,0,4,0"
                                  AutomationProperties.Name="Save project"
-                                 ToolTipService.ToolTip="Save this self-contained .mpcproj project, including copies of any custom images">
+                                 ToolTipService.ToolTip="Save this self-contained .mpcproj project, including copies of any custom images (Ctrl+S; Ctrl+Shift+S for Save as)">
                         <SplitButton.Content>
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <SymbolIcon Symbol="SaveLocal" />
-                                <TextBlock Text="Save" />
+                            <StackPanel Orientation="Horizontal" Spacing="8"
+                                        HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <SymbolIcon Symbol="SaveLocal" VerticalAlignment="Center" />
+                                <TextBlock Text="Save" VerticalAlignment="Center" />
                             </StackPanel>
                         </SplitButton.Content>
                         <SplitButton.Flyout>
                             <MenuFlyout>
-                                <MenuFlyoutItem Text="Save as" Click="OnSaveProjectAs" />
+                                <MenuFlyout.MenuFlyoutPresenterStyle>
+                                    <Style TargetType="MenuFlyoutPresenter">
+                                        <Setter Property="MinWidth" Value="230" />
+                                    </Style>
+                                </MenuFlyout.MenuFlyoutPresenterStyle>
+                                <MenuFlyoutItem Text="Save as" Click="OnSaveProjectAs"
+                                                KeyboardAcceleratorTextOverride="Ctrl+Shift+S">
+                                    <MenuFlyoutItem.Icon>
+                                        <SymbolIcon Symbol="SaveLocal" />
+                                    </MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
                             </MenuFlyout>
                         </SplitButton.Flyout>
                     </SplitButton>
                 </AppBarElementContainer>
                 <AppBarSeparator />
-                <AppBarButton Icon="OpenFile" Label="Open XML" Click="OnOpenFiles" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
+                <AppBarButton Icon="OpenFile" Label="Open XML" Click="OnOpenFiles"
+                              IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
+                              ToolTipService.ToolTip="Open and merge order XML files (Ctrl+Shift+O)" />
                 <AppBarButton Icon="NewFolder" Label="New group" Click="OnCreateGroup"
                               IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
-                              ToolTipService.ToolTip="Create an empty card group, the same as loading an XML file" />
+                              ToolTipService.ToolTip="Create an empty card group, the same as loading an XML file (Ctrl+G)" />
                 <AppBarButton Icon="ImportAll" Label="Batch import" Click="OnBatchImport"
                               IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
-                              ToolTipService.ToolTip="Import many cards at once from pasted text, CSV, or Drive links" />
-                <AppBarButton Icon="Save" Label="Export XML" Click="OnExport"
-                              IsEnabled="{x:Bind ViewModel.CanExport, Mode=OneWay}" />
-                <AppBarButton Icon="Download" Label="Export package" Click="OnExportPackage"
-                              IsEnabled="{x:Bind ViewModel.CanExport, Mode=OneWay}"
-                              ToolTipService.ToolTip="Write order.xml plus a cards/ folder of images, ready for the desktop tool" />
-                <AppBarButton Icon="Print" Label="Silhouette PDF" Click="OnExportSilhouettePdf"
-                              IsEnabled="{x:Bind ViewModel.CanExport, Mode=OneWay}"
-                              AutomationProperties.Name="Export Silhouette PDF"
-                              ToolTipService.ToolTip="Create print-ready sheets for official Silhouette Card Maker cutting templates" />
-                <AppBarButton Icon="Play" Label="Autofill" Click="OnAutofill"
-                              IsEnabled="{x:Bind ViewModel.CanExport, Mode=OneWay}"
-                              ToolTipService.ToolTip="Open a printing-site project and populate it in an external browser" />
+                              ToolTipService.ToolTip="Import many cards at once from pasted text, CSV, or Drive links (Ctrl+Shift+I)" />
+                <AppBarElementContainer>
+                    <SplitButton Click="OnAutofill"
+                                 IsEnabled="{x:Bind ViewModel.CanExport, Mode=OneWay}"
+                                 HorizontalContentAlignment="Center"
+                                 VerticalContentAlignment="Center"
+                                 Padding="14,0,4,0"
+                                 AutomationProperties.Name="Autofill"
+                                 ToolTipService.ToolTip="Open a printing-site project and populate it in an external browser">
+                        <SplitButton.Content>
+                            <StackPanel Orientation="Horizontal" Spacing="8"
+                                        HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <SymbolIcon Symbol="Play" VerticalAlignment="Center" />
+                                <TextBlock Text="Autofill" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </SplitButton.Content>
+                        <SplitButton.Flyout>
+                            <MenuFlyout>
+                                <MenuFlyout.MenuFlyoutPresenterStyle>
+                                    <Style TargetType="MenuFlyoutPresenter">
+                                        <Setter Property="MinWidth" Value="230" />
+                                    </Style>
+                                </MenuFlyout.MenuFlyoutPresenterStyle>
+                                <MenuFlyoutItem Text="Export XML" Click="OnExport">
+                                    <MenuFlyoutItem.Icon>
+                                        <SymbolIcon Symbol="Save" />
+                                    </MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutItem Text="Export package" Click="OnExportPackage">
+                                    <MenuFlyoutItem.Icon>
+                                        <SymbolIcon Symbol="Folder" />
+                                    </MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutItem Text="Export PDF" Click="OnExportPdf">
+                                    <MenuFlyoutItem.Icon>
+                                        <SymbolIcon Symbol="Print" />
+                                    </MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                            </MenuFlyout>
+                        </SplitButton.Flyout>
+                    </SplitButton>
+                </AppBarElementContainer>
                 <AppBarSeparator />
                 <AppBarButton Icon="Pictures" Label="Default card back" Click="OnDefaultCardback"
                               IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
                               ToolTipService.ToolTip="View the default card back and choose a replacement" />
-                <AppBarSeparator />
-                <AppBarButton Icon="Delete" Label="Remove selected" Click="OnRemoveSelected" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
+                <AppBarButton Icon="Setting" Label="Project settings" Click="OnProjectSettings"
+                              ToolTipService.ToolTip="Choose the card stock and foil finish for this project" />
             </CommandBar>
+
+            <!-- A compact help affordance keeps the full shortcut list discoverable without
+                 adding another command-bar label or an overflow menu. -->
+            <Button Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center"
+                    Width="40" Height="40" Padding="0" Margin="0,0,8,0"
+                    AutomationProperties.Name="Keyboard shortcuts"
+                    ToolTipService.ToolTip="Keyboard shortcuts">
+                <Button.Content>
+                    <FontIcon Glyph="&#xE765;" />
+                </Button.Content>
+                <Button.Flyout>
+                    <Flyout Placement="Bottom">
+                        <StackPanel Width="330" Spacing="12" Padding="16">
+                            <TextBlock Text="Keyboard shortcuts" FontSize="16" FontWeight="SemiBold" />
+                            <Grid ColumnSpacing="20" RowSpacing="6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <TextBlock Text="New project" /><TextBlock Grid.Column="1" Text="Ctrl+N" FontFamily="Consolas" FontSize="12" Opacity="0.6" />
+                                <TextBlock Grid.Row="1" Text="Open project" /><TextBlock Grid.Row="1" Grid.Column="1" Text="Ctrl+O" FontFamily="Consolas" FontSize="12" Opacity="0.6" />
+                                <TextBlock Grid.Row="2" Text="Save project" /><TextBlock Grid.Row="2" Grid.Column="1" Text="Ctrl+S" FontFamily="Consolas" FontSize="12" Opacity="0.6" />
+                                <TextBlock Grid.Row="3" Text="Save project as" /><TextBlock Grid.Row="3" Grid.Column="1" Text="Ctrl+Shift+S" FontFamily="Consolas" FontSize="12" Opacity="0.6" />
+                                <TextBlock Grid.Row="4" Text="Open XML files" /><TextBlock Grid.Row="4" Grid.Column="1" Text="Ctrl+Shift+O" FontFamily="Consolas" FontSize="12" Opacity="0.6" />
+                                <TextBlock Grid.Row="5" Text="Batch import" /><TextBlock Grid.Row="5" Grid.Column="1" Text="Ctrl+Shift+I" FontFamily="Consolas" FontSize="12" Opacity="0.6" />
+                                <TextBlock Grid.Row="6" Text="New group" /><TextBlock Grid.Row="6" Grid.Column="1" Text="Ctrl+G" FontFamily="Consolas" FontSize="12" Opacity="0.6" />
+                                <TextBlock Grid.Row="7" Text="Focus card search" /><TextBlock Grid.Row="7" Grid.Column="1" Text="Ctrl+F" FontFamily="Consolas" FontSize="12" Opacity="0.6" />
+                                <TextBlock Grid.Row="8" Text="Remove selected cards" /><TextBlock Grid.Row="8" Grid.Column="1" Text="Delete" FontFamily="Consolas" FontSize="12" Opacity="0.6" />
+                            </Grid>
+                            <TextBlock Text="Card selection: Ctrl-click adds or removes a card; Shift-click selects a range."
+                                       TextWrapping="Wrap" Opacity="0.7" />
+                        </StackPanel>
+                    </Flyout>
+                </Button.Flyout>
+            </Button>
 
             <Border x:Name="CaptionButtonSpacer" Grid.Column="2" />
         </Grid>
@@ -126,22 +225,12 @@
             <Grid ColumnSpacing="20" VerticalAlignment="Center">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <!-- Order-wide print settings stay together at the start of the bar. -->
-                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                    <TextBlock Text="Stock" VerticalAlignment="Center" />
-                    <ComboBox MinWidth="200"
-                              ItemsSource="{x:Bind ViewModel.StockOptions}"
-                              SelectedItem="{x:Bind ViewModel.Stock, Mode=TwoWay}" />
-                    <CheckBox Content="Foil" IsChecked="{x:Bind ViewModel.Foil, Mode=TwoWay}" VerticalAlignment="Center" />
-                </StackPanel>
-
                 <!-- Catalogue and card-view controls form a separate working group. -->
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                     <Button Content="Filters" Click="OnOpenFilters" VerticalAlignment="Center"
                             ToolTipService.ToolTip="Set the shared catalogue filters used by image search and batch import" />
                     <ToggleSwitch Header="" OnContent="Show backs" OffContent="Show backs"
@@ -152,23 +241,33 @@
                             IsEnabled="{x:Bind ViewModel.HasCards, Mode=OneWay}" VerticalAlignment="Center" />
                     <Button Content="Collapse all" Click="OnCollapseAllGroups"
                             IsEnabled="{x:Bind ViewModel.HasCards, Mode=OneWay}" VerticalAlignment="Center" />
+                    <Button Click="OnRemoveSelected"
+                            IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
+                            Visibility="{x:Bind ViewModel.SelectedCardsVisibility, Mode=OneWay}"
+                            VerticalAlignment="Center"
+                            ToolTipService.ToolTip="Remove the selected cards (Delete)">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <SymbolIcon Symbol="Delete" />
+                            <TextBlock Text="{x:Bind ViewModel.RemoveSelectedLabel, Mode=OneWay}" />
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
 
-                <AutoSuggestBox Grid.Column="2"
+                <AutoSuggestBox x:Name="QuickSearchBox" Grid.Column="1"
                                 Width="240"
                                 HorizontalAlignment="Left"
                                 VerticalAlignment="Center"
                                 QueryIcon="Find"
                                 PlaceholderText="Search cards"
                                 AutomationProperties.Name="Quick search cards"
-                                ToolTipService.ToolTip="Filter cards by name, search query, Drive ID, or source group"
+                                ToolTipService.ToolTip="Filter cards by name, search query, Drive ID, or source group (Ctrl+F)"
                                 Text="{x:Bind ViewModel.QuickSearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
 
-                <TextBlock Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" FontWeight="SemiBold"
+                <TextBlock Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" FontWeight="SemiBold"
                            Text="{x:Bind ViewModel.SummaryText, Mode=OneWay}" />
 
                 <!-- Problems deliberately live at the end of the command row, away from setup controls. -->
-                <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                     <InfoBar IsOpen="{x:Bind ViewModel.HasMissing, Mode=OneWay}"
                              Severity="Warning"
                              IsClosable="False"
@@ -350,7 +449,8 @@
                                                     </MenuFlyoutItem.Icon>
                                                 </MenuFlyoutItem>
                                                 <MenuFlyoutSeparator />
-                                                <MenuFlyoutItem Text="Delete" Click="OnDeleteCard">
+                                                <MenuFlyoutItem Text="Delete" Click="OnDeleteCard"
+                                                                KeyboardAcceleratorTextOverride="Delete">
                                                     <MenuFlyoutItem.Icon>
                                                         <FontIcon Glyph="&#xE74D;" />
                                                     </MenuFlyoutItem.Icon>
