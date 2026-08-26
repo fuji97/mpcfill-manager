@@ -20,8 +20,6 @@ public sealed class AutofillEngine : IAutofillEngine
     // Chromium's detach option keeps it open when the CLI process itself exits.
     private static readonly ConcurrentBag<IWebDriver> RetainedDrivers = [];
 
-    private sealed record PreparedImage(string Id, string Name, string Path, IReadOnlyList<int> Slots);
-
     public async Task<AutofillRunResult> RunAsync(MpcOrder order, AutofillOptions options,
         IAutofillImageSource imageSource, IProgress<AutofillProgress>? progress,
         IAutofillInteraction interaction, CancellationToken cancellationToken)
@@ -31,86 +29,75 @@ public sealed class AutofillEngine : IAutofillEngine
         ArgumentNullException.ThrowIfNull(interaction);
         var projects = AutofillPreflight.Build(order, options);
         var completed = 0;
+        AutofillProgressTracker? tracker = null;
         try
         {
             for (var i = 0; i < projects.Count; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                await RunProjectAsync(projects[i], options, imageSource, progress, interaction, cancellationToken)
+                var project = projects[i];
+                tracker = new AutofillProgressTracker(
+                    progress, project.ProjectIndex, project.ProjectCount,
+                    project.ImageRequests.Count, project.Order.Quantity * 2);
+                await RunProjectAsync(project, options, imageSource, tracker, interaction, cancellationToken)
                     .ConfigureAwait(false);
                 completed++;
                 if (i + 1 < projects.Count)
+                {
+                    tracker.Overall(AutofillPhase.Reviewing,
+                        "Review this project, then continue to prepare the next project.");
                     await interaction.WaitForUserAsync("Next project", "Add the reviewed project to your cart if desired, then continue to prepare the next project.", cancellationToken).ConfigureAwait(false);
+                }
             }
-            Report(progress, AutofillPhase.Finished, completed, projects.Count, message: "Automation finished at the review page. The browser remains open.");
+            tracker?.Terminal(AutofillPhase.Finished,
+                "Automation finished at the review page. The browser remains open.");
             return new(true, false, completed);
         }
         catch (OperationCanceledException)
         {
-            Report(progress, AutofillPhase.Cancelled, completed, projects.Count, message: "Automation cancelled. The browser was left open for recovery.");
+            tracker?.Terminal(AutofillPhase.Cancelled,
+                "Automation cancelled. The browser was left open for recovery.");
             return new(false, true, completed);
         }
         catch (Exception ex)
         {
-            Report(progress, AutofillPhase.Failed, completed, projects.Count, message: ex.Message);
+            tracker?.Terminal(AutofillPhase.Failed, ex.Message);
             return new(false, false, completed, ex.Message);
         }
     }
 
     private static async Task RunProjectAsync(AutofillProjectPlan plan, AutofillOptions options, IAutofillImageSource source,
-        IProgress<AutofillProgress>? progress, IAutofillInteraction interaction, CancellationToken token)
+        AutofillProgressTracker progress, IAutofillInteraction interaction, CancellationToken token)
     {
         var order = plan.Order;
-        var index = plan.ProjectIndex - 1;
-        var count = plan.ProjectCount;
-        var images = await PrepareAsync(plan, source, progress, token).ConfigureAwait(false);
+        await using var pipeline = new AutofillImagePipeline(
+            plan, source, options.ImagePostProcessing, progress, token);
         var target = TargetSites.For(options.TargetSite);
+        progress.Overall(AutofillPhase.StartingBrowser, "Opening printing site…");
         var driver = CreateDriver(options);
         RetainedDrivers.Add(driver);
         driver.Manage().Timeouts().ImplicitWait = TimeSpan.FromSeconds(5);
         driver.Manage().Timeouts().PageLoad = TimeSpan.FromSeconds(45);
-        Report(progress, AutofillPhase.StartingBrowser, index, count, 0, images.Count, message: "Opening printing site…");
 
         if (options.AutoSaveThreshold is not null || options.Fulfilment != AutofillFulfilment.NewProject)
-            await AuthenticateAsync(driver, target, interaction, progress, index, count, token).ConfigureAwait(false);
+            await AuthenticateAsync(driver, target, interaction, progress, token).ConfigureAwait(false);
 
         if (options.Fulfilment == AutofillFulfilment.NewProject)
-            await DefineNewProjectAsync(driver, target, order, progress, index, count, token).ConfigureAwait(false);
+            await DefineNewProjectAsync(driver, target, order, progress, token).ConfigureAwait(false);
         else
-            await ContinueProjectAsync(driver, target, order, options.Fulfilment, interaction, progress, index, count, token).ConfigureAwait(false);
+            await ContinueProjectAsync(driver, target, order, options.Fulfilment, interaction, progress, token).ConfigureAwait(false);
 
-        var fronts = images.Where(x => x.Id.StartsWith("front:", StringComparison.Ordinal)).ToList();
-        await UploadFaceAsync(driver, fronts, AutofillPhase.UploadingFronts, order, options, progress, interaction, index, count, token).ConfigureAwait(false);
+        var fronts = plan.ImageRequests.Where(x => x.Key.StartsWith("front:", StringComparison.Ordinal)).ToList();
+        await UploadFaceAsync(driver, fronts, pipeline, AutofillPhase.UploadingFronts,
+            progress, interaction, token).ConfigureAwait(false);
         PageToBacks(driver, order, token);
-        var backs = images.Where(x => x.Id.StartsWith("back:", StringComparison.Ordinal)).ToList();
-        await UploadFaceAsync(driver, backs, AutofillPhase.UploadingBacks, order, options, progress, interaction, index, count, token).ConfigureAwait(false);
+        var backs = plan.ImageRequests.Where(x => x.Key.StartsWith("back:", StringComparison.Ordinal)).ToList();
+        await UploadFaceAsync(driver, backs, pipeline, AutofillPhase.UploadingBacks,
+            progress, interaction, token).ConfigureAwait(false);
         NextStepAndWait(driver, token);
         NextStepAndWait(driver, token);
-        Report(progress, AutofillPhase.Reviewing, index, count, images.Count, images.Count, order.Quantity * 2, order.Quantity * 2,
-            message: "Cards populated. Review the project in the browser; cart and checkout are never automated.");
-    }
-
-    private static async Task<List<PreparedImage>> PrepareAsync(AutofillProjectPlan plan, IAutofillImageSource source,
-        IProgress<AutofillProgress>? progress, CancellationToken token)
-    {
-        var order = plan.Order;
-        var index = plan.ProjectIndex - 1;
-        var count = plan.ProjectCount;
-        var requests = plan.ImageRequests;
-        var result = new List<PreparedImage>();
-        var done = 0;
-        foreach (var item in requests)
-        {
-            token.ThrowIfCancellationRequested();
-            var value = item;
-            Report(progress, AutofillPhase.PreparingImages, index, count, done, requests.Count, message: $"Preparing {value.Name ?? value.Id}…");
-            var path = await source.ResolveAsync(value.Slot, order, value.Id, value.Name, token).ConfigureAwait(false);
-            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) throw new InvalidOperationException($"Could not prepare image '{value.Name ?? value.Id}'.");
-            result.Add(new(item.Key, value.Name ?? value.Id, path, value.Slots));
-            done++;
-        }
-        Report(progress, AutofillPhase.PreparingImages, index, count, done, requests.Count, message: "Images prepared.");
-        return result;
+        progress.Overall(AutofillPhase.Reviewing,
+            "Cards populated. Review the project in the browser; cart and checkout are never automated.");
     }
 
     private static IWebDriver CreateDriver(AutofillOptions options)
@@ -128,20 +115,20 @@ public sealed class AutofillEngine : IAutofillEngine
     private static IWebDriver CreateChrome(string? binary) { var o = new ChromeOptions { LeaveBrowserRunning = true }; if (binary is not null) o.BinaryLocation = binary; return new ChromeDriver(o); }
 
     private static async Task AuthenticateAsync(IWebDriver driver, TargetSiteDefinition target, IAutofillInteraction interaction,
-        IProgress<AutofillProgress>? progress, int index, int count, CancellationToken token)
+        AutofillProgressTracker progress, CancellationToken token)
     {
         driver.Navigate().GoToUrl(target.StartingUrl);
         if (driver.FindElements(By.XPath($"//a[@href='{target.Url("logout.aspx")}']")).Count == 1) return;
         driver.Navigate().GoToUrl(target.LoginUrl);
-        Report(progress, AutofillPhase.AwaitingSignIn, index, count, message: "Sign in in the browser, then continue here.");
+        progress.Overall(AutofillPhase.AwaitingSignIn, "Sign in in the browser, then continue here.");
         await interaction.WaitForUserAsync("Sign in required", "Sign in to the printing site in the browser. Return here after the account page has loaded.", token).ConfigureAwait(false);
     }
 
     private static Task DefineNewProjectAsync(IWebDriver driver, TargetSiteDefinition target, MpcOrder order,
-        IProgress<AutofillProgress>? progress, int index, int count, CancellationToken token)
+        AutofillProgressTracker progress, CancellationToken token)
     {
         driver.Navigate().GoToUrl(target.StartingUrl);
-        Report(progress, AutofillPhase.DefiningProject, index, count, message: "Configuring card stock and quantity…");
+        progress.Overall(AutofillPhase.DefiningProject, "Configuring card stock and quantity…");
         var stock = CanonicalStock(order.Details.Stock);
         if (!target.CardstockNames.TryGetValue(stock, out var siteStock)) throw new InvalidOperationException($"{stock} is not supported by this target site.");
         new SelectElement(driver.FindElement(By.Id("dro_paper_type"))).SelectByText(siteStock);
@@ -161,31 +148,37 @@ public sealed class AutofillEngine : IAutofillEngine
     }
 
     private static async Task ContinueProjectAsync(IWebDriver driver, TargetSiteDefinition target, MpcOrder order, AutofillFulfilment fulfilment,
-        IAutofillInteraction interaction, IProgress<AutofillProgress>? progress, int index, int count, CancellationToken token)
+        IAutofillInteraction interaction, AutofillProgressTracker progress, CancellationToken token)
     {
         driver.Navigate().GoToUrl(target.SavedProjectsUrl);
-        Report(progress, AutofillPhase.AwaitingExistingProject, index, count, message: "Select ‘Continue to edit’ for the saved project in the browser.");
+        progress.Overall(AutofillPhase.AwaitingExistingProject, "Select ‘Continue to edit’ for the saved project in the browser.");
         await interaction.WaitForUserAsync("Select existing project", "Open the saved project in the browser and wait for its editor to load, then continue here.", token).ConfigureAwait(false);
         var ssid = new Uri(driver.Url).Query.Split("ssid=", StringSplitOptions.None).Skip(1).FirstOrDefault()?.Split('&')[0];
         if (string.IsNullOrWhiteSpace(ssid)) throw new InvalidOperationException("The selected page was not a printing-site project editor.");
         ((IJavaScriptExecutor)driver).ExecuteScript($"oTrackerBar.setFlow('{target.InsertFrontsUrl}?ssid={ssid}');");
         await Task.Delay(1000, token).ConfigureAwait(false);
-        Report(progress, AutofillPhase.DefiningProject, index, count, message: fulfilment == AutofillFulfilment.AppendToProject ? "Appending cards to project…" : "Updating existing project…");
+        progress.Overall(AutofillPhase.DefiningProject,
+            fulfilment == AutofillFulfilment.AppendToProject ? "Appending cards to project…" : "Updating existing project…");
     }
 
-    private static async Task UploadFaceAsync(IWebDriver driver, IReadOnlyList<PreparedImage> images, AutofillPhase phase,
-        MpcOrder order, AutofillOptions options, IProgress<AutofillProgress>? progress, IAutofillInteraction interaction, int index, int count, CancellationToken token)
+    private static async Task UploadFaceAsync(IWebDriver driver, IReadOnlyList<AutofillImageRequest> requests,
+        AutofillImagePipeline pipeline, AutofillPhase phase, AutofillProgressTracker progress,
+        IAutofillInteraction interaction, CancellationToken token)
     {
-        for (var i = 0; i < images.Count; i++)
+        progress.StartUpload(phase,
+            phase == AutofillPhase.UploadingFronts ? "Uploading card fronts to MPC…" : "Uploading card backs to MPC…");
+        foreach (var request in requests)
         {
             token.ThrowIfCancellationRequested();
-            var image = images[i];
+            progress.WaitingToUpload(request.Name ?? request.Id);
+            var image = await pipeline.GetAsync(request).ConfigureAwait(false);
             var placed = 0;
+            var skipped = false;
             while (true)
             {
                 try
                 {
-                    Report(progress, phase, index, count, i, images.Count, message: $"Uploading {image.Name}…");
+                    progress.Uploading(image.Name);
                     driver.FindElement(By.Id("uploadId")).SendKeys(image.Path);
                     await WaitForUploadAsync(driver, token).ConfigureAwait(false);
                     var pid = Convert.ToHexString(SHA1.HashData(await File.ReadAllBytesAsync(image.Path, token).ConfigureAwait(false)));
@@ -202,11 +195,14 @@ public sealed class AutofillEngine : IAutofillEngine
                     var action = await interaction.ResolveFailureAsync("Image upload failed", $"{image.Name}: {ex.Message}", token).ConfigureAwait(false);
                     if (action == AutofillFailureAction.Retry) continue;
                     if (action == AutofillFailureAction.Stop) throw;
+                    skipped = true;
                     break;
                 }
             }
-            Report(progress, phase, index, count, i + 1, images.Count, i + 1, images.Count, placed, order.Quantity,
-                $"Processed {image.Name}.");
+            if (skipped)
+                progress.UploadSkipped(image.Name);
+            else
+                progress.Uploaded(image.Name, placed);
         }
     }
 
@@ -343,5 +339,4 @@ public sealed class AutofillEngine : IAutofillEngine
         select.SelectByValue(bracket.ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
     private static string CanonicalStock(string stock) => stock.StartsWith("(S27)", StringComparison.Ordinal) ? "(S27) Smooth" : stock.StartsWith("(M31)", StringComparison.Ordinal) ? "(M31) Linen" : stock;
-    private static void Report(IProgress<AutofillProgress>? sink, AutofillPhase phase, int project, int count, int downloaded = 0, int downloadTotal = 0, int uploaded = 0, int uploadTotal = 0, int placed = 0, int placeTotal = 0, string message = "") => sink?.Report(new(phase, project + 1, count, downloaded, downloadTotal, uploaded, uploadTotal, placed, placeTotal, message));
 }
