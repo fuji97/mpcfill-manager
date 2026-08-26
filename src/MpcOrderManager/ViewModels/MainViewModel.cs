@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
@@ -15,6 +16,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly DispatcherQueue _dispatcher;
     private readonly DispatcherQueueTimer _quickSearchDebounceTimer;
     private readonly Dictionary<string, MpcCardInfo> _cardInfoById = new(StringComparer.Ordinal);
+    private readonly HashSet<CardSlotViewModel> _selectionObservedCards = [];
     private CancellationTokenSource? _validationCts;
     private int _validationVersion;
     private string _appliedQuickSearchText = string.Empty;
@@ -62,6 +64,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _currentSearchFilters = _searchFiltersStore.Load();
         Cards.CollectionChanged += (_, _) =>
         {
+            SynchronizeSelectionObservers();
             unchecked { _validationVersion++; }
             HasCards = Cards.Count > 0;
             OnPropertyChanged(nameof(Quantity));
@@ -70,6 +73,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(IsOversize));
             OnPropertyChanged(nameof(OversizeVisibility));
             OnPropertyChanged(nameof(OversizeMessage));
+            NotifySelectionChanged();
             RefreshDisplayedCards();
         };
     }
@@ -229,6 +233,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public bool CanSaveProject => HasCards && !IsBusy;
 
+    /// <summary>Number of cards selected across all source-file sections.</summary>
+    public int SelectedCardCount => Cards.Count(card => card.IsSelected);
+
+    /// <summary>Whether selection-specific workspace actions should be displayed.</summary>
+    public Visibility SelectedCardsVisibility => SelectedCardCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>Text for the destructive selection action, including the current count.</summary>
+    public string RemoveSelectedLabel => $"Remove {SelectedCardCount} selected";
+
     public string MissingMessage => HasMissingGlobalCardback
         ? $"{MissingCount} card image id(s) are not recognised by mpcfill.com. The global card back is missing and must be replaced before export."
         : $"{MissingCount} card image id(s) are not recognised by mpcfill.com — likely dead Google Drive links.";
@@ -245,6 +258,35 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     // Exposed as Visibility rather than bool because x:Bind cannot use a converter at the
     // root of a Window (a Window is not a FrameworkElement).
     public Visibility MissingVisibility => HasMissing ? Visibility.Visible : Visibility.Collapsed;
+
+    private void SynchronizeSelectionObservers()
+    {
+        foreach (var card in _selectionObservedCards.Where(card => !Cards.Contains(card)).ToList())
+        {
+            card.PropertyChanged -= OnCardPropertyChanged;
+            _selectionObservedCards.Remove(card);
+        }
+
+        foreach (var card in Cards.Where(card => _selectionObservedCards.Add(card)))
+        {
+            card.PropertyChanged += OnCardPropertyChanged;
+        }
+    }
+
+    private void OnCardPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(CardSlotViewModel.IsSelected))
+        {
+            NotifySelectionChanged();
+        }
+    }
+
+    private void NotifySelectionChanged()
+    {
+        OnPropertyChanged(nameof(SelectedCardCount));
+        OnPropertyChanged(nameof(SelectedCardsVisibility));
+        OnPropertyChanged(nameof(RemoveSelectedLabel));
+    }
 
     public Visibility EmptyStateVisibility =>
         HasCards || GroupedCards.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
@@ -1113,6 +1155,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         _quickSearchDebounceTimer.Stop();
         _quickSearchDebounceTimer.Tick -= OnQuickSearchDebounceTimerTick;
+        foreach (var card in _selectionObservedCards)
+        {
+            card.PropertyChanged -= OnCardPropertyChanged;
+        }
+        _selectionObservedCards.Clear();
         _validationCts?.Cancel();
         _validationCts?.Dispose();
         _imageCache.Dispose();
