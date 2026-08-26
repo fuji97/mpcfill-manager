@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using MpcOrderManager.Services;
 using MpcOrderManager.Autofill;
 using MpcOrderManager.ViewModels;
@@ -87,6 +88,85 @@ public sealed partial class MainWindow : Window
     private static bool IsKeyDown(VirtualKey key) =>
         InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
 
+    private bool IsEditableTextControlFocused()
+    {
+        for (var focused = FocusManager.GetFocusedElement(Content.XamlRoot) as DependencyObject;
+             focused is not null;
+             focused = VisualTreeHelper.GetParent(focused))
+        {
+            if (focused is TextBox or AutoSuggestBox or PasswordBox or RichEditBox)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool CanRunEditShortcut() => ViewModel.CanEdit && !IsEditableTextControlFocused();
+
+    private async void OnNewProjectKeyboardAcceleratorInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        if (!CanRunEditShortcut()) return;
+        args.Handled = true;
+        await NewProjectAsync();
+    }
+
+    private async void OnOpenProjectKeyboardAcceleratorInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        if (!CanRunEditShortcut()) return;
+        args.Handled = true;
+        await OpenProjectAsync();
+    }
+
+    private async void OnSaveProjectKeyboardAcceleratorInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        if (IsEditableTextControlFocused() || !ViewModel.CanSaveProject) return;
+        args.Handled = true;
+        await SaveProjectFromCommandAsync();
+    }
+
+    private async void OnSaveProjectAsKeyboardAcceleratorInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        if (IsEditableTextControlFocused() || !ViewModel.CanSaveProject) return;
+        args.Handled = true;
+        await SaveProjectAsAsync();
+    }
+
+    private async void OnOpenFilesKeyboardAcceleratorInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        if (!CanRunEditShortcut()) return;
+        args.Handled = true;
+        await OpenFilesAsync();
+    }
+
+    private async void OnBatchImportKeyboardAcceleratorInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        if (!CanRunEditShortcut()) return;
+        args.Handled = true;
+        await BatchImportAsync();
+    }
+
+    private async void OnCreateGroupKeyboardAcceleratorInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        if (!CanRunEditShortcut()) return;
+        args.Handled = true;
+        await CreateGroupAsync();
+    }
+
+    private void OnQuickSearchKeyboardAcceleratorInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        QuickSearchBox.Focus(FocusState.Programmatic);
+        args.Handled = true;
+    }
+
+    private void OnRemoveSelectedKeyboardAcceleratorInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        if (!CanRunEditShortcut()) return;
+        args.Handled = true;
+        RemoveSelectedCards();
+    }
+
     private void ClearSelection()
     {
         foreach (var card in ViewModel.Cards)
@@ -104,10 +184,18 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private async void OnProjectSettings(object sender, RoutedEventArgs e)
+    {
+        var dialog = new ProjectSettingsDialog(ViewModel) { XamlRoot = Content.XamlRoot };
+        await dialog.ShowAsync();
+    }
+
     private void OnToggleInvalidCards(object sender, RoutedEventArgs e) =>
         ViewModel.ShowOnlyInvalidCards = !ViewModel.ShowOnlyInvalidCards;
 
-    private async void OnOpenFiles(object sender, RoutedEventArgs e)
+    private async void OnOpenFiles(object sender, RoutedEventArgs e) => await OpenFilesAsync();
+
+    private async Task OpenFilesAsync()
     {
         var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
         picker.FileTypeFilter.Add(".xml");
@@ -240,18 +328,24 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async void OnAutofill(object sender, RoutedEventArgs e)
+    private async void OnAutofill(SplitButton sender, SplitButtonClickEventArgs e)
     {
         if (!ViewModel.HasCards || ViewModel.IsBusy) return;
+        var order = ViewModel.BuildCurrentOrder();
+        var setupDialog = new AutofillSetupDialog(order) { XamlRoot = Content.XamlRoot };
+        if (await setupDialog.ShowAsync() != ContentDialogResult.Primary || setupDialog.Options is not { } options)
+        {
+            return;
+        }
+
         var progressWindow = new AutofillProgressWindow();
         progressWindow.Activate();
         ViewModel.IsBusy = true;
         try
         {
-            var order = ViewModel.BuildCurrentOrder();
             var engine = new AutofillEngine();
             var source = new CachedAutofillImageSource(ViewModel.ImageCache);
-            var result = await Task.Run(() => engine.RunAsync(order, new AutofillOptions(), source, progressWindow,
+            var result = await Task.Run(() => engine.RunAsync(order, options, source, progressWindow,
                 progressWindow, progressWindow.CancellationToken));
             ViewModel.Status = result.Completed ? "Autofill finished at the browser review page." : result.Error ?? "Autofill cancelled.";
         }
@@ -310,28 +404,27 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>
-    /// Creates print-ready standard-card sheets that align with Silhouette Card Maker's
-    /// official cutting templates. Image preparation uses the same validated full-resolution
-    /// cache as browser Autofill.
-    /// </summary>
-    private async void OnExportSilhouettePdf(object sender, RoutedEventArgs e)
+    /// <summary>Creates a normal or Silhouette-compatible PDF from the current order.</summary>
+    private async void OnExportPdf(object sender, RoutedEventArgs e)
     {
         if (!ViewModel.HasCards || ViewModel.IsBusy)
         {
             return;
         }
 
-        var options = await PickSilhouettePdfOptionsAsync();
-        if (options is null)
+        var order = ViewModel.BuildCurrentOrder();
+        var source = new CachedAutofillImageSource(ViewModel.ImageCache);
+        var dialog = new ExportPdfDialog(order, source) { XamlRoot = Content.XamlRoot };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
         {
             return;
         }
+        var options = dialog.Options;
 
         var picker = new FileSavePicker
         {
             SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
-            SuggestedFileName = "silhouette-cards",
+            SuggestedFileName = options.Type == PdfExportType.Silhouette ? "silhouette-cards" : "cards",
         };
         picker.FileTypeChoices.Add("PDF document", [".pdf"]);
         WinRT.Interop.InitializeWithWindow.Initialize(picker, Hwnd);
@@ -345,9 +438,7 @@ public sealed partial class MainWindow : Window
         ViewModel.IsBusy = true;
         try
         {
-            var order = ViewModel.BuildCurrentOrder();
-            var exporter = new SilhouettePdfExporter();
-            var source = new CachedAutofillImageSource(ViewModel.ImageCache);
+            var exporter = new PdfExporter();
             var progress = new Progress<SilhouettePdfProgress>(p =>
                 ViewModel.Status = $"Preparing print images… {p.CompletedImages}/{p.TotalImages} — {p.CurrentImage}");
             var result = await exporter.ExportAsync(
@@ -357,106 +448,29 @@ public sealed partial class MainWindow : Window
                 source,
                 progress);
 
-            ViewModel.Status = $"Exported {result.Sheets} Silhouette sheet(s) to {Path.GetFileName(result.Path)}.";
+            var typeLabel = options.Type == PdfExportType.Silhouette ? "Silhouette" : "normal";
+            ViewModel.Status = $"Exported {result.Sheets} {typeLabel} PDF sheet(s) to {Path.GetFileName(result.Path)}.";
             var duplexInstructions = options.IncludeBacks
                 ? "Print at actual size (100%) with duplex long-edge binding."
                 : "Print at actual size (100%).";
+            var templateInstructions = result.CuttingTemplate is null
+                ? string.Empty
+                : $"\n\nCutting template: {result.CuttingTemplate}\n"
+                  + "The matching template is available from the Silhouette Card Maker project's cutting_templates folder.";
             await ShowMessageAsync(
-                "Silhouette PDF exported",
+                "PDF exported",
                 $"Created {result.Pages} page(s) for {result.Sheets} sheet(s).\n\n"
-                + $"Cutting template: {result.CuttingTemplate}\n"
-                + $"{duplexInstructions}\n\n"
-                + "The matching template is available from the Silhouette Card Maker project's cutting_templates folder.");
+                + duplexInstructions
+                + templateInstructions);
         }
         catch (Exception ex)
         {
-            await ShowMessageAsync("Silhouette PDF export failed", ex.Message);
+            await ShowMessageAsync("PDF export failed", ex.Message);
         }
         finally
         {
             ViewModel.IsBusy = false;
         }
-    }
-
-    private async Task<SilhouettePdfOptions?> PickSilhouettePdfOptionsAsync()
-    {
-        var paper = new ComboBox
-        {
-            Header = "Paper and cutting template",
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            SelectedIndex = 0,
-            Items =
-            {
-                new ComboBoxItem { Content = "A4 — a4-standard-v5.studio3" },
-                new ComboBoxItem { Content = "US Letter — letter-standard-v6.studio3" },
-            },
-        };
-        var registration = new ComboBox
-        {
-            Header = "Registration marks",
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            SelectedIndex = 0,
-            Items =
-            {
-                new ComboBoxItem { Content = "3 marks — Cameo 1–5" },
-                new ComboBoxItem { Content = "4 marks — Cameo 5 Alpha" },
-            },
-        };
-        var includeBacks = new CheckBox
-        {
-            Content = "Include card backs for duplex printing",
-            IsChecked = true,
-        };
-        var templatesLink = new HyperlinkButton
-        {
-            Content = "Silhouette Card Maker templates and instructions",
-            NavigateUri = new Uri("https://github.com/Alan-Cha/silhouette-card-maker/tree/main/cutting_templates"),
-            Padding = new Thickness(0),
-        };
-        var content = new StackPanel
-        {
-            Width = 420,
-            Spacing = 12,
-            Children =
-            {
-                new TextBlock
-                {
-                    Text = "Creates 63 × 88 mm standard-card sheets with the official 4 × 2 layout, registration marks, and print bleed.",
-                    TextWrapping = TextWrapping.Wrap,
-                },
-                paper,
-                registration,
-                includeBacks,
-                new TextBlock
-                {
-                    Text = "For two-sided cards, print at actual size and choose long-edge duplex binding.",
-                    TextWrapping = TextWrapping.Wrap,
-                    Opacity = 0.7,
-                },
-                templatesLink,
-            },
-        };
-        var dialog = new ContentDialog
-        {
-            XamlRoot = Content.XamlRoot,
-            Title = "Export for Silhouette Cameo",
-            Content = content,
-            PrimaryButtonText = "Choose PDF",
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Primary,
-        };
-
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
-        {
-            return null;
-        }
-
-        return new SilhouettePdfOptions(
-            paper.SelectedIndex == 1 ? SilhouettePaperSize.Letter : SilhouettePaperSize.A4,
-            registration.SelectedIndex == 1
-                ? SilhouetteRegistrationMarks.Four
-                : SilhouetteRegistrationMarks.Three,
-            includeBacks.IsChecked == true);
     }
 
     /// <summary>Uses the same explicit oversize acknowledgement for MPC project exports.</summary>
@@ -480,7 +494,9 @@ public sealed partial class MainWindow : Window
         return await warning.ShowAsync() == ContentDialogResult.Primary;
     }
 
-    private async void OnSaveProject(SplitButton sender, SplitButtonClickEventArgs e)
+    private async void OnSaveProject(SplitButton sender, SplitButtonClickEventArgs e) => await SaveProjectFromCommandAsync();
+
+    private async Task SaveProjectFromCommandAsync()
     {
         if (!ViewModel.HasCards)
         {
@@ -540,7 +556,9 @@ public sealed partial class MainWindow : Window
     /// Opens a .mpcproj project, replacing the current working set entirely (unlike Open XML,
     /// which merges into what's already loaded).
     /// </summary>
-    private async void OnOpenProject(object sender, RoutedEventArgs e)
+    private async void OnOpenProject(object sender, RoutedEventArgs e) => await OpenProjectAsync();
+
+    private async Task OpenProjectAsync()
     {
         if (ViewModel.HasCards)
         {
@@ -582,7 +600,9 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async void OnCreateGroup(object sender, RoutedEventArgs e)
+    private async void OnCreateGroup(object sender, RoutedEventArgs e) => await CreateGroupAsync();
+
+    private async Task CreateGroupAsync()
     {
         var nameBox = new TextBox { PlaceholderText = "Group name" };
         var dialog = new ContentDialog
@@ -606,7 +626,9 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async void OnBatchImport(object sender, RoutedEventArgs e)
+    private async void OnBatchImport(object sender, RoutedEventArgs e) => await BatchImportAsync();
+
+    private async Task BatchImportAsync()
     {
         var dialog = new BatchImportDialog(ViewModel, Hwnd) { XamlRoot = Content.XamlRoot };
         var result = await dialog.ShowAsync();
@@ -1051,7 +1073,9 @@ public sealed partial class MainWindow : Window
         ViewModel.RemoveCards(selected.Contains(card) ? selected : [card]);
     }
 
-    private void OnRemoveSelected(object sender, RoutedEventArgs e)
+    private void OnRemoveSelected(object sender, RoutedEventArgs e) => RemoveSelectedCards();
+
+    private void RemoveSelectedCards()
     {
         var selected = ViewModel.Cards.Where(c => c.IsSelected).ToList();
         if (selected.Count == 0)
@@ -1079,7 +1103,9 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async void OnNewProject(object sender, RoutedEventArgs e)
+    private async void OnNewProject(object sender, RoutedEventArgs e) => await NewProjectAsync();
+
+    private async Task NewProjectAsync()
     {
         var dialog = new ContentDialog
         {
