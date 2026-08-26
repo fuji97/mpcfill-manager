@@ -229,6 +229,80 @@ concurrently (`Task.WhenAll`) instead of awaiting one at a time — `ImageCache`
 self-throttles to 8 concurrent downloads and dedupes in-flight requests per id (see below), so the
 sequential `await` in the loop was a pure serialization bug, not a necessary safeguard.
 
+### PDF printing
+
+The top-bar Autofill split button exposes a single **Export PDF** entry.  It opens
+`Views/ExportPdfDialog.xaml{.cs}` before showing the save picker: the left side is a rendered
+preview of page one, and the right side contains the export settings.  Do not restore a separate
+Silhouette-only export command or an options dialog embedded in `MainWindow`.
+
+`PdfExporter`/`PrintPdfOptions` in `MpcOrderManager.Autofill/SilhouettePdfExporter.cs` are the
+generic export boundary.  There are currently two types:
+
+- **Normal PDF** is a portrait, template-free 3 by 3 layout (A4 or Letter), centered on the page.
+  Its duplex backs mirror columns but do not rotate the page.
+- **Silhouette PDF** keeps the established Cameo-compatible template geometry, registration marks,
+  and long-edge duplex behavior: it reverses rows and rotates backs 180 degrees.  Its paper and
+  template controls must remain specific to this type.
+
+The dialog must swap the settings below "Type of export" when the type changes, and its preview
+must be generated through the same exporter/options as the final file.  Preview work is debounced
+and cancellable, writes only temporary files, and renders page zero through `Windows.Data.Pdf`;
+disposing the dialog cancels outstanding work and removes those files.  Keep full-resolution image
+resolution, global/per-card backs, custom local images, cancellation, progress reporting, and
+atomic final-file replacement working for both types.  The legacy `SilhouettePdfExporter.ExportAsync`
+entry point remains a compatibility wrapper; new callers should use `PdfExporter`.
+
+When changing the exporter, cover normal and Silhouette layout contracts in
+`SilhouettePdfExporterTests`, then verify the actual dialog with a populated project: both setting
+panes must switch correctly and each type must show a non-empty first-page preview.  Structural PDF
+tests do not prove the rendered page; use Windows UI Automation and a screenshot for that path.
+
+### Autofill setup and browser handoff
+
+The researched upstream console flow and its native mapping live in
+`docs/mpc-autofill-desktop-tool-research.md`. The source reference is pinned to upstream commit
+`ceb7c3b2f39b8c8caebe396ec87f2bddba6c3743`; preserve that distinction when documenting later
+upstream changes instead of silently treating current upstream behaviour as part of the pinned
+snapshot.
+
+Clicking the main action of the top-bar `Autofill` `SplitButton` first opens
+`Views/AutofillSetupDialog.xaml{.cs}`. It is one `ContentDialog` whose content changes across four
+steps, mirroring the desktop tool's decisions while omitting XML selection/combination because the
+app already owns one merged in-memory order:
+
+1. **Destination** — printing site, Edge/Chrome/Brave, and an optional browser executable;
+2. **Project** — new/append/continue, account checkpoints, and optional custom project sizes for
+   orders over 612 cards;
+3. **Images** — image post-processing, maximum DPI, and sleep prevention;
+4. **Review** — order/image counts, destination, project/account behaviour, processing, split
+   plan, and the explicit review-only safety warning.
+
+Defaults are MakePlayingCards, Edge, new project, checkpoints every five unique images, image
+processing at 800 DPI, automatic 612-card splits, and keeping the computer awake. Append/continue
+always require sign-in and saved-project selection; enabling checkpoints also requires sign-in for
+a new project. Custom split values must each be 1--612 and sum exactly to the order quantity. A
+custom browser path must name an existing file. Back/Next mutate this same dialog by cancelling
+the intermediate button-close action; only **Start Autofill** returns `ContentDialogResult.Primary`
+and supplies `AutofillOptions` to the caller.
+
+`MainWindow.OnAutofill` builds a snapshot of the current order, waits for the setup dialog, and
+creates/activates `AutofillProgressWindow` only after final confirmation. Cancelling setup must
+therefore have no browser, download, or printing-site side effect. The engine and progress window
+own later sign-in, saved-project selection, retry/skip/stop, cancellation, and multi-project pauses.
+The automation boundary remains review: leave the external browser open, never add to cart,
+checkout, or purchase.
+
+XAML can raise a default-on `ToggleSwitch.Toggled` event before controls declared later in the file
+have been assigned. `OnAutoSaveToggled` and `OnPostProcessingToggled` deliberately null-check their
+dependent `NumberBox` fields; removing those guards makes the dialog fail during
+`InitializeComponent`. For rendered verification, use a populated project and exercise
+Destination -> Project -> Images -> Review, then Back and Cancel without invoking Start Autofill.
+The public UI Automation provider for WinUI's `SplitButton` may not route its main `Click`; its raw
+tree contains `PrimaryButton`/`SecondaryButton` children, so report the entry-click boundary
+honestly if a test has to open the dialog through a temporary harness. Never leave such a harness
+in production code.
+
 ### Package export and the desktop tool's image lookup
 
 `OrderPackageExporter` writes `order.xml` + a `cards/` folder that the mpc-autofill *desktop tool*

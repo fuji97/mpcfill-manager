@@ -123,11 +123,12 @@ Batch import accepts decklist text, five-column CSV, Drive file links, and the d
 the dialog; it is capped at MPC's 612-card maximum. The cache is under
 `%LOCALAPPDATA%\\MpcOrderManager`; deleting it is safe and simply re-downloads previews.
 
-## Silhouette Cameo printing
+## PDF printing
 
-Choose **Silhouette PDF** from the title-bar command area. The export uses the current order's
-full-resolution fronts, global back, per-card back overrides, and local custom images. It produces
-eight standard 63 × 88 mm cards per sheet and supports:
+Choose **Export PDF** from the title-bar command area. The dialog previews the first generated page
+and supports two export types. **Normal PDF** produces centered 3 × 3 portrait sheets without
+cutting-machine marks. **Silhouette PDF** produces eight standard 63 × 88 mm cards per landscape
+sheet and supports:
 
 - A4 with `a4-standard-v5.studio3`.
 - US Letter with `letter-standard-v6.studio3`.
@@ -137,7 +138,9 @@ eight standard 63 × 88 mm cards per sheet and supports:
 Download the matching official cutting template from
 [Silhouette Card Maker's `cutting_templates` folder](https://github.com/Alan-Cha/silhouette-card-maker/tree/main/cutting_templates).
 Print the PDF at **actual size / 100%**; when backs are included, select **flip on long edge**.
-The PDF generator is native .NET and does not require Python or a separate script installation.
+Both types use the current order's full-resolution fronts, global back, per-card back overrides,
+and local custom images. The PDF generator is native .NET and does not require Python or a separate
+script installation.
 
 ## Tests
 
