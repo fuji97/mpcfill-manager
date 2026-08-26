@@ -159,7 +159,8 @@
           "MpcOrderManager.Core": "[1.0.0, )",
           "PDFsharp": "[6.2.4, )",
           "Selenium.Support": "[4.47.0, )",
-          "Selenium.WebDriver": "[4.47.0, )"
+          "Selenium.WebDriver": "[4.47.0, )",
+          "SixLabors.ImageSharp": "[3.1.12, )"
         }
       },
       "mpcordermanager.core": {
