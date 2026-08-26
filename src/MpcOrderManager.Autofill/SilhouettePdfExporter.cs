@@ -17,6 +17,37 @@ public enum SilhouetteRegistrationMarks
     Four = 4,
 }
 
+public enum PdfExportType
+{
+    Normal,
+    Silhouette,
+}
+
+/// <summary>Options shared by the generic PDF export command.</summary>
+public sealed record PrintPdfOptions(
+    PdfExportType Type = PdfExportType.Normal,
+    SilhouettePaperSize PaperSize = SilhouettePaperSize.A4,
+    SilhouetteRegistrationMarks RegistrationMarks = SilhouetteRegistrationMarks.Three,
+    bool IncludeBacks = true)
+{
+    public void Validate()
+    {
+        if (!Enum.IsDefined(Type))
+            throw new ArgumentOutOfRangeException(nameof(Type));
+        if (!Enum.IsDefined(PaperSize))
+            throw new ArgumentOutOfRangeException(nameof(PaperSize));
+        if (!Enum.IsDefined(RegistrationMarks))
+            throw new ArgumentOutOfRangeException(nameof(RegistrationMarks));
+    }
+}
+
+public sealed record PrintPdfResult(
+    string Path,
+    int Sheets,
+    int Pages,
+    int CardsPerSheet,
+    string? CuttingTemplate);
+
 /// <summary>
 /// Options for a print-ready PDF compatible with Silhouette Card Maker's standard-card
 /// cutting templates.
@@ -101,10 +132,74 @@ public sealed class SilhouettePdfExporter
             $"{paperSize.ToString().ToLowerInvariant()}-standard-v{definition.Version}.studio3");
     }
 
+    internal static SilhouetteLayout GetLayout(PrintPdfOptions options)
+    {
+        options.Validate();
+        if (options.Type == PdfExportType.Silhouette)
+            return GetLayout(options.PaperSize);
+
+        var (widthMm, heightMm) = options.PaperSize switch
+        {
+            SilhouettePaperSize.A4 => (210d, 297d),
+            SilhouettePaperSize.Letter => (215.9d, 279.4d),
+            _ => throw new ArgumentOutOfRangeException(nameof(options.PaperSize)),
+        };
+        var pageWidth = ToPixels(widthMm);
+        var pageHeight = ToPixels(heightMm);
+        var cardWidth = ToPixels(63);
+        var cardHeight = ToPixels(88);
+        var distance = ToPixels(CardDistanceMm);
+        const int columns = 3;
+        const int rows = 3;
+        var gridWidth = columns * cardWidth + (columns - 1) * distance;
+        var gridHeight = rows * cardHeight + (rows - 1) * distance;
+        var startX = (pageWidth - gridWidth) / 2;
+        var startY = (pageHeight - gridHeight) / 2;
+
+        return new SilhouetteLayout(
+            widthMm,
+            heightMm,
+            cardWidth,
+            cardHeight,
+            Enumerable.Range(0, columns).Select(i => startX + i * (cardWidth + distance)).ToArray(),
+            Enumerable.Range(0, rows).Select(i => startY + i * (cardHeight + distance)).ToArray(),
+            Math.Max(8, (int)Math.Ceiling(distance / 2d)),
+            0,
+            string.Empty);
+    }
+
     public async Task<SilhouettePdfResult> ExportAsync(
         MpcOrder order,
         string outputPath,
         SilhouettePdfOptions options,
+        IAutofillImageSource imageSource,
+        IProgress<SilhouettePdfProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        options.Validate();
+        var result = await ExportAsync(
+            order,
+            outputPath,
+            new PrintPdfOptions(
+                PdfExportType.Silhouette,
+                options.PaperSize,
+                options.RegistrationMarks,
+                options.IncludeBacks),
+            imageSource,
+            progress,
+            cancellationToken).ConfigureAwait(false);
+        return new SilhouettePdfResult(
+            result.Path,
+            result.Sheets,
+            result.Pages,
+            result.CardsPerSheet,
+            result.CuttingTemplate!);
+    }
+
+    internal async Task<PrintPdfResult> ExportAsync(
+        MpcOrder order,
+        string outputPath,
+        PrintPdfOptions options,
         IAutofillImageSource imageSource,
         IProgress<SilhouettePdfProgress>? progress = null,
         CancellationToken cancellationToken = default)
@@ -118,13 +213,13 @@ public sealed class SilhouettePdfExporter
         if (string.IsNullOrWhiteSpace(outputPath))
             throw new ArgumentException("A PDF output path is required.", nameof(outputPath));
         if (!string.Equals(Path.GetExtension(outputPath), ".pdf", StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("The Silhouette export path must end in .pdf.", nameof(outputPath));
+            throw new ArgumentException("The export path must end in .pdf.", nameof(outputPath));
         if (options.IncludeBacks && string.IsNullOrWhiteSpace(order.CardbackId) && !order.HasCustomCardback)
             throw new InvalidOperationException("A global card back is required when back pages are included.");
 
-        var prepared = await PrepareImagesAsync(order, options, imageSource, progress, cancellationToken)
+        var prepared = await PrepareImagesAsync(order, options.IncludeBacks, imageSource, progress, cancellationToken)
             .ConfigureAwait(false);
-        var layout = GetLayout(options.PaperSize);
+        var layout = GetLayout(options);
         var fullPath = Path.GetFullPath(outputPath);
         var directory = Path.GetDirectoryName(fullPath)
             ?? throw new ArgumentException("The PDF output path has no parent directory.", nameof(outputPath));
@@ -145,17 +240,17 @@ public sealed class SilhouettePdfExporter
         }
 
         var sheets = (order.Quantity + layout.CardsPerSheet - 1) / layout.CardsPerSheet;
-        return new SilhouettePdfResult(
+        return new PrintPdfResult(
             fullPath,
             sheets,
             sheets * (options.IncludeBacks ? 2 : 1),
             layout.CardsPerSheet,
-            layout.CuttingTemplate);
+            options.Type == PdfExportType.Silhouette ? layout.CuttingTemplate : null);
     }
 
     private static async Task<IReadOnlyList<PreparedSlot>> PrepareImagesAsync(
         MpcOrder order,
-        SilhouettePdfOptions options,
+        bool includeBacks,
         IAutofillImageSource source,
         IProgress<SilhouettePdfProgress>? progress,
         CancellationToken token)
@@ -172,7 +267,7 @@ public sealed class SilhouettePdfExporter
                 slot.FrontName);
 
             string? back = null;
-            if (options.IncludeBacks)
+            if (includeBacks)
             {
                 if (slot.HasCustomBackImage)
                 {
@@ -235,12 +330,16 @@ public sealed class SilhouettePdfExporter
         IReadOnlyList<PreparedSlot> slots,
         string path,
         SilhouetteLayout layout,
-        SilhouettePdfOptions options,
+        PrintPdfOptions options,
         CancellationToken token)
     {
         using var document = new PdfDocument();
-        document.Info.Title = "Silhouette Card Maker compatible card sheets";
-        document.Info.Subject = $"Use with {layout.CuttingTemplate}; print at actual size with long-edge duplex binding.";
+        document.Info.Title = options.Type == PdfExportType.Silhouette
+            ? "Silhouette Card Maker compatible card sheets"
+            : "Printable card sheets";
+        document.Info.Subject = options.Type == PdfExportType.Silhouette
+            ? $"Use with {layout.CuttingTemplate}; print at actual size with long-edge duplex binding."
+            : "Print at actual size; use long-edge duplex binding when backs are included.";
         document.Info.Creator = "MPC Order Manager";
         using var images = new PdfImageCache();
 
@@ -248,9 +347,13 @@ public sealed class SilhouettePdfExporter
         {
             token.ThrowIfCancellationRequested();
             var sheet = slots.Skip(offset).Take(layout.CardsPerSheet).ToArray();
-            DrawPage(document, sheet.Select(slot => slot.FrontPath).ToArray(), layout, options.RegistrationMarks, isBack: false, images, token);
+            DrawPage(document, sheet.Select(slot => slot.FrontPath).ToArray(), layout,
+                options.Type == PdfExportType.Silhouette ? options.RegistrationMarks : null,
+                options.Type, isBack: false, images, token);
             if (options.IncludeBacks)
-                DrawPage(document, sheet.Select(slot => slot.BackPath!).ToArray(), layout, options.RegistrationMarks, isBack: true, images, token);
+                DrawPage(document, sheet.Select(slot => slot.BackPath!).ToArray(), layout,
+                    options.Type == PdfExportType.Silhouette ? options.RegistrationMarks : null,
+                    options.Type, isBack: true, images, token);
         }
 
         document.Save(path);
@@ -260,7 +363,8 @@ public sealed class SilhouettePdfExporter
         PdfDocument document,
         IReadOnlyList<string> paths,
         SilhouetteLayout layout,
-        SilhouetteRegistrationMarks registration,
+        SilhouetteRegistrationMarks? registration,
+        PdfExportType exportType,
         bool isBack,
         PdfImageCache images,
         CancellationToken token)
@@ -269,7 +373,8 @@ public sealed class SilhouettePdfExporter
         page.Width = XUnit.FromMillimeter(layout.PageWidthMm);
         page.Height = XUnit.FromMillimeter(layout.PageHeightMm);
         using var graphics = XGraphics.FromPdfPage(page);
-        DrawRegistrationMarks(graphics, layout, registration);
+        if (registration is { } marks)
+            DrawRegistrationMarks(graphics, layout, marks);
 
         for (var index = 0; index < paths.Count; index++)
         {
@@ -277,7 +382,12 @@ public sealed class SilhouettePdfExporter
             var column = index % layout.Columns;
             var row = index / layout.Columns;
             if (isBack)
-                row = layout.Rows - row - 1;
+            {
+                if (exportType == PdfExportType.Silhouette)
+                    row = layout.Rows - row - 1;
+                else
+                    column = layout.Columns - column - 1;
+            }
 
             DrawCard(
                 graphics,
@@ -285,7 +395,7 @@ public sealed class SilhouettePdfExporter
                 layout.XPositionsPx[column],
                 layout.YPositionsPx[row],
                 layout,
-                rotate180: isBack);
+                rotate180: isBack && exportType == PdfExportType.Silhouette);
         }
     }
 
@@ -493,4 +603,25 @@ public sealed record SilhouetteLayout(
     public int Columns => XPositionsPx.Count;
     public int Rows => YPositionsPx.Count;
     public int CardsPerSheet => Columns * Rows;
+}
+
+/// <summary>
+/// Type-driven PDF exporter used by the desktop UI. The legacy Silhouette-specific surface stays
+/// available for callers that need the cutting-template contract directly.
+/// </summary>
+public sealed class PdfExporter
+{
+    private readonly SilhouettePdfExporter _engine = new();
+
+    public static SilhouetteLayout GetLayout(PrintPdfOptions options) =>
+        SilhouettePdfExporter.GetLayout(options);
+
+    public Task<PrintPdfResult> ExportAsync(
+        MpcOrder order,
+        string outputPath,
+        PrintPdfOptions options,
+        IAutofillImageSource imageSource,
+        IProgress<SilhouettePdfProgress>? progress = null,
+        CancellationToken cancellationToken = default) =>
+        _engine.ExportAsync(order, outputPath, options, imageSource, progress, cancellationToken);
 }

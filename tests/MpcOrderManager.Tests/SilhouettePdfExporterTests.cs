@@ -97,6 +97,33 @@ public sealed class SilhouettePdfExporterTests : IDisposable
     }
 
     [Fact]
+    public async Task NormalPdfUsesPortraitThreeByThreeSheetsWithoutTemplate()
+    {
+        var front = CreateImage("normal-front.png", new Rgba32(80, 120, 200));
+        var order = CreateOrder(10);
+        var source = new DictionaryImageSource(new Dictionary<string, string> { ["front"] = front });
+        var output = Path.Combine(_root, "normal.pdf");
+
+        var result = await new PdfExporter().ExportAsync(
+            order,
+            output,
+            new PrintPdfOptions(PdfExportType.Normal, IncludeBacks: false),
+            source);
+
+        Assert.Equal(2, result.Sheets);
+        Assert.Equal(2, result.Pages);
+        Assert.Equal(9, result.CardsPerSheet);
+        Assert.Null(result.CuttingTemplate);
+        using var pdf = PdfReader.Open(output, PdfDocumentOpenMode.Import);
+        Assert.Equal(2, pdf.PageCount);
+        Assert.All(pdf.Pages.Cast<PdfSharp.Pdf.PdfPage>(), page =>
+        {
+            Assert.Equal(210 / 25.4 * 72, page.Width.Point, precision: 3);
+            Assert.Equal(297 / 25.4 * 72, page.Height.Point, precision: 3);
+        });
+    }
+
+    [Fact]
     public async Task LocalFrontAndBackImagesBypassDriveResolution()
     {
         var front = CreateImage("local-front.png", new Rgba32(120, 40, 160));
