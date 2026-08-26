@@ -32,6 +32,74 @@ The Selenium path is a state machine:
 5. Optionally save every N mutations, then page twice to review. It deliberately
    does not add to cart, checkout, or purchase.
 
+## Desktop user flow
+
+The desktop tool is a console wizard rather than a conventional desktop window. Its
+interactive path is split between startup questions, conditional order-planning
+questions, and pauses while Selenium is running:
+
+1. **Choose the runtime.** With no command-line arguments, the tool asks for a
+   Chromium browser (Chrome by default), a target site (MakePlayingCards by
+   default), whether to save periodically to the user's account (on by default),
+   and whether to shrink oversized images to 800 DPI (on by default). Browser
+   executable, save interval, maximum DPI, resize algorithm, sleep prevention,
+   order combination, PDF mode, and logging are command-line options rather than
+   part of the short interactive startup.
+2. **Select and plan orders.** The working directory supplies the input. One XML
+   is selected automatically; multiple XMLs produce a multi-select prompt. Orders
+   with matching stock and foil finish are combined by default. A combined order
+   over 612 cards asks whether to split every 612 cards or use a comma-separated
+   list of custom sizes. The tool prints the resulting project list before opening
+   the browser.
+3. **Choose how to fulfil each planned project.** For every generated project the
+   user chooses: create a new project (the default), add cards to the end of an
+   existing project, or continue an existing project so its slots match the XML.
+   Append and continue require an account. Periodic saving also requires an account,
+   even for a new project.
+4. **Complete conditional browser pauses.** When authentication is required, the
+   browser opens the target site's login page and the tool resumes after sign-in.
+   Append/continue then opens *My saved projects* and asks the user to click
+   *Continue to edit*, wait for the editor, and confirm back in the tool. If the
+   current URL has no project SSID, the same pause repeats instead of guessing.
+5. **Observe automated work.** Console status and counters cover project count,
+   downloads, uploads, project definition, fronts, backs, and review. Downloads run
+   in the background while Selenium works. Generic action failures offer Retry,
+   Skip, or Terminate. Periodic checkpoints are named from the source order and date.
+6. **Take over at review.** The tool advances to the review page, asks the user to
+   verify every image, and leaves the detached browser open. With multiple planned
+   projects it pauses between them. The upstream prompt may tell an authenticated
+   user to add the completed project to their cart before continuing, but cart and
+   purchase actions remain manual.
+
+The upstream wiki documents the same decision points: new is the normal path;
+append preserves existing slots and adds new ones; continue may replace already
+filled slots; autosave defaults to every five unique images; and image processing
+defaults to 800 DPI. The source at the pinned commit is the authority for exact
+prompt order and conditional behaviour.
+
+### Native stepped-dialog mapping
+
+Opening **Autofill** now presents the same decisions before starting Selenium. The
+current in-memory order replaces upstream's working-directory/XML selection and the
+app has already merged cards, so those earlier prompts are intentionally omitted.
+
+| Step | Decisions | Conditional behaviour |
+|---|---|---|
+| 1. Destination | Printing site, Edge/Chrome/Brave, optional executable path | Defaults to MakePlayingCards and Edge, the native integration's tested path. |
+| 2. Project | New/append/continue, checkpoint name and interval, optional custom splits over 612 | Append/continue explains the saved-project pause. Disabling checkpoints permits an anonymous new project. Blank splits use 612-card chunks. |
+| 3. Images | Downscaling, 100--1200 maximum DPI, sleep prevention | DPI is disabled when processing is off; 800 DPI and keeping the computer awake remain defaults. |
+| 4. Review | Cards, unique images, destination, project mode, account requirement, processing, split count | **Start Autofill** is the first action that opens the external browser. The warning states that the run stops at review and never enters cart or checkout. |
+
+The existing dedicated progress window owns runtime-only interactions after the
+wizard closes: sign-in, selecting a saved project, retry/skip/stop decisions,
+cancellation, and final handoff. This keeps setup reversible with Back/Cancel and
+keeps browser side effects behind the final confirmation.
+
+Research sources: the pinned [`autofill.py`](https://github.com/chilli-axe/mpc-autofill/blob/ceb7c3b2f39b8c8caebe396ec87f2bddba6c3743/desktop-tool/autofill.py)
+startup options, [`driver.py`](https://github.com/chilli-axe/mpc-autofill/blob/ceb7c3b2f39b8c8caebe396ec87f2bddba6c3743/desktop-tool/src/driver.py)
+runtime prompts, [`order.py`](https://github.com/chilli-axe/mpc-autofill/blob/ceb7c3b2f39b8c8caebe396ec87f2bddba6c3743/desktop-tool/src/order.py)
+selection/splitting logic, and the upstream [Desktop Tool user guide](https://github.com/chilli-axe/mpc-autofill/wiki/Desktop-Tool).
+
 The implementation waits for the site loading spinner, retries image uploads and
 insertions, and gives console users Retry/Skip/Terminate choices for generic
 failures. It can split orders over 612 cards into automatic or user-entered
