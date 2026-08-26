@@ -19,7 +19,9 @@ var (order, skippedSlotReferences) = projectPath is not null
     : LoadOrder(inputPath);
 var anonymous = arguments.Contains("--anonymous", StringComparer.OrdinalIgnoreCase);
 var nonInteractive = arguments.Contains("--non-interactive", StringComparer.OrdinalIgnoreCase);
-var options = new AutofillOptions(AutoSaveThreshold: anonymous ? null : 5);
+var options = new AutofillOptions(
+    AutoSaveThreshold: anonymous ? null : 5,
+    ImagePostProcessing: new ImagePostProcessingOptions());
 var plans = AutofillPreflight.Build(order, options);
 Console.WriteLine($"Loaded {order.Quantity} cards from {Path.GetFileName(inputPath)}.");
 if (skippedSlotReferences > 0)
@@ -124,8 +126,14 @@ sealed class TemporaryDirectory : IDisposable
 
 sealed class ConsoleProgress : IProgress<AutofillProgress>
 {
-    public void Report(AutofillProgress value) =>
-        Console.WriteLine($"[{value.Phase}] {value.Message}");
+    public void Report(AutofillProgress value)
+    {
+        var uploadCompleted = value.Uploaded + value.UploadSkipped;
+        Console.WriteLine(
+            $"[{value.Phase}] {value.Message} | "
+            + $"prepare {value.Downloaded}/{value.DownloadTotal} ({value.PreparationState}) | "
+            + $"upload {uploadCompleted}/{value.UploadTotal} ({value.UploadState})");
+    }
 }
 
 sealed class ConsoleInteraction(bool nonInteractive) : IAutofillInteraction

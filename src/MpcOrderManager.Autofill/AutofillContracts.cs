@@ -7,6 +7,7 @@ public enum AutofillTargetSite { MakePlayingCards, PrinterStudio, PrinterStudioU
 public enum AutofillFulfilment { NewProject, AppendToProject, ContinueProject }
 public enum AutofillPhase { PreparingImages, StartingBrowser, AwaitingSignIn, AwaitingExistingProject, DefiningProject, UploadingFronts, UploadingBacks, Reviewing, ExportingPdf, Finished, Cancelled, Failed }
 public enum AutofillFailureAction { Retry, Skip, Stop }
+public enum AutofillStageState { Pending, Running, Waiting, Completed, Cancelled, Failed }
 
 public sealed record ImagePostProcessingOptions(bool Enabled = true, int MaxDpi = 800)
 {
@@ -47,7 +48,26 @@ public sealed record AutofillProgress(
     int UploadTotal,
     int PlacedSlots,
     int PlaceTotal,
-    string Message);
+    string Message)
+{
+    /// <summary>The independent state of image resolution, validation, and optional resizing.</summary>
+    public AutofillStageState PreparationState { get; init; }
+
+    /// <summary>The most recent preparation-stage detail without replacing the overall status.</summary>
+    public string PreparationMessage { get; init; } = "Waiting to prepare images.";
+
+    /// <summary>The independent state of uploads to the printing-site editor.</summary>
+    public AutofillStageState UploadState { get; init; }
+
+    /// <summary>The most recent upload-stage detail without replacing the overall status.</summary>
+    public string UploadMessage { get; init; } = "Waiting for the printing-site editor.";
+
+    /// <summary>Uploads deliberately skipped after a recoverable failure.</summary>
+    public int UploadSkipped { get; init; }
+
+    /// <summary>The one new event represented by this snapshot, for diagnostic logs.</summary>
+    public string EventMessage { get; init; } = Message;
+}
 
 public sealed record AutofillRunResult(bool Completed, bool Cancelled, int ProjectsCompleted, string? Error = null);
 
