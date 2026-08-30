@@ -14,8 +14,10 @@ namespace MpcOrderManager.Services;
 /// project.xml         &lt;- &lt;project&gt; wrapping the same &lt;order&gt; element order.xml uses,
 ///                         plus &lt;sourceFiles&gt; provenance, &lt;groups&gt; (per-slot group
 ///                         membership), &lt;emptyExplicitGroups&gt; (user-created groups with
-///                         no cards in them) and &lt;cardbackPlaceholder&gt; (the name/query the
-///                         custom global back "pretends to be", when one is set)
+///                         no cards in them), &lt;frontPlaceholders&gt;/&lt;backPlaceholders&gt;
+///                         (per-slot Drive id/name/query that local custom faces overwrite
+///                         in plain &lt;fronts&gt;/&lt;backs&gt; text), and &lt;cardbackPlaceholder&gt;
+///                         (the name/query the custom global back "pretends to be", when set)
 /// images/
 ///     My Custom Alter.png   &lt;- copies of every custom front image used by any slot, plus the
 ///                              order's custom global back image, if set
@@ -55,12 +57,11 @@ public static class ProjectSerializer
     {
         var imagePlan = OrderPackageExporter.CreatePlan(project.Order);
         OrderPackageExporter.Preflight(imagePlan);
-        var stagingDirectory = Path.Combine(
-            Path.GetTempPath(), "mpc-project-save", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(stagingDirectory);
+
+        using var staging = new ScopedTempDirectory("mpc-project-save");
+        var stagingDirectory = staging.Path;
 
         var temporary = path + ".tmp-" + Guid.NewGuid().ToString("N");
-        var backup = path + ".backup-" + Guid.NewGuid().ToString("N");
         try
         {
             var imagesDirectory = Path.Combine(stagingDirectory, ImagesFolderName);
@@ -74,10 +75,11 @@ public static class ProjectSerializer
             SaveProjectXml(project, Path.Combine(stagingDirectory, ProjectFileName), imagePlan);
 
             ZipFile.CreateFromDirectory(stagingDirectory, temporary);
+            // File.Replace is itself atomic on the same volume and leaves the destination intact
+            // on failure; when the destination does not yet exist, fall back to a simple move.
             if (File.Exists(path))
             {
-                File.Replace(temporary, path, backup, ignoreMetadataErrors: true);
-                File.Delete(backup);
+                File.Replace(temporary, path, destinationBackupFileName: null, ignoreMetadataErrors: true);
             }
             else
             {
@@ -86,9 +88,9 @@ public static class ProjectSerializer
         }
         finally
         {
-            if (File.Exists(temporary)) File.Delete(temporary);
-            if (File.Exists(backup)) File.Delete(backup);
-            Directory.Delete(stagingDirectory, recursive: true);
+            try { if (File.Exists(temporary)) File.Delete(temporary); }
+            catch (IOException) { /* best-effort */ }
+            catch (UnauthorizedAccessException) { /* best-effort */ }
         }
     }
 
@@ -223,6 +225,37 @@ public static class ProjectSerializer
             order.Slots[slotIndex].BackId = null;
         }
 
+        // Restore the placeholder identity for each slot that uses a custom local image. The
+        // <id>/<name>/<query> in <fronts>/<backs> is the local filename after a Save round-trip
+        // (OrderXmlSerializer.Build overwrites them), so the original Drive identity is
+        // recovered from the <frontPlaceholders>/<backPlaceholders> sidecar elements.
+        foreach (var placeholder in root.Element("frontPlaceholders")?.Elements("slot") ?? [])
+        {
+            if (!int.TryParse(placeholder.Attribute("index")?.Value, out var index)
+                || index < 0 || index >= order.Slots.Count)
+            {
+                continue;
+            }
+            var slot = order.Slots[index];
+            if (!slot.HasCustomFrontImage) continue;
+            slot.FrontId = placeholder.Attribute("id")?.Value ?? slot.FrontId;
+            slot.FrontName = placeholder.Attribute("name")?.Value ?? slot.FrontName;
+            slot.FrontQuery = placeholder.Attribute("query")?.Value;
+        }
+        foreach (var placeholder in root.Element("backPlaceholders")?.Elements("slot") ?? [])
+        {
+            if (!int.TryParse(placeholder.Attribute("index")?.Value, out var index)
+                || index < 0 || index >= order.Slots.Count)
+            {
+                continue;
+            }
+            var slot = order.Slots[index];
+            if (!slot.HasCustomBackImage) continue;
+            slot.BackId = placeholder.Attribute("id")?.Value ?? slot.BackId;
+            slot.BackName = placeholder.Attribute("name")?.Value ?? slot.BackName;
+            slot.BackQuery = placeholder.Attribute("query")?.Value;
+        }
+
         // Unlike a Local-File front, plain <cardback>text</cardback> carries no sourceType
         // marker distinguishing "this is a local filename" from "this is a real Drive id" — so
         // the signal used here is whether that exact text matches an image actually embedded in
@@ -315,6 +348,41 @@ public static class ProjectSerializer
                 project.EmptyExplicitGroups.Select(name => new XElement("group", name))));
         }
 
+        // Custom-front and custom-back placeholder identity never round-trips through plain
+        // <fronts>/<backs> text (OrderXmlSerializer overwrites FrontId/BackId with the filename
+        // when a slot uses a custom image). Sidecar each slot's original Drive id/name/query
+        // by slot index so Load can restore the identity a card "pretends to be".
+        var frontPlaceholders = new List<XElement>();
+        var backPlaceholders = new List<XElement>();
+        for (var i = 0; i < project.Order.Slots.Count; i++)
+        {
+            var slot = project.Order.Slots[i];
+            if (slot.HasCustomFrontImage && !string.IsNullOrWhiteSpace(slot.FrontId))
+            {
+                frontPlaceholders.Add(new XElement("slot",
+                    new XAttribute("index", i),
+                    new XAttribute("id", slot.FrontId),
+                    new XAttribute("name", slot.FrontName ?? string.Empty),
+                    new XAttribute("query", slot.FrontQuery ?? string.Empty)));
+            }
+            if (slot.HasCustomBackImage && !string.IsNullOrWhiteSpace(slot.BackId))
+            {
+                backPlaceholders.Add(new XElement("slot",
+                    new XAttribute("index", i),
+                    new XAttribute("id", slot.BackId),
+                    new XAttribute("name", slot.BackName ?? string.Empty),
+                    new XAttribute("query", slot.BackQuery ?? string.Empty)));
+            }
+        }
+        if (frontPlaceholders.Count > 0)
+        {
+            root.Add(new XElement("frontPlaceholders", frontPlaceholders));
+        }
+        if (backPlaceholders.Count > 0)
+        {
+            root.Add(new XElement("backPlaceholders", backPlaceholders));
+        }
+
         // The placeholder identity for a custom cardback never appears in plain <cardback>text
         // (see Load's matching comment) — it's a .mpcproj-only sidecar, same as <groups>.
         if (project.Order.HasCustomCardback)
@@ -339,11 +407,13 @@ public static class ProjectSerializer
     private static void ValidateArchive(ZipArchive archive)
     {
         if (archive.Entries.Count > MaxArchiveEntries) throw new InvalidDataException("Project archive has too many entries.");
+        // Total declared uncompressed size: an upper bound on what we would extract. The
+        // limit-aware CopyWithLimit stream below is the actual byte-count enforcement.
         long total = 0;
         foreach (var entry in archive.Entries)
         {
             if (entry.Length > MaxImageBytes) throw new InvalidDataException("Project archive entry is too large.");
-            if (entry.Length > 0 && entry.CompressedLength > 0 && entry.Length / entry.CompressedLength > MaxCompressionRatio)
+            if (entry.Length > MaxCompressionRatio * entry.CompressedLength)
                 throw new InvalidDataException("Project archive entry has an unsafe compression ratio.");
             total = checked(total + entry.Length);
             if (total > MaxExtractedBytes) throw new InvalidDataException("Project archive exceeds the extraction limit.");
@@ -352,25 +422,59 @@ public static class ProjectSerializer
         if (project is not null && project.Length > MaxProjectXmlBytes) throw new InvalidDataException("Project XML is too large.");
     }
 
+    /// <summary>
+    /// Copies from <paramref name="source"/> to <paramref name="destination"/>, throwing
+    /// <see cref="InvalidDataException"/> once the *counted* byte count exceeds
+    /// <paramref name="byteLimit"/>. Used so the size cap is observed on the actual stream
+    /// rather than trusting the (attacker-controlled) central-directory header.
+    /// </summary>
+    private static long CopyWithLimitAsync(Stream source, Stream destination, long byteLimit, CancellationToken cancellationToken = default)
+    {
+        var buffer = new byte[81920];
+        long total = 0;
+        int read;
+        while ((read = source.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            total += read;
+            if (total > byteLimit)
+            {
+                throw new InvalidDataException("Project archive entry exceeds size limit.");
+            }
+            destination.Write(buffer, 0, read);
+        }
+        return total;
+    }
+
     private static void ExtractImage(ZipArchiveEntry entry, string destination)
     {
-        if (entry.Length > MaxImageBytes) throw new InvalidDataException("Embedded image is too large.");
         var temp = destination + ".tmp-" + Guid.NewGuid().ToString("N");
         try
         {
             using (var input = entry.Open())
             using (var output = File.Create(temp))
             {
-                input.CopyTo(output);
+                CopyWithLimitAsync(input, output, MaxImageBytes);
             }
-            var image = Image.Identify(temp);
+            // Catch the two ImageSharp exceptions for corrupt/unknown input so the public
+            // failure surface stays an InvalidDataException, not an image-library throw.
+            ImageInfo? image = null;
+            try
+            {
+                image = Image.Identify(temp);
+            }
+            catch (InvalidImageContentException) { }
+            catch (UnknownImageFormatException) { }
             if (image is null || (long)image.Width * image.Height > MaxImagePixels)
                 throw new InvalidDataException("Embedded image is invalid or exceeds the pixel limit.");
             File.Move(temp, destination, overwrite: true);
         }
         finally
         {
-            if (File.Exists(temp)) File.Delete(temp);
+            if (File.Exists(temp))
+            {
+                try { File.Delete(temp); } catch (IOException) { /* best-effort */ }
+            }
         }
     }
 }
