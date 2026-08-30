@@ -136,4 +136,42 @@ public class OrderMergerTests
             Assert.Equal(merged.Slots[i].BackId, rebuilt.Slots[i].BackId);
         }
     }
+
+    [Fact]
+    public void Merge_StampsBackNameAndQueryFromSourceOrder()
+    {
+        var a = new MpcOrder { CardbackId = "BACK1", CardbackName = "Back One", CardbackQuery = "back1 query" };
+        a.SourceFiles.Add("a.xml");
+        a.Slots.Add(new CardSlot { FrontId = "F1", FrontName = "F1.png" });
+
+        var b = new MpcOrder { CardbackId = "BACK2", CardbackName = "Back Two", CardbackQuery = "back2 query" };
+        b.SourceFiles.Add("b.xml");
+        b.Slots.Add(new CardSlot { FrontId = "F2", FrontName = "F2.png" });
+
+        var merged = OrderMerger.Merge([a, b], "BACK1");
+
+        // The slot from order b (which used a different cardback) must carry the source's
+        // BackName and BackQuery so the per-slot override stays identifiable.
+        Assert.Equal("BACK2", merged.Slots[1].BackId);
+        Assert.Equal("Back Two", merged.Slots[1].BackName);
+        Assert.Equal("back2 query", merged.Slots[1].BackQuery);
+    }
+
+    [Fact]
+    public void FindCardbackOptions_IncludesBacklessEntry_WhenAnyOrderHasNoCardback()
+    {
+        var a = new MpcOrder { CardbackId = "BACK1" };
+        a.SourceFiles.Add("a.xml");
+        a.Slots.Add(new CardSlot { FrontId = "F1", FrontName = "F1.png" });
+
+        var b = new MpcOrder(); // no CardbackId
+        b.SourceFiles.Add("b.xml");
+        b.Slots.Add(new CardSlot { FrontId = "F2", FrontName = "F2.png" });
+
+        var options = OrderMerger.FindCardbackOptions([a, b]);
+        Assert.Equal(2, options.Count);
+        Assert.Contains(options, o => o.CardbackId == "BACK1" && o.UsedByFiles.Contains("a.xml"));
+        var backless = Assert.Single(options, o => o.CardbackId == string.Empty);
+        Assert.Contains("b.xml", backless.UsedByFiles);
+    }
 }

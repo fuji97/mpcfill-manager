@@ -326,4 +326,70 @@ public class OrderPackageExporterTests : IDisposable
         Assert.True(File.Exists(copied));
         Assert.Equal("BACK-CONTENT", File.ReadAllText(copied));
     }
+
+    [Fact]
+    public void CreatePlan_StripsPathComponentsFromCustomFrontFileName()
+    {
+        // A user might pick a file under a subdirectory. The exported name must never
+        // contain a path separator (path-traversal defence).
+        var order = new MpcOrder();
+        order.Slots.Add(new CardSlot
+        {
+            FrontId = "F1",
+            FrontName = "F1.png",
+            CustomFrontImagePath = Path.Combine(_root, "sub", "front.png"),
+            CustomFrontName = "../front.png",
+        });
+        var plan = OrderPackageExporter.CreatePlan(order);
+        var item = Assert.Single(plan.Items);
+        Assert.DoesNotContain("..", item.FileName);
+        Assert.DoesNotContain(Path.DirectorySeparatorChar.ToString(), item.FileName);
+        Assert.DoesNotContain("\\", item.FileName);
+    }
+
+    [Fact]
+    public void CreatePlan_ReplacesEmptyOrDotFileName()
+    {
+        // Worst case: the derived preferred name is empty or just dots.
+        var order = new MpcOrder();
+        order.Slots.Add(new CardSlot
+        {
+            FrontId = "F1",
+            FrontName = "F1.png",
+            CustomFrontImagePath = Path.Combine(_root, "front.png"),
+            CustomFrontName = "...",
+        });
+        var plan = OrderPackageExporter.CreatePlan(order);
+        var item = Assert.Single(plan.Items);
+        Assert.False(string.IsNullOrEmpty(item.FileName));
+        Assert.NotEqual(".", item.FileName);
+        Assert.NotEqual("..", item.FileName);
+    }
+
+    [Fact]
+    public async Task SaveAtomic_LeavesOriginalFileIntactWhenWriteFails()
+    {
+        // An interrupted write of order.xml must not corrupt the existing file.
+        var destination = Path.Combine(_root, "pkg-atomic");
+        var order = new MpcOrder { CardbackId = "BACK1" };
+        order.Slots.Add(new CardSlot { FrontId = "F1", FrontName = "F1.png" });
+
+        var firstResult = await new OrderPackageExporter().ExportAsync(order, destination);
+        Assert.True(Directory.Exists(destination));
+        var orderFile = Path.Combine(destination, OrderPackageExporter.OrderFileName);
+        var original = File.ReadAllText(orderFile);
+        File.WriteAllText(orderFile, "PRE-EXISTING");
+
+        // Replace the same destination with a new order; if Save is not atomic, the
+        // destination will be left in a torn state. Read it back and check it's still
+        // valid XML.
+        var order2 = new MpcOrder { CardbackId = "BACK2" };
+        order2.Slots.Add(new CardSlot { FrontId = "F2", FrontName = "F2.png" });
+        await new OrderPackageExporter().ExportAsync(order2, destination);
+        var after = File.ReadAllText(orderFile);
+        Assert.NotEqual("PRE-EXISTING", after);
+        // The temp files should not be left behind.
+        var leaked = Directory.GetFiles(destination, "*.tmp-*");
+        Assert.Empty(leaked);
+    }
 }

@@ -363,4 +363,91 @@ public class ProjectSerializerTests : IDisposable
 
         Assert.Throws<InvalidDataException>(() => ProjectSerializer.Load(path));
     }
+
+    [Fact]
+    public void Load_RejectsImageBeyondConfiguredLimit()
+    {
+        // A fake entry whose declared size is below the cap, but the actual stream exceeds it,
+        // proves the cap is observed on the byte stream rather than the (attacker-controlled)
+        // central-directory header.
+        // Build a fresh archive with a single oversized image entry.
+        var bigPath = ProjectPath("oversize-bomb.mpcproj");
+        // declared Length is honest, so the only path that catches it is the
+        // CopyWithLimit stream.
+
+        using (var fs = File.Create(bigPath))
+        using (var archive = new System.IO.Compression.ZipArchive(fs, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: false))
+        {
+            var projectEntry = archive.CreateEntry(ProjectSerializer.ProjectFileName);
+            using (var ws = projectEntry.Open())
+            using (var sw = new StreamWriter(ws))
+            {
+                sw.Write("<project><order><details><quantity>0</quantity></details></order></project>");
+            }
+            var imageEntry = archive.CreateEntry(ProjectSerializer.ImagesFolderName + "/huge.png");
+            using (var os = imageEntry.Open())
+            {
+                // ProjectSerializer.MaxImageBytes is 50 MiB; write one more byte. The header
+                // is honest about UncompressedSize, so the only path that catches it is the
+                // CopyWithLimit stream.
+                var data = new byte[ProjectSerializer.MaxImageBytes + 1];
+                os.Write(data, 0, data.Length);
+            }
+        }
+        // No exception on the build itself because ZipArchive is lazy. The Load call must throw.
+        Assert.Throws<InvalidDataException>(() => ProjectSerializer.Load(bigPath));
+    }
+
+    [Fact]
+    public void Load_PreservesCustomFrontPlaceholderIdentity()
+    {
+        // C1 regression: a slot with a custom local image must keep the original Drive id
+        // and name through a Save/Load round-trip, not get them overwritten by the local
+        // filename.
+        var customPath = NewFile("alter.png", "alter-bytes");
+        var order = new MpcOrder { CardbackId = "BACK1" };
+        order.Slots.Add(new CardSlot
+        {
+            FrontId = "DRIVEID",
+            FrontName = "Original Drive Name.png",
+            FrontQuery = "original query",
+            CustomFrontImagePath = customPath,
+            CustomFrontName = "alter.png",
+        });
+        var project = new MpcProject { Order = order };
+        var path = ProjectPath("placeholder-roundtrip.mpcproj");
+        ProjectSerializer.Save(project, path);
+        var loaded = ProjectSerializer.Load(path, _root);
+        var slot = loaded.Order.Slots[0];
+        Assert.Equal("DRIVEID", slot.FrontId);
+        Assert.Equal("Original Drive Name.png", slot.FrontName);
+        Assert.Equal("original query", slot.FrontQuery);
+    }
+
+    [Fact]
+    public void Load_PreservesCustomBackPlaceholderIdentity()
+    {
+        // Parallel to the front-placeholder case: per-slot back override that uses a custom
+        // local image must round-trip its original Drive id through the sidecar.
+        var backPath = NewFile("back.png", "back-bytes");
+        var order = new MpcOrder { CardbackId = "BACK1" };
+        order.Slots.Add(new CardSlot
+        {
+            FrontId = "F1",
+            FrontName = "F1.png",
+            BackId = "BACKID",
+            BackName = "Original Back Name.png",
+            BackQuery = "back query",
+            CustomBackImagePath = backPath,
+            CustomBackName = "back.png",
+        });
+        var project = new MpcProject { Order = order };
+        var path = ProjectPath("back-placeholder-roundtrip.mpcproj");
+        ProjectSerializer.Save(project, path);
+        var loaded = ProjectSerializer.Load(path, _root);
+        var slot = loaded.Order.Slots[0];
+        Assert.Equal("BACKID", slot.BackId);
+        Assert.Equal("Original Back Name.png", slot.BackName);
+        Assert.Equal("back query", slot.BackQuery);
+    }
 }

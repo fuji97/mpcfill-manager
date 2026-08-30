@@ -114,4 +114,32 @@ public class FilenameSanitizerTests
         Assert.Equal("Card.png", FilenameSanitizer.MakeUnique("Card.png", taken));
         Assert.Equal("card (2).png", FilenameSanitizer.MakeUnique("card.png", taken));
     }
+
+    [Fact]
+    public void Sanitize_AstralCharacters_TruncatesByCodePointCount()
+    {
+        // Each emoji is 1 user-perceived character but 2 UTF-16 code units (surrogate pair).
+        // 300 emojis = 300 code points = must be truncated to 255 code points.
+        var emoji = "😀";
+        var input = string.Concat(Enumerable.Repeat(emoji, 300));
+        var result = FilenameSanitizer.Sanitize(input);
+        var enumerator = System.Globalization.StringInfo.GetTextElementEnumerator(result);
+        var count = 0;
+        while (enumerator.MoveNext()) count++;
+        Assert.Equal(255, count);
+    }
+
+    [Fact]
+    public void MakeUnique_ResultStaysUnder255CodePoints()
+    {
+        var stem = string.Concat(Enumerable.Repeat("a", 250));
+        var taken = new HashSet<string> { stem + ".png" };
+        var result = FilenameSanitizer.MakeUnique(stem + ".png", taken);
+        // The produced name fits in 255 code points.
+        // The simpler invariant: the produced name fits in 255 code points.
+        var n = 0;
+        var e = System.Globalization.StringInfo.GetTextElementEnumerator(result);
+        while (e.MoveNext()) n++;
+        Assert.True(n <= 255, $"got {n} code points");
+    }
 }
