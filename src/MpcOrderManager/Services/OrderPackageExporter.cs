@@ -92,7 +92,15 @@ public sealed class OrderPackageExporter
         void Add(string path, string preferred)
         {
             if (names.ContainsKey(path)) return;
-            var name = FilenameSanitizer.MakeUnique(preferred, taken);
+            // Defensive: a slot\'s custom image path could be attacker-controlled. Strip any
+            // directory components and reject empty / dot / dot-dot names so the resulting
+            // work-item is always a plain file name that lands under cards/.
+            var safePreferred = Path.GetFileName(preferred);
+            if (string.IsNullOrEmpty(safePreferred) || safePreferred == "." || safePreferred == "..")
+            {
+                safePreferred = "__custom";
+            }
+            var name = FilenameSanitizer.MakeUnique(safePreferred, taken);
             names[path] = name;
             items.Add(new WorkItem(name, path));
         }
@@ -142,13 +150,31 @@ public sealed class OrderPackageExporter
         {
             if (hadDestination) Directory.Move(destination, backup);
             Directory.Move(staging, destination);
-            if (hadDestination) Directory.Delete(backup, recursive: true);
         }
         catch
         {
             if (!Directory.Exists(destination) && hadDestination && Directory.Exists(backup)) Directory.Move(backup, destination);
             throw;
         }
+        finally
+        {
+            // Best-effort cleanup. We do not raise from the finally block, but we also do not
+            // report the publish as failed when the only thing left to do is remove a backup.
+            if (hadDestination)
+            {
+                TryDeleteDirectory(backup);
+            }
+        }
+    }
+
+    private static void TryDeleteDirectory(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
+        }
+        catch (IOException) { /* best-effort */ }
+        catch (UnauthorizedAccessException) { /* best-effort */ }
     }
 
     /// <summary>
@@ -167,8 +193,10 @@ public sealed class OrderPackageExporter
         var backupOrder = Path.Combine(backup, OrderFileName);
         var movedCards = false;
         var movedOrder = false;
+        var hadBackup = false;
 
         Directory.CreateDirectory(backup);
+        hadBackup = true;
         try
         {
             if (Directory.Exists(destinationCards)) Directory.Move(destinationCards, backupCards);
@@ -179,6 +207,7 @@ public sealed class OrderPackageExporter
             File.Move(stagedOrder, destinationOrder);
             movedOrder = true;
             Directory.Delete(backup, recursive: true);
+            hadBackup = false;
         }
         catch
         {
@@ -187,6 +216,13 @@ public sealed class OrderPackageExporter
             if (File.Exists(backupOrder)) File.Move(backupOrder, destinationOrder);
             if (Directory.Exists(backupCards)) Directory.Move(backupCards, destinationCards);
             throw;
+        }
+        finally
+        {
+            if (hadBackup)
+            {
+                TryDeleteDirectory(backup);
+            }
         }
     }
 }
