@@ -1,10 +1,50 @@
 # MPC Order Manager
 
-A WinUI 3 desktop app for viewing and merging [MPC Autofill](https://mpcfill.com/) order XML files.
+<div align="center">
 
+![Status: Vibe-Coded](https://img.shields.io/badge/status-100%25%20vibe--coded-ff6ec7?style=for-the-badge&logo=sparkles&logoColor=white&labelColor=0d0d0d)
+![Built With](https://img.shields.io/badge/built%20by-AI%20%26%20vibes-7c3aed?style=for-the-badge&logo=openai&logoColor=white)
+![Human Role](https://img.shields.io/badge/human-PM%20%2F%20QA%20only-22c55e?style=for-the-badge&logo=handshake&logoColor=white)
+
+![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078d4?style=flat-square&logo=windows)
+![.NET](https://img.shields.io/badge/.NET-10-512bd4?style=flat-square&logo=dotnet)
+![UI](https://img.shields.io/badge/UI-WinUI%203-0064ff?style=flat-square)
+![License](https://img.shields.io/badge/license-MIT-f1c40f?style=flat-square)
+![Release](https://img.shields.io/github/v/release/fuji97/mpcfill-manager?style=flat-square&logo=github)
+![CI](https://img.shields.io/github/actions/workflow/status/fuji97/mpcfill-manager/ci.yml?style=flat-square&logo=githubactions&label=CI)
+![Release Build](https://img.shields.io/github/actions/workflow/status/fuji97/mpcfill-manager/release.yml?style=flat-square&logo=githubactions&label=release)
+
+---
+
+> ### **⚠️ ENTIRELY VIBE-CODED ⚠️**
+> This project is **100% vibe-coded**. Every line of XAML, every C# file, every test, every
+> build script and every release pipeline was produced by an AI pair-programmer from a
+> natural-language prompt. There is no human-authored source code in this repository.
+> The human's only contributions are:
+> - **Feature requests** in plain English.
+> - **Manual QA**: launching the app, trying a flow, reporting what looked wrong.
+> - **Release decisions**: when to tag, what to ship.
+>
+> If something is weird, that is not a bug — that is the vibe.
+
+</div>
+
+---
+
+## What is this?
+
+A **WinUI 3 desktop app for viewing and merging [MPC Autofill](https://mpcfill.com/) order XML files.**
 Open one or more order XMLs, see every card as an image grid, flip cards that have a custom
 back, delete the ones you don't want, and export a single merged order ready to upload back
 to mpcfill.com.
+
+You know that moment when you've downloaded fifteen decklist XMLs and the only way to
+double-check what's in them is to load each one in mpcfill.com in a separate tab? This is
+the app that fixes that moment.
+
+![MPC Order Manager — main window showing an expanded "eldrazi" group with 8 cards in a 5×2 grid, plus the top command bar and search/filters strip](assets/screenshot.png)
+
+---
 
 ## Features
 
@@ -21,6 +61,8 @@ to mpcfill.com.
 - **Transactional package export** that verifies `order.xml` and custom artwork before replacement.
 - **Silhouette Cameo PDF export** with official A4/Letter standard-card layouts, selectable
   3- or 4-mark registration, print bleed, and long-edge duplex back alignment.
+
+---
 
 ## Download and install
 
@@ -39,6 +81,8 @@ the existing version, or replace the extracted portable directory.
 
 Supported operating systems are Windows 10 1809+ and Windows 11.
 
+---
+
 ## Build and run
 
 Building from source requires the [.NET 10 SDK](https://dotnet.microsoft.com/download) and
@@ -49,8 +93,8 @@ No Visual Studio installation is required.
 
 ```powershell
 dotnet build MpcOrderManager.slnx
-dotnet test MpcOrderManager.slnx
-dotnet run --project src/MpcOrderManager/MpcOrderManager.csproj
+dotnet test  MpcOrderManager.slnx
+dotnet run   --project src/MpcOrderManager/MpcOrderManager.csproj
 ```
 
 To build the same unsigned, self-contained setup and portable archives used by GitHub Releases,
@@ -62,6 +106,8 @@ install [Inno Setup](https://jrsoftware.org/isinfo.php) 6 or 7 and run:
 
 (The solution uses the `.slnx` format, which needs the .NET 9+ SDK.)
 
+---
+
 ## Project layout
 
 | Project | Purpose |
@@ -70,6 +116,8 @@ install [Inno Setup](https://jrsoftware.org/isinfo.php) 6 or 7 and run:
 | `src/MpcOrderManager.Autofill` | UI-free browser automation and native PDF export services. |
 | `src/MpcOrderManager` | The WinUI 3 app (XAML, view models). |
 | `tests/MpcOrderManager.Tests` | xUnit tests. Tests needing the real order corpus skip themselves when it is absent. |
+
+---
 
 ## How it works
 
@@ -110,6 +158,8 @@ which is how dead links are detected.
 
 Merging keeps duplicates — combining two 100-card orders always gives 200 cards.
 
+---
+
 ## Custom artwork, projects, and cache
 
 Custom front art and global cardbacks have a selected mpcfill placeholder identity. Package export
@@ -119,7 +169,9 @@ paths. Malformed or oversized project archives are rejected.
 
 Batch import accepts decklist text, five-column CSV, Drive file links, and the deck sites shown in
 the dialog; it is capped at MPC's 612-card maximum. The cache is under
-`%LOCALAPPDATA%\\MpcOrderManager`; deleting it is safe and simply re-downloads previews.
+`%LOCALAPPDATA%\MpcOrderManager`; deleting it is safe and simply re-downloads previews.
+
+---
 
 ## PDF printing
 
@@ -140,6 +192,8 @@ Both types use the current order's full-resolution fronts, global back, per-card
 and local custom images. The PDF generator is native .NET and does not require Python or a separate
 script installation.
 
+---
+
 ## Tests
 
 Run `dotnet test MpcOrderManager.slnx`. Set `MPCFILL_TEST_CORPUS` to a directory of real order XML
@@ -148,3 +202,11 @@ files to include corpus coverage; corpus tests skip when it is unavailable.
 When orders disagree on the global `<cardback>`, cards from an order whose back was *not*
 chosen keep their original back as an explicit `<backs>` entry. No card ever silently changes
 which back it prints with; a unit test asserts this across the whole sample corpus.
+
+---
+
+<div align="center">
+
+*Made with prompts, screenshots, and the occasional stare.*
+
+</div>
