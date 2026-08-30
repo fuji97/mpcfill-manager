@@ -29,8 +29,9 @@ public static class OrderMerger
     /// rather than id alone, so two orders with different custom-local backs that happen to
     /// share a placeholder id are never treated as "the same option".
     /// </summary>
-    public static IReadOnlyList<CardbackOption> FindCardbackOptions(IEnumerable<MpcOrder> orders) =>
-        orders
+    public static IReadOnlyList<CardbackOption> FindCardbackOptions(IEnumerable<MpcOrder> orders)
+    {
+        var list = orders
             .Where(o => !string.IsNullOrWhiteSpace(o.CardbackId))
             .GroupBy(o => (o.CardbackId!, o.CustomCardbackImagePath))
             .Select(g => new CardbackOption(
@@ -38,6 +39,21 @@ public static class OrderMerger
                 g.SelectMany(o => o.SourceFiles).Distinct().ToList(),
                 g.Key.CustomCardbackImagePath))
             .ToList();
+
+        var backlessFiles = orders
+            .Where(o => string.IsNullOrWhiteSpace(o.CardbackId))
+            .SelectMany(o => o.SourceFiles)
+            .Distinct()
+            .ToList();
+        if (backlessFiles.Count > 0)
+        {
+            list.Add(new CardbackOption(
+                string.Empty,
+                backlessFiles,
+                CustomCardbackImagePath: null));
+        }
+        return list;
+    }
 
     /// <summary>
     /// Concatenates orders in the given sequence. Duplicate images are kept as separate
@@ -116,7 +132,8 @@ public static class OrderMerger
                     && !Matches(order, chosenCardback))
                 {
                     copy.BackId = order.CardbackId;
-                    copy.BackName = order.CardbackId;
+                    copy.BackName = order.CardbackName ?? order.CardbackId;
+                    copy.BackQuery = order.CardbackQuery;
                 }
 
                 merged.Slots.Add(copy);
