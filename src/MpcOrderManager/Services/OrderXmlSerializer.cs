@@ -66,6 +66,10 @@ public static class OrderXmlSerializer
             order.Details.Stock = Trimmed(details.Element("stock")?.Value) ?? OrderDetails.DefaultStock;
             order.Details.Foil = ParseBool(details.Element("foil")?.Value);
         }
+        else if (!skipInvalidSlots)
+        {
+            throw new InvalidDataException("Order XML must contain a <details> element with <quantity>.");
+        }
 
         // Slot index -> card. Input may be out of order, but must ultimately be contiguous.
         var bySlot = new SortedDictionary<int, CardSlot>();
@@ -77,6 +81,7 @@ public static class OrderXmlSerializer
             if (id is null)
             {
                 if (skipInvalidSlots) skippedReferences += CountSlotReferences(card.Element("slots")?.Value);
+                else throw new InvalidDataException("A <card> entry in <fronts> is missing its <id>.");
                 continue;
             }
 
@@ -107,12 +112,14 @@ public static class OrderXmlSerializer
         }
 
         // <backs> is sparse: it only names slots that override the global cardback.
+        var backSlotsAssigned = new HashSet<int>();
         foreach (var card in root.Element("backs")?.Elements("card") ?? [])
         {
             var id = Trimmed(card.Element("id")?.Value);
             if (id is null)
             {
                 if (skipInvalidSlots) skippedReferences += CountSlotReferences(card.Element("slots")?.Value);
+                else throw new InvalidDataException("A <card> entry in <backs> is missing its <id>.");
                 continue;
             }
 
@@ -123,6 +130,15 @@ public static class OrderXmlSerializer
             skippedReferences += slots.SkippedReferences;
             foreach (var slot in slots.Slots)
             {
+                if (!backSlotsAssigned.Add(slot))
+                {
+                    if (skipInvalidSlots)
+                    {
+                        skippedReferences++;
+                        continue;
+                    }
+                    throw new InvalidDataException($"Back slot {slot} is declared more than once.");
+                }
                 if (!bySlot.TryGetValue(slot, out var target))
                 {
                     if (skipInvalidSlots)
@@ -187,8 +203,22 @@ public static class OrderXmlSerializer
             Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
         };
 
-        using var writer = XmlWriter.Create(path, settings);
-        doc.Save(writer);
+        // Write to a GUID-suffixed temp file first, then atomically move over the destination.
+        // An interrupted write leaves the original <order> XML intact.
+        var tempPath = path + ".tmp-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            using (var writer = XmlWriter.Create(tempPath, settings))
+            {
+                doc.Save(writer);
+            }
+            File.Move(tempPath, path, overwrite: true);
+        }
+        catch
+        {
+            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { /* best-effort */ }
+            throw;
+        }
     }
 
     public static XDocument Build(
@@ -236,7 +266,10 @@ public static class OrderXmlSerializer
         // Only slots whose back differs from the global cardback belong in <backs>.
         var overrides = order.Slots
             .Select((slot, index) => (slot, index))
-            .Where(x => x.slot.HasBackOverride && (x.slot.HasCustomBackImage || x.slot.BackId != order.CardbackId))
+            .Where(x => x.slot.HasBackOverride
+                && (x.slot.HasCustomBackImage
+                    || order.HasCustomCardback
+                    || x.slot.BackId != order.CardbackId))
             .ToList();
 
         if (overrides.Count > 0)
@@ -391,6 +424,10 @@ public static class OrderXmlSerializer
         var skippedReferences = 0;
         if (string.IsNullOrWhiteSpace(raw))
         {
+            if (!skipInvalidSlots)
+            {
+                throw new InvalidDataException("A <card> entry is missing its <slots>.");
+            }
             return new(slots, skippedReferences);
         }
 
