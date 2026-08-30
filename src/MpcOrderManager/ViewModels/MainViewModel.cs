@@ -38,6 +38,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string QuickSearchText { get; set; } = string.Empty;
     [ObservableProperty] public partial bool HasAppliedGlobalFilters { get; set; }
     [ObservableProperty] public partial int InvalidCardCount { get; set; }
+    [ObservableProperty] public partial bool IsDirty { get; set; }
 
     /// <summary>
     /// The last filters used in <see cref="Views.ImageSearchDialog"/>. They are cached locally
@@ -61,12 +62,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _quickSearchDebounceTimer.Interval = TimeSpan.FromMilliseconds(250);
         _quickSearchDebounceTimer.Tick += OnQuickSearchDebounceTimerTick;
         _searchFiltersStore = searchFiltersStore ?? new SearchFiltersStore();
-        _currentSearchFilters = _searchFiltersStore.Load();
         Cards.CollectionChanged += (_, _) =>
         {
             SynchronizeSelectionObservers();
             unchecked { _validationVersion++; }
             HasCards = Cards.Count > 0;
+            IsDirty = true;
             OnPropertyChanged(nameof(Quantity));
             OnPropertyChanged(nameof(Bracket));
             OnPropertyChanged(nameof(SummaryText));
@@ -497,7 +498,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var violations = CardFilterValidator.GetViolations(info, CurrentSearchFilters);
         return violations.Count == 0 ? null : $"{face}: {string.Join("; ", violations)}.";
     }
-
     public void RemoveCards(IEnumerable<CardSlotViewModel> toRemove)
     {
         foreach (var card in toRemove.ToList())
@@ -509,6 +509,47 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Reindex();
         PruneProvenance();
         Status = $"{Quantity} card(s) remaining.";
+    }
+
+    /// <summary>
+    /// Resets the view model to the same state it has on startup — empty cards, no
+    /// global cardback, default stock/foil, no explicit groups. Used by "New project" and
+    /// the close-cancel path so neither inherits a previous project's global settings.
+    /// </summary>
+    public void Reset()
+    {
+        // Drop every card and any in-flight loads before clearing dependent state.
+        foreach (var card in Cards.ToList())
+        {
+            card.CancelLoad();
+        }
+        Cards.Clear();
+        DisplayedCards.Clear();
+        _explicitGroups.Clear();
+        _groupOrder.Clear();
+        _groupsBySourceFile.Clear();
+        _cardInfoById.Clear();
+        _selectionObservedCards.Clear();
+
+        CardbackId = null;
+        CustomCardbackImagePath = null;
+        CardbackName = null;
+        CardbackQuery = null;
+        Stock = OrderDetails.DefaultStock;
+        Foil = false;
+
+        MissingCount = 0;
+        InvalidCardCount = 0;
+        HasMissingGlobalCardback = false;
+        HasAppliedGlobalFilters = false;
+        QuickSearchText = string.Empty;
+        ShowOnlyCustomBacks = false;
+        ShowOnlyInvalidCards = false;
+
+        // Fresh state, no pending user changes.
+        IsDirty = false;
+        RebuildGroups();
+        Status = "Open one or more MPC Autofill order XML files to begin.";
     }
 
     /// <summary>
@@ -1080,22 +1121,28 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             if (i < LoadedFilePaths.Count) LoadedFilePaths.RemoveAt(i);
         }
     }
-
-    partial void OnStockChanged(string value) => OnPropertyChanged(nameof(SummaryText));
-
+    partial void OnStockChanged(string value)
+    {
+        IsDirty = true;
+        OnPropertyChanged(nameof(SummaryText));
+    }
+    partial void OnFoilChanged(bool value) => IsDirty = true;
     partial void OnCardbackIdChanged(string? value)
     {
+        IsDirty = true;
         OnPropertyChanged(nameof(HasCardback));
         unchecked { _validationVersion++; }
         _ = ValidateAgainstApiAsync();
     }
-
     partial void OnCustomCardbackImagePathChanged(string? value)
     {
+        IsDirty = true;
         OnPropertyChanged(nameof(HasCustomCardback));
         unchecked { _validationVersion++; }
         _ = ValidateAgainstApiAsync();
     }
+
+
 
     partial void OnMissingCountChanged(int value)
     {
@@ -1128,6 +1175,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         OnPropertyChanged(nameof(EmptyStateVisibility));
         OnPropertyChanged(nameof(CanExport));
+        OnPropertyChanged(nameof(CanSaveProject));
     }
 
     partial void OnHasMissingGlobalCardbackChanged(bool value)
