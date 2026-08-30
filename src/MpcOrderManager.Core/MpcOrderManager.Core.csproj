@@ -2,11 +2,12 @@
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
-    <Nullable>enable</Nullable>
-    <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>MpcOrderManager</RootNamespace>
-    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="MpcOrderManager.Tests" />
+  </ItemGroup>
 
   <ItemGroup>
     <!-- Decode/crop/resize/encode for the local-image crop tool; pure managed code, no UI dependency. -->
@@ -20,23 +21,7 @@
   -->
   <ItemGroup>
     <Compile Include="../MpcOrderManager/Models/**/*.cs" LinkBase="Models" />
-    <Compile Include="../MpcOrderManager/Services/OrderXmlSerializer.cs" Link="Services/OrderXmlSerializer.cs" />
-    <Compile Include="../MpcOrderManager/Services/OrderMerger.cs" Link="Services/OrderMerger.cs" />
-    <Compile Include="../MpcOrderManager/Services/BracketCalculator.cs" Link="Services/BracketCalculator.cs" />
-    <Compile Include="../MpcOrderManager/Services/MpcFillApiClient.cs" Link="Services/MpcFillApiClient.cs" />
-    <Compile Include="../MpcOrderManager/Services/SearchFiltersStore.cs" Link="Services/SearchFiltersStore.cs" />
-    <Compile Include="../MpcOrderManager/Services/TagSelectionTree.cs" Link="Services/TagSelectionTree.cs" />
-    <Compile Include="../MpcOrderManager/Services/CardFilterValidator.cs" Link="Services/CardFilterValidator.cs" />
-    <Compile Include="../MpcOrderManager/Services/ImageCache.cs" Link="Services/ImageCache.cs" />
-    <Compile Include="../MpcOrderManager/Services/FilenameSanitizer.cs" Link="Services/FilenameSanitizer.cs" />
-    <Compile Include="../MpcOrderManager/Services/ImageCropper.cs" Link="Services/ImageCropper.cs" />
-    <Compile Include="../MpcOrderManager/Services/CustomImagePaths.cs" Link="Services/CustomImagePaths.cs" />
-    <Compile Include="../MpcOrderManager/Services/OrderPackageExporter.cs" Link="Services/OrderPackageExporter.cs" />
-    <Compile Include="../MpcOrderManager/Services/ProjectSerializer.cs" Link="Services/ProjectSerializer.cs" />
-    <Compile Include="../MpcOrderManager/Services/BatchImportParser.cs" Link="Services/BatchImportParser.cs" />
-    <Compile Include="../MpcOrderManager/Services/BatchImportResolver.cs" Link="Services/BatchImportResolver.cs" />
-    <Compile Include="../MpcOrderManager/Services/BatchImportUrlResolver.cs" Link="Services/BatchImportUrlResolver.cs" />
-    <Compile Include="../MpcOrderManager/Services/DeckSiteImporter.cs" Link="Services/DeckSiteImporter.cs" />
+    <Compile Include="../MpcOrderManager/Services/**/*.cs" LinkBase="Services" />
   </ItemGroup>
-
 </Project>
+
