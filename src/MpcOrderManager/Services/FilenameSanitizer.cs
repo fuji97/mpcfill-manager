@@ -57,12 +57,29 @@ public static class FilenameSanitizer
             result = "__";
         }
 
-        if (result.Length > 255)
+        if (CountCodePoints(result) > 255)
         {
             result = Truncate(result);
         }
 
         return result;
+    }
+
+
+    /// <summary>
+    /// Counts user-perceived characters (text elements) rather than UTF-16 code units, so that
+    /// astral characters and combining sequences are each worth one. The Python implementation
+    /// operates on code points (Python 3 strings), so this matches its notion of "length".
+    /// </summary>
+    private static int CountCodePoints(string s)
+    {
+        var count = 0;
+        var enumerator = System.Globalization.StringInfo.GetTextElementEnumerator(s);
+        while (enumerator.MoveNext())
+        {
+            count++;
+        }
+        return count;
     }
 
     /// <summary>
@@ -71,14 +88,14 @@ public static class FilenameSanitizer
     /// </summary>
     private static string Truncate(string filename)
     {
-        var lastSegment = filename.Split('/', '\\')[^1];
-        var parts = lastSegment.Split('.');
-
+        // Python's truncate: slices on code points. Match that by truncating on grapheme
+        // boundaries so astral and combining characters are not split.
         var ext = string.Empty;
-        if (parts.Length > 1)
+        var lastDot = filename.LastIndexOf('.');
+        if (lastDot > 0)
         {
-            ext = "." + parts[^1];
-            filename = filename[..^ext.Length];
+            ext = filename[lastDot..];
+            filename = filename[..lastDot];
         }
 
         if (filename.Length == 0)
@@ -86,22 +103,21 @@ public static class FilenameSanitizer
             filename = "__";
         }
 
-        if (ext.Length > 254)
+        // The Python implementation slices "name[:255-len(ext)]" (code-point counts) and
+        // does the same for ext. We mirror that with grapheme counts.
+        if (CountCodePoints(ext) > 254)
         {
-            ext = ext[254..];
+            ext = TruncateToCodePoints(ext, 254);
+        }
+        var maxNamePoints = 255 - CountCodePoints(ext);
+        if (CountCodePoints(filename) > maxNamePoints)
+        {
+            filename = TruncateToCodePoints(filename, maxNamePoints);
         }
 
-        var maxLength = 255 - ext.Length;
-        if (filename.Length > maxLength)
-        {
-            filename = filename[..maxLength];
-        }
-
-        filename += ext;
-
-        // Re-check the last character, for the case where there was no extension.
-        filename = filename.TrimEnd('.', ' ');
-        return filename.Length == 0 ? "__" : filename;
+        var combined = filename + ext;
+        combined = combined.TrimEnd('.', ' ');
+        return combined.Length == 0 ? "__" : combined;
     }
 
     /// <summary>
@@ -132,6 +148,15 @@ public static class FilenameSanitizer
         var stem = dot <= 0 ? fileName : fileName[..dot];
         var ext = dot <= 0 ? string.Empty : fileName[dot..];
 
+        // The candidate "<stem> (i)<ext>" must fit in 255 code points. Pre-trim stem so we
+        // can simply compose without re-truncating.
+        var suffix = " (1)";
+        var maxStemPoints = 255 - CountCodePoints(ext) - CountCodePoints(suffix);
+        if (maxStemPoints > 0 && CountCodePoints(stem) > maxStemPoints)
+        {
+            stem = TruncateToCodePoints(stem, maxStemPoints);
+        }
+
         for (var i = 2; ; i++)
         {
             var candidate = string.Create(Invariant, $"{stem} ({i}){ext}");
@@ -140,5 +165,22 @@ public static class FilenameSanitizer
                 return candidate;
             }
         }
+    }
+
+    private static string TruncateToCodePoints(string s, int maxPoints)
+    {
+        var taken = 0;
+        var idx = 0;
+        var enumerator = System.Globalization.StringInfo.GetTextElementEnumerator(s);
+        while (enumerator.MoveNext())
+        {
+            if (taken >= maxPoints)
+            {
+                break;
+            }
+            taken++;
+            idx += enumerator.GetTextElement().Length;
+        }
+        return s[..idx];
     }
 }
