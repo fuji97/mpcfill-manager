@@ -22,44 +22,42 @@ to mpcfill.com.
 - **Silhouette Cameo PDF export** with official A4/Letter standard-card layouts, selectable
   3- or 4-mark registration, print bleed, and long-edge duplex back alignment.
 
-## Requirements
+## Download and install
 
-- Windows 10 1809+ / Windows 11
-- [.NET 10 SDK](https://dotnet.microsoft.com/download)
-- **Windows App Runtime 2.4** — install from
-  `https://aka.ms/windowsappsdk/2.4/latest/windowsappruntimeinstall-x64.exe`.
-  Do *not* use winget: its newest `Microsoft.WindowsAppRuntime.2` is 2.2.0, which is older
-  than what this app targets.
+Download the latest version from [GitHub Releases](https://github.com/repository-owner/mpcfill-manager/releases).
+Each release provides x64 and ARM64 downloads in two formats:
 
-No Visual Studio required — the app builds and runs with the .NET CLI alone.
+- `*-setup.exe` installs MPC Order Manager for the current user, adds Start Menu and uninstall
+  entries, and associates `.mpcproj` files with the installed app.
+- `*-portable.zip` can be extracted anywhere and run without installation.
 
-## Packaged installer (MSIX)
+Release builds are self-contained and need neither the .NET runtime nor a separate Windows App
+Runtime installation. They are currently unsigned, so Windows may show **Unknown publisher** or a
+Microsoft Defender SmartScreen warning. Download releases only from this repository and compare the
+file against `SHA256SUMS.txt` if you want to verify it. Updates are manual: install a newer setup over
+the existing version, or replace the extracted portable directory.
 
-Create a self-contained, signed MSIX installer for the current architecture:
-
-```powershell
-.\scripts\New-AppPackage.ps1 -Version 1.0.0
-```
-
-The command writes the `.msix`, its public signing certificate (`.cer`), and
-`Install-MpcOrderManager.ps1` to `artifacts/`. Install it with:
-
-```powershell
-.\artifacts\Install-MpcOrderManager.ps1 -PackagePath .\artifacts\MpcOrderManager-1.0.0.0-win-x64.msix -TrustSelfSignedCertificate
-```
-
-By default the script generates a development certificate for local/internal use. For a public
-release, pass a CA-trusted code-signing PFX via `-CertificatePath` and
-`-CertificatePassword`; the package manifest automatically uses that certificate's publisher.
-`-TrustSelfSignedCertificate` is only for a package made with the generated development certificate;
-it adds that certificate to the current user's trusted root store.
+Supported operating systems are Windows 10 1809+ and Windows 11.
 
 ## Build and run
 
-```bash
+Building from source requires the [.NET 10 SDK](https://dotnet.microsoft.com/download) and
+**Windows App Runtime 2.4**. Install the runtime from
+`https://aka.ms/windowsappsdk/2.4/latest/windowsappruntimeinstall-x64.exe`. Do *not* use winget:
+its `Microsoft.WindowsAppRuntime.2` package may be older than the version targeted by this app.
+No Visual Studio installation is required.
+
+```powershell
 dotnet build MpcOrderManager.slnx
-dotnet test  MpcOrderManager.slnx
-dotnet run   --project src/MpcOrderManager/MpcOrderManager.csproj
+dotnet test MpcOrderManager.slnx
+dotnet run --project src/MpcOrderManager/MpcOrderManager.csproj
+```
+
+To build the same unsigned, self-contained setup and portable archives used by GitHub Releases,
+install [Inno Setup](https://jrsoftware.org/isinfo.php) 6 or 7 and run:
+
+```powershell
+.\scripts\New-ReleaseArtifacts.ps1 -Version 0.1.0
 ```
 
 (The solution uses the `.slnx` format, which needs the .NET 9+ SDK.)
