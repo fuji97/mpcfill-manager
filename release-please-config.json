@@ -4,7 +4,6 @@
   "packages": {
     ".": {
       "release-type": "simple",
-      "package-name": "MPC Order Manager",
       "changelog-path": "CHANGELOG.md",
       "include-component-in-tag": false,
       "include-v-in-tag": true,
