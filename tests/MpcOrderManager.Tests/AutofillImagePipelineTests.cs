@@ -137,6 +137,7 @@ public sealed class AutofillImagePipelineTests
         var runDirectory = Assert.IsType<string>(pipeline.TemporaryDirectory);
 
         await Assert.ThrowsAnyAsync<Exception>(() => pipeline.GetAsync(requests[0]));
+        await source.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await pipeline.DisposeAsync();
 
         await source.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -262,6 +263,8 @@ public sealed class AutofillImagePipelineTests
 
     private sealed class FailingImageSource(string invalidPath) : IAutofillImageSource
     {
+        public TaskCompletionSource Started { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource CancellationObserved { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -269,6 +272,7 @@ public sealed class AutofillImagePipelineTests
             string? displayName, CancellationToken cancellationToken)
         {
             if (imageId == "image-0") return invalidPath;
+            Started.TrySetResult();
             try
             {
                 await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
