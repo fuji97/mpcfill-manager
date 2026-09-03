@@ -28,6 +28,15 @@ $proc = Get-Process -Id $p.Id -ErrorAction SilentlyContinue
 if ($proc -and $proc.MainWindowHandle -ne 0) { "OK: $($proc.MainWindowTitle)"; Stop-Process -Id $p.Id -Force }
 ```
 
+## Changes, pull requests, and releases
+
+- Work on a short-lived `feat/`, `fix/`, `docs/`, or `chore/` branch followed by a brief kebab-case description. Normal changes go through a pull request and are squash-merged.
+- Local work-in-progress commits may use any message style. The pull-request title becomes the squash commit and **must** use Conventional Commits: `type(scope)!: summary` (scope and `!` optional). CI accepts `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`, and `revert`; scopes must begin with a lowercase alphanumeric character and may contain lowercase alphanumerics, `.`, `_`, `/`, or `-`.
+- Use `feat` for user-facing capabilities, `fix` for bug fixes, and `perf` only for measured performance improvements. Mark breaking changes with `!` immediately before the colon. Examples: `feat(search): add source presets`, `fix(export): preserve custom cardbacks`, `docs: clarify portable installation`, `feat!: change the project format`.
+- Do not edit `CHANGELOG.md` or `version.txt` in normal feature branches. Release Please consumes squash commits on `main`, maintains one automated release pull request, updates those files, and selects the semantic version: features bump minor; fixes and performance work bump patch; breaking changes bump minor while the project remains below 1.0.
+- Merge the automated release pull request only when the accumulated changes are ready to ship. The release workflow creates a draft GitHub Release, rebuilds and tests the released revision, produces and verifies x64 and ARM64 setup and portable artifacts, uploads them, then publishes the release only if every prior step succeeds.
+- Releases use the repository `GITHUB_TOKEN`; no personal access token is required. Repository administrators must enable squash merging and allow GitHub Actions to create pull requests.
+
 ## Architecture
 
 ### Three projects, and why
