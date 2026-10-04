@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.2](https://github.com/fuji97/mpcfill-manager/compare/v0.1.1...v0.1.2) (2026-10-04)
+
+
+### Bug Fixes
+
+* **packaging:** rebuild stale PRI before release publish ([#5](https://github.com/fuji97/mpcfill-manager/issues/5)) ([72ee908](https://github.com/fuji97/mpcfill-manager/commit/72ee908bb596d66486093247cbff1207c18dcc77))
+
 ## [0.1.1](https://github.com/fuji97/mpcfill-manager/compare/v0.1.0...v0.1.1) (2026-10-04)
 
 
