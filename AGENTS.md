@@ -30,6 +30,7 @@ if ($proc -and $proc.MainWindowHandle -ne 0) { "OK: $($proc.MainWindowTitle)"; S
 
 ## Changes, pull requests, and releases
 
+- Commit with the git identity already configured for the user (global/`includeIf` config). Never set a repository-local `user.name`/`user.email`, never override `GIT_AUTHOR_*`/`GIT_COMMITTER_*`, and never invent a placeholder author such as "MPC Order Manager Contributors" or add `Co-authored-by` trailers for one.
 - Work on a short-lived `feat/`, `fix/`, `docs/`, or `chore/` branch followed by a brief kebab-case description. Normal changes go through a pull request and are squash-merged.
 - Local work-in-progress commits may use any message style. The pull-request title becomes the squash commit and **must** use Conventional Commits: `type(scope)!: summary` (scope and `!` optional). CI accepts `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`, and `revert`; scopes must begin with a lowercase alphanumeric character and may contain lowercase alphanumerics, `.`, `_`, `/`, or `-`.
 - Use `feat` for user-facing capabilities, `fix` for bug fixes, and `perf` only for measured performance improvements. Mark breaking changes with `!` immediately before the colon. Examples: `feat(search): add source presets`, `fix(export): preserve custom cardbacks`, `docs: clarify portable installation`, `feat!: change the project format`.
