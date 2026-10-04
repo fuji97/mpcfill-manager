@@ -59,6 +59,16 @@ if ($LASTEXITCODE -ne 0) {
     throw 'Restoring release dependencies failed.'
 }
 
+$nuGetPackagesRoot = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { Join-Path $HOME '.nuget\packages' }
+$hostArchitecture = if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') { 'arm64' } else { 'x64' }
+$makePriPath = Get-ChildItem -Path (Join-Path $nuGetPackagesRoot 'microsoft.windows.sdk.buildtools') -Recurse -Filter 'makepri.exe' -ErrorAction SilentlyContinue |
+    Where-Object { $_.Directory.Name -eq $hostArchitecture } |
+    Sort-Object FullName -Descending |
+    Select-Object -First 1 -ExpandProperty FullName
+if (-not $makePriPath) {
+    throw 'makepri.exe was not found in the restored Microsoft.Windows.SDK.BuildTools package.'
+}
+
 foreach ($runtimeIdentifier in $RuntimeIdentifiers) {
     $publishDirectory = Join-Path $outputDirectoryPath "publish-$runtimeIdentifier"
     $portableArchive = Join-Path $outputDirectoryPath "MpcOrderManager-$ReleaseTag-$runtimeIdentifier-portable.zip"
@@ -67,6 +77,17 @@ foreach ($runtimeIdentifier in $RuntimeIdentifiers) {
     Remove-Item -LiteralPath $publishDirectory -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $portableArchive -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $setupPath -Force -ErrorAction SilentlyContinue
+
+    # A prior non-self-contained build leaves an MpcOrderManager.pri without the Windows App SDK
+    # framework resources, and publish reuses it as up to date. Clean with the publish properties first.
+    & dotnet clean $projectPath `
+        --configuration Release `
+        --runtime $runtimeIdentifier `
+        -p:WindowsPackageType=None `
+        -p:WindowsAppSDKSelfContained=true
+    if ($LASTEXITCODE -ne 0) {
+        throw "Cleaning $runtimeIdentifier failed."
+    }
 
     & dotnet publish $projectPath `
         --configuration Release `
@@ -101,6 +122,17 @@ foreach ($runtimeIdentifier in $RuntimeIdentifiers) {
         if (-not (Test-Path -LiteralPath $requiredPath)) {
             throw "The self-contained $runtimeIdentifier publish is missing '$requiredPath'."
         }
+    }
+
+    $priDumpPath = Join-Path $outputDirectoryPath "pri-$runtimeIdentifier.xml"
+    & $makePriPath dump /if (Join-Path $publishDirectory 'MpcOrderManager.pri') /of $priDumpPath /dt detailed /o | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "Dumping the $runtimeIdentifier MpcOrderManager.pri failed."
+    }
+    $priResources = ([xml](Get-Content -LiteralPath $priDumpPath -Raw)).SelectNodes('//NamedResource') | ForEach-Object { $_.uri }
+    Remove-Item -LiteralPath $priDumpPath -Force
+    if (-not ($priResources -like '*/Files/Microsoft.UI.Xaml/Themes/generic.xbf')) {
+        throw "The $runtimeIdentifier MpcOrderManager.pri lacks the self-contained Windows App SDK XAML resources."
     }
 
     $expectedMachine = if ($runtimeIdentifier -eq 'win-x64') { 0x8664 } else { 0xAA64 }
