@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.3](https://github.com/fuji97/mpcfill-manager/compare/v0.1.2...v0.1.3) (2026-10-04)
+
+
+### Bug Fixes
+
+* **search:** draw loading spinner above existing results ([#7](https://github.com/fuji97/mpcfill-manager/issues/7)) ([a2b282e](https://github.com/fuji97/mpcfill-manager/commit/a2b282e0ef24eeca6c7a64d978ceafdfacbaf7dd))
+
 ## [0.1.2](https://github.com/fuji97/mpcfill-manager/compare/v0.1.1...v0.1.2) (2026-10-04)
 
 
