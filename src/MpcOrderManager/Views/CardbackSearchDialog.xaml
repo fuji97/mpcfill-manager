@@ -62,8 +62,6 @@
         </InfoBar>
 
         <Grid x:Name="GridArea" Grid.Row="1">
-            <ProgressRing IsActive="{x:Bind State.IsLoading, Mode=OneWay}" Width="32" Height="32" />
-
             <TextBlock Text="{x:Bind State.StatusText, Mode=OneWay}"
                        HorizontalAlignment="Center" VerticalAlignment="Center"
                        Opacity="0.7" Visibility="{x:Bind State.EmptyResultsVisibility, Mode=OneWay}" />
@@ -120,6 +118,10 @@
                     </DataTemplate>
                 </GridView.ItemTemplate>
             </GridView>
+
+            <!-- Declared last so it draws above any results still on screen from a previous search. -->
+            <ProgressRing IsActive="{x:Bind State.IsLoading, Mode=OneWay}" Width="32" Height="32"
+                          IsHitTestVisible="False" />
         </Grid>
 
         <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">

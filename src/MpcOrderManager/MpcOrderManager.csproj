@@ -13,6 +13,11 @@
     <UseWinUI>true</UseWinUI>
     <!-- Unpackaged: launched as a plain .exe against the installed Windows App Runtime. -->
     <WindowsPackageType>None</WindowsPackageType>
+    <!--
+      Required even though unpackaged: only the MSIX tooling's Pri.targets adds MpcOrderManager.pri
+      (the compiled XAML) to publish output. Without it, published builds crash at startup (0xC000027B).
+    -->
+    <EnableMsixTooling>true</EnableMsixTooling>
   </PropertyGroup>
 
   <ItemGroup>

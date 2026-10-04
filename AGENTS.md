@@ -453,6 +453,15 @@ These are non-obvious and have each already broken the build or the app:
 - **`App.xaml` must use `<XamlControlsResources>`**, never a `ResourceDictionary` pointing at
   `ms-appx:///Microsoft.UI.Xaml/Themes/generic.xaml`. Unpackaged builds emit no `resources.pri`, so
   the `ms-appx` URI cannot resolve and the app dies at launch with `0xC000027B`.
+- **Keep `<EnableMsixTooling>true</EnableMsixTooling>` in `MpcOrderManager.csproj`** even though the
+  app is unpackaged. Without it the build falls back to `MrtCore.PriGen.targets`, which writes
+  `MpcOrderManager.pri` (the compiled XAML) to `bin` but never adds it to `dotnet publish` output —
+  so `dotnet run` works while the installer/portable builds die at launch with `0xC000027B` inside
+  `Microsoft.UI.Xaml.dll`. A self-contained `.pri` must also contain the merged Windows App SDK
+  framework XAML (`Files/Microsoft.UI.Xaml/Themes/generic.xbf`); the one from a normal
+  `dotnet build` does not, and `publish` reuses it as up to date (property changes aren't PRI
+  inputs). `New-ReleaseArtifacts.ps1` therefore runs `dotnet clean` with the publish properties
+  before each publish and fails the release if the published `.pri` lacks those resources.
 - **`x:Bind` converters do not work anywhere in `MainWindow.xaml`**, including inside `DataTemplate`s,
   because the binding lookup root is a `Window` (not a `FrameworkElement`). View models therefore
   expose `Visibility` properties directly (`FailedVisibility`, `EmptyStateVisibility`, …). Adding a
