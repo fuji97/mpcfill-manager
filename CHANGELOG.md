@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1](https://github.com/fuji97/mpcfill-manager/compare/v0.1.0...v0.1.1) (2026-10-04)
+
+
+### Bug Fixes
+
+* **packaging:** include app PRI in published builds ([#2](https://github.com/fuji97/mpcfill-manager/issues/2)) ([5243377](https://github.com/fuji97/mpcfill-manager/commit/524337707923789c973c5af3c8db7e8025ea2a72))
+
 ## 0.1.0 (2026-09-02)
 
 
