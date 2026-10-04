@@ -91,6 +91,7 @@ foreach ($runtimeIdentifier in $RuntimeIdentifiers) {
     foreach ($requiredPath in @(
         $executablePath
         (Join-Path $publishDirectory 'MpcOrderManager.dll')
+        (Join-Path $publishDirectory 'MpcOrderManager.pri')
         (Join-Path $publishDirectory 'Microsoft.WindowsAppRuntime.Bootstrap.dll')
         (Join-Path $publishDirectory 'Microsoft.ui.xaml.dll')
         (Join-Path $publishDirectory 'hostfxr.dll')
