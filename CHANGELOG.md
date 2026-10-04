@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.2.0](https://github.com/fuji97/mpcfill-manager/compare/v0.1.3...v0.2.0) (2026-10-04)
+
+
+### Features
+
+* add atomic file and scoped temp directory helpers + crash log ([c7f726c](https://github.com/fuji97/mpcfill-manager/commit/c7f726c6ce7fac26882aee14bd7b339a0312a78a))
+* harden .mpcproj save/load with stream caps and per-slot placeholders ([c27aced](https://github.com/fuji97/mpcfill-manager/commit/c27aceddf972fb54bd6cb25b6063909e947b813f))
+* track project dirtiness and provide a clean Reset for MainViewModel ([46e3276](https://github.com/fuji97/mpcfill-manager/commit/46e32767bed8f6571d6fb771df0ca1b172c283f3))
+
+
+### Bug Fixes
+
+* harden package export against path traversal and backup leaks ([2664c85](https://github.com/fuji97/mpcfill-manager/commit/2664c859a92c53407753324bbdc392cfd7542e94))
+* **packaging:** include app PRI in published builds ([#2](https://github.com/fuji97/mpcfill-manager/issues/2)) ([1874eea](https://github.com/fuji97/mpcfill-manager/commit/1874eea84d3127be68e4d705bac6699b95b47081))
+* **packaging:** rebuild stale PRI before release publish ([#5](https://github.com/fuji97/mpcfill-manager/issues/5)) ([7c19bed](https://github.com/fuji97/mpcfill-manager/commit/7c19beda305ba423ad4775b1250d22bdae2f50b0))
+* preserve cardback name and query across merges, flag backless files ([8d7a2c4](https://github.com/fuji97/mpcfill-manager/commit/8d7a2c417efc59be99ea05fe7151662f547ae2d5))
+* **release:** drop package-name to avoid invalid branch ref ([a87a05e](https://github.com/fuji97/mpcfill-manager/commit/a87a05e23bdd69a0e4327f013bf5529e9e89a83e))
+* **release:** pin the bootstrap release to v0.1.0 ([051059f](https://github.com/fuji97/mpcfill-manager/commit/051059f3c2f8d0e9ba58e9c70b2708a1bafc1c1b))
+* sanitize filenames by code points, not UTF-16 code units ([7805267](https://github.com/fuji97/mpcfill-manager/commit/780526787ca7832e977cbf1691ef2a6f2df106fc))
+* **search:** draw loading spinner above existing results ([#7](https://github.com/fuji97/mpcfill-manager/issues/7)) ([b59e2ee](https://github.com/fuji97/mpcfill-manager/commit/b59e2eee54c4ffd35ff1709b0afe6f8e90872d59))
+* **search:** retry rate-limited searches and name picked art ([088db60](https://github.com/fuji97/mpcfill-manager/commit/088db609dc64370cfbd7facd4f1821ba893f0e44))
+* stricter XML parsing and atomic order.xml writes ([a21caa8](https://github.com/fuji97/mpcfill-manager/commit/a21caa8cc4ac2eecd9c8927a5b8a20b0b3f2d3f7))
+* **tests:** remove race in AutofillImagePipeline cancellation test ([a0593a6](https://github.com/fuji97/mpcfill-manager/commit/a0593a6daa6e4291120b5847f5866dc8850a5942))
+
 ## [0.1.3](https://github.com/fuji97/mpcfill-manager/compare/v0.1.2...v0.1.3) (2026-10-04)
 
 
