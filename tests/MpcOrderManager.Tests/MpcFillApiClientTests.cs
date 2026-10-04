@@ -108,6 +108,50 @@ public class MpcFillApiClientTests
     }
 
     [Fact]
+    public async Task SearchAsync_MultipleCardTypes_SendsOneRequestAndMergesInTypeOrder()
+    {
+        var handler = new FakeHandler();
+        handler.Respond = req => req.RequestUri!.AbsolutePath switch
+        {
+            "/2/sources/" => SourcesResponse(),
+            "/2/editorSearch/" => Json(new
+            {
+                results = new Dictionary<string, Dictionary<string, List<string>>>
+                {
+                    ["Forest"] = new() { ["TOKEN"] = ["t1", "c1"], ["CARD"] = ["c1", "c2"] },
+                },
+            }),
+            _ => throw new InvalidOperationException($"Unexpected request: {req.RequestUri}"),
+        };
+
+        using var client = MakeClient(handler);
+        var result = await client.SearchAsync("Forest", ["CARD", "TOKEN"]);
+
+        Assert.Equal(["c1", "c2", "t1"], result);
+
+        var searchRequest = handler.Requests.Single(r => r.Path == "/2/editorSearch/");
+        using var doc = JsonDocument.Parse(searchRequest.Body!);
+        var queries = doc.RootElement.GetProperty("queries");
+        Assert.Equal(2, queries.GetArrayLength());
+        Assert.Equal("Forest", queries[0].GetProperty("query").GetString());
+        Assert.Equal("CARD", queries[0].GetProperty("cardType").GetString());
+        Assert.Equal("Forest", queries[1].GetProperty("query").GetString());
+        Assert.Equal("TOKEN", queries[1].GetProperty("cardType").GetString());
+    }
+
+    [Fact]
+    public async Task SearchAsync_NoCardTypes_MakesNoRequest()
+    {
+        var handler = new FakeHandler();
+        using var client = MakeClient(handler);
+
+        var result = await client.SearchAsync("Forest", []);
+
+        Assert.Empty(result);
+        Assert.DoesNotContain(handler.Requests, r => r.Path == "/2/editorSearch/");
+    }
+
+    [Fact]
     public async Task GetCardbacksAsync_ParsesFlatList()
     {
         var handler = new FakeHandler();

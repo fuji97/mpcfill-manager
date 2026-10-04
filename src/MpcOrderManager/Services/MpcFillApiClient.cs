@@ -17,6 +17,20 @@ public sealed record MpcCardInfo
     [JsonPropertyName("sourceId")] public int? SourceId { get; init; }
     [JsonPropertyName("searchq")] public string? SearchQ { get; init; }
     [JsonPropertyName("tags")] public IReadOnlyList<string> Tags { get; init; } = [];
+
+    /// <summary>The name as order XML stores it: "{name}.{extension}", e.g. "Sol Ring (Dom).png".</summary>
+    [JsonIgnore]
+    public string? OrderName
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(Name)) return null;
+            var name = Name.Trim();
+            var ext = Extension?.Trim().TrimStart('.');
+            if (string.IsNullOrEmpty(ext) || name.EndsWith("." + ext, StringComparison.OrdinalIgnoreCase)) return name;
+            return $"{name}.{ext}";
+        }
+    }
 }
 
 /// <summary>Outcome of a metadata lookup, including IDs the API did not recognise.</summary>
@@ -69,7 +83,8 @@ public sealed class MpcFillApiClient(HttpClient? httpClient = null) : IDisposabl
     /// <summary>100 ids resolve in roughly half a second; far larger batches time out.</summary>
     public const int BatchSize = 100;
 
-    private readonly HttpClient _http = httpClient ?? new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
+    private readonly HttpClient _http = httpClient
+        ?? new HttpClient(new RateLimitRetryHandler(new SocketsHttpHandler())) { Timeout = TimeSpan.FromSeconds(60) };
     private readonly bool _ownsHttp = httpClient is null;
 
     private IReadOnlyList<SourceOption>? _sourcesCache;
@@ -141,22 +156,40 @@ public sealed class MpcFillApiClient(HttpClient? httpClient = null) : IDisposabl
     /// Returns the full ranked list of Drive ids in one call — the API has no server-side
     /// pagination, so callers page over the result client-side.
     /// </summary>
-    public async Task<IReadOnlyList<string>> SearchAsync(
+    public Task<IReadOnlyList<string>> SearchAsync(
         string query,
         string cardType = "CARD",
         SearchFilters? filters = null,
+        CancellationToken cancellationToken = default) =>
+        SearchAsync(query, [cardType], filters, cancellationToken);
+
+    /// <summary>
+    /// Same as the single-type overload, but every card type goes in one POST (one entry in
+    /// <c>queries</c> per type) so a search costs one request however many types are allowed.
+    /// Ids come back in <paramref name="cardTypes"/> order, de-duplicated.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> SearchAsync(
+        string query,
+        IReadOnlyList<string> cardTypes,
+        SearchFilters? filters = null,
         CancellationToken cancellationToken = default)
     {
+        if (cardTypes.Count == 0)
+            return [];
+
         filters ??= SearchFilters.Default;
         var sources = await GetSourcesAsync(cancellationToken).ConfigureAwait(false);
 
         var request = new EditorSearchRequestDto
         {
-            Queries = [new SearchQueryDto { Query = query, CardType = cardType }],
+            Queries = cardTypes
+                .Distinct(StringComparer.Ordinal)
+                .Select(t => new SearchQueryDto { Query = query, CardType = t })
+                .ToList(),
             SearchSettings = BuildSearchSettings(sources, filters),
         };
 
-        var response = await _http.PostAsJsonAsync(
+        using var response = await _http.PostAsJsonAsync(
             $"{BaseUrl}/2/editorSearch/",
             request,
             cancellationToken).ConfigureAwait(false);
@@ -168,11 +201,13 @@ public sealed class MpcFillApiClient(HttpClient? httpClient = null) : IDisposabl
             .ConfigureAwait(false);
 
         // Keyed by the literal query text, then by card type — not by any id we control.
-        return payload?.Results is not null
-            && payload.Results.TryGetValue(query, out var byType)
-            && byType.TryGetValue(cardType, out var ids)
-            ? ids
-            : [];
+        if (payload?.Results is null || !payload.Results.TryGetValue(query, out var byType))
+            return [];
+
+        return cardTypes
+            .SelectMany(t => byType.TryGetValue(t, out var ids) ? ids : [])
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
     }
 
     /// <summary>

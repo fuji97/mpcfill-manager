@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Net;
 using System.Linq;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.UI.Xaml;
@@ -259,6 +260,9 @@ public sealed partial class ImageSearchDialog : ContentDialog
 
     public string? SelectedId { get; private set; }
 
+    /// <summary>The search text that produced the currently selectable results.</summary>
+    public string? LastSearchQuery { get; private set; }
+
     public ObservableCollection<PickerTile> PageTiles { get; } = [];
 
     private void OnQueryBoxKeyDown(object sender, KeyRoutedEventArgs e)
@@ -329,6 +333,8 @@ public sealed partial class ImageSearchDialog : ContentDialog
                 return;
             }
 
+            LastSearchQuery = query;
+
             if (ids.Count == 0)
             {
                 _state.StatusText = $"No results for \"{query}\".";
@@ -341,14 +347,16 @@ public sealed partial class ImageSearchDialog : ContentDialog
         {
             // A newer query owns the result area now.
         }
-        catch (Exception)
+        catch (Exception ex)
         {
             if (searchGeneration != _searchGeneration)
             {
                 return;
             }
 
-            _state.StatusText = "Search failed. Check your connection and try again.";
+            _state.StatusText = ex is HttpRequestException { StatusCode: HttpStatusCode.TooManyRequests }
+                ? "mpcfill.com is limiting searches right now. Wait a few seconds, then press Enter to search again."
+                : "Search failed. Check your connection, then press Enter to try again.";
             _state.EmptyResultsVisibility = Visibility.Visible;
             await _pager.ClearAsync().ConfigureAwait(true);
         }

@@ -47,10 +47,8 @@ if ($proc -and $proc.MainWindowHandle -ne 0) { "OK: $($proc.MainWindowTitle)"; S
 | `src/MpcOrderManager` | The WinUI 3 app. `<Compile Remove="Models/**;Services/**">` so those types aren't compiled twice. |
 | `tests/MpcOrderManager.Tests` | xUnit, references Core only — so tests never need the Windows App SDK. |
 
-**Consequence:** adding a new file under `Models/` is picked up automatically (glob), but adding one
-under `Services/` requires an explicit `<Compile Include>` line in `MpcOrderManager.Core.csproj`,
-which lists service files individually. Forgetting this yields "type does not exist" from the tests
-while the app builds fine.
+**Consequence:** adding a new file under `Models/` or `Services/` is picked up automatically
+(both are globbed in `MpcOrderManager.Core.csproj`).
 
 Code in Models/Services must stay UI-free (no `Microsoft.UI.*`) or Core stops compiling.
 
@@ -162,6 +160,20 @@ https://drive.google.com/thumbnail?sz=w400-h400&id={ID}
   diffing requested vs returned (this is how dead Drive links are flagged).
 
 Batch at 100 ids (~0.5s); a single ~800-id request is too slow.
+
+mpcfill.com sits behind a Cloudflare rate limit: roughly 7–11 requests in ~10–15 s answer `429`
+(`error code: 1015`, `Retry-After: 10`). The client's own `HttpClient` is built on
+`RateLimitRetryHandler`, which waits and resends up to 3 times, so bursts slow down instead of
+failing. Two live-verified details: a retry that lands on the edge of the window can get another
+`429` with `Retry-After: 0`, so the handler enforces a 1 s minimum delay; and a `Retry-After`
+above 30 s is returned immediately. `SearchAsync(query, cardTypes, …)` sends every card type in
+**one** `editorSearch` POST (one `queries` entry per type), so a search costs one request, not
+three. Many *different* query texts in one POST is still unverified.
+
+A Drive image picked in `ImageSearchDialog` (Add card, Update image) is named from
+`MpcCardInfo.OrderName` (`"{name}.{extension}"`, as order XML stores it) and `SearchQ` via
+`MainWindow.PickedImageNameAsync`, falling back to the dialog's search text when the lookup fails.
+Batch import still names cards by Drive id.
 
 `MainViewModel` caches every `MpcCardInfo` returned by a lookup in `_cardInfoById` (keyed by Drive
 id), exposed via `GetCardInfo(driveId)`. This is the only place API metadata (source name, DPI,
