@@ -671,8 +671,28 @@ public sealed partial class MainWindow : Window
         }
         else if (dialog.SelectedId is { } selectedId)
         {
-            ViewModel.AddCardToGroup(sourceFile, selectedId, name: null, query: null);
+            var (name, query) = await PickedImageNameAsync(selectedId, dialog.LastSearchQuery);
+            ViewModel.AddCardToGroup(sourceFile, selectedId, name, query);
         }
+    }
+
+    /// <summary>
+    /// Name/query stored for a Drive image picked in ImageSearchDialog: the catalogue's own
+    /// "{name}.{ext}" and search query, or the dialog's search text when mpcfill.com cannot answer.
+    /// </summary>
+    private async Task<(string? Name, string? Query)> PickedImageNameAsync(string driveId, string? searchText)
+    {
+        MpcCardInfo? info = null;
+        try
+        {
+            info = await ViewModel.LookupCardInfoAsync(driveId);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+        {
+            // Offline/rate-limited: fall back to what the user searched for rather than the Drive id.
+        }
+
+        return (info?.OrderName ?? searchText, info?.SearchQ ?? searchText);
     }
 
     private async void OnRenameGroupTapped(object sender, TappedRoutedEventArgs e)
@@ -925,13 +945,11 @@ public sealed partial class MainWindow : Window
             if (!name.Accepted) return;
             card.SetCustomImage(localPath, name.Name);
         }
-        else if (dialog.SelectedId is { } selectedId && card.ShowingBack)
+        else if (dialog.SelectedId is { } selectedId)
         {
-            card.SetBackImageId(selectedId, name: null, query: seedQuery);
-        }
-        else if (dialog.SelectedId is { } frontId)
-        {
-            card.SetFrontImageId(frontId, name: null, query: seedQuery);
+            var (name, query) = await PickedImageNameAsync(selectedId, dialog.LastSearchQuery ?? seedQuery);
+            if (card.ShowingBack) card.SetBackImageId(selectedId, name, query);
+            else card.SetFrontImageId(selectedId, name, query);
         }
         else return;
 

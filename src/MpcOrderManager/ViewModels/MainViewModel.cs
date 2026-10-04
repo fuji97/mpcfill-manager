@@ -159,16 +159,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>Searches mpcfill.com's catalogue for alternate art. See <see cref="MpcFillApiClient.SearchAsync"/>.</summary>
-    public async Task<IReadOnlyList<string>> SearchImagesAsync(
+    public Task<IReadOnlyList<string>> SearchImagesAsync(
         string query,
         SearchFilters? filters = null,
         CancellationToken cancellationToken = default)
     {
         filters ??= CurrentSearchFilters;
-        var searches = filters.AllowedCardTypes
-            .Select(cardType => _api.SearchAsync(query, cardType, filters, cancellationToken));
-        var results = await Task.WhenAll(searches).ConfigureAwait(true);
-        return results.SelectMany(ids => ids).Distinct(StringComparer.Ordinal).ToList();
+        return _api.SearchAsync(query, filters.AllowedCardTypes, filters, cancellationToken);
     }
 
     /// <summary>Full cardback catalogue from mpcfill.com. See <see cref="MpcFillApiClient.GetCardbacksAsync"/>.</summary>

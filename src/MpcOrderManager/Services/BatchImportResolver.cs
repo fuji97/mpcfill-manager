@@ -13,10 +13,10 @@ public sealed record BatchResolveResult(
 /// <summary>
 /// Resolves parsed batch-import lines into <see cref="CardSlot"/>s by searching mpcfill.com,
 /// deduping identical (query, cardType) pairs so e.g. "20x Lightning Bolt" only searches once.
-/// Uses the existing single-query <see cref="MpcFillApiClient.SearchAsync"/> with bounded
-/// concurrency rather than a multi-query batch request — the live /2/editorSearch/ endpoint's
-/// `queries` field is a plain array keyed by literal query text (confirmed by
-/// MpcFillApiClientTests), so sending many entries in one POST is unverified and not attempted here.
+/// Uses the single-type <see cref="MpcFillApiClient.SearchAsync(string, string, SearchFilters?, CancellationToken)"/>
+/// with bounded concurrency. Several card types for ONE query text in one POST is verified and used by
+/// the <c>SearchAsync(query, cardTypes)</c> overload; many DIFFERENT query texts in one POST is still
+/// unverified and not attempted here.
 /// </summary>
 public sealed class BatchImportResolver(MpcFillApiClient api)
 {
