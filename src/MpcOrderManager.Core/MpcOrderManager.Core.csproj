@@ -11,7 +11,7 @@
 
   <ItemGroup>
     <!-- Decode/crop/resize/encode for the local-image crop tool; pure managed code, no UI dependency. -->
-    <PackageReference Include="SixLabors.ImageSharp" Version="3.1.12" />
+    <PackageReference Include="SixLabors.ImageSharp" Version="4.1.2" />
   </ItemGroup>
 
   <!--
