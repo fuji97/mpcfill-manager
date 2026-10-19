@@ -506,3 +506,17 @@ actually exercised** — if you see skips, those tests verified nothing.
 `AllRealOrdersData` supplies a single skipped theory case when the corpus is unavailable, so CI is
 green without private fixtures. A local run with skipped corpus tests verifies the non-corpus suite;
 set `MPCFILL_TEST_CORPUS` to exercise the real-order coverage.
+
+## Agent skills
+
+### Issue tracker
+
+Issues are tracked in GitHub Issues on `fuji97/mpcfill-manager`, managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default triage labels are used as-is (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one root `GLOSSARY.md` plus `docs/adr/`, created lazily when needed. See `docs/agents/domain.md`.
