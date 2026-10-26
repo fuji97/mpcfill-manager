@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.4](https://github.com/fuji97/mpcfill-manager/compare/v0.1.3...v0.1.4) (2026-10-26)
+
+
+### Bug Fixes
+
+* **deps:** replace ImageSharp with SkiaSharp and patch Pkcs ([#12](https://github.com/fuji97/mpcfill-manager/issues/12)) ([e302257](https://github.com/fuji97/mpcfill-manager/commit/e30225784c1909a3ebc2d731639b68350ba931a7))
+
 ## [0.1.3](https://github.com/fuji97/mpcfill-manager/compare/v0.1.2...v0.1.3) (2026-10-04)
 
 
