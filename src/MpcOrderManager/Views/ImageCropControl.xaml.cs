@@ -5,7 +5,6 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Imaging;
 using MpcOrderManager.Services;
 using Windows.Foundation;
-using ImageSharpImage = SixLabors.ImageSharp.Image;
 
 namespace MpcOrderManager.Views;
 
@@ -43,7 +42,8 @@ public sealed partial class ImageCropControl : UserControl
 
         try
         {
-            var info = await ImageSharpImage.IdentifyAsync(sourcePath).ConfigureAwait(true);
+            var info = await Task.Run(() => ImageCodec.Identify(sourcePath)).ConfigureAwait(true)
+                ?? throw new InvalidDataException("Unsupported image.");
             _sourceSize = new Size(info.Width, info.Height);
             var minimumZoom = ImageCropper.MinimumScale(info.Width, info.Height);
             _wholeImageScale = 100 / minimumZoom;

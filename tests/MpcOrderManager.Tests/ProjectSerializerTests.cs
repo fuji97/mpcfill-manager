@@ -1,7 +1,5 @@
 using MpcOrderManager.Models;
 using MpcOrderManager.Services;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
 using System.IO.Compression;
 using Xunit;
 
@@ -35,7 +33,7 @@ public class ProjectSerializerTests : IDisposable
     {
         var path = Path.Combine(directory, name);
         // A valid PNG; project loading deliberately validates embedded image data.
-        using var image = new Image<Rgba32>(1, 1, new Rgba32((byte)content.Length, 0, 0));
+        using var image = new TestImage(1, 1, new Rgba((byte)content.Length, 0, 0));
         image.SaveAsPng(path);
         return path;
     }

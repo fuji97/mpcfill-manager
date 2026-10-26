@@ -1,4 +1,3 @@
-using SixLabors.ImageSharp;
 
 namespace MpcOrderManager.Services;
 
@@ -130,8 +129,8 @@ public sealed class ImageCache : IDisposable
     {
         try
         {
-            var info = Image.Identify(path);
-            return info is not null && (long)info.Width * info.Height <= MaxImagePixels;
+            var info = ImageCodec.Identify(path);
+            return info is { } size && (long)size.Width * size.Height <= MaxImagePixels;
         }
         catch (Exception)
         {

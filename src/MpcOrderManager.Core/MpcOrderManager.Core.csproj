@@ -10,8 +10,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Decode/crop/resize/encode for the local-image crop tool; pure managed code, no UI dependency. -->
-    <PackageReference Include="SixLabors.ImageSharp" Version="3.1.12" />
+    <!-- Decode/crop/resize/encode for the local-image crop tool and image validation; no UI dependency. -->
+    <PackageReference Include="SkiaSharp" Version="4.153.1" />
   </ItemGroup>
 
   <!--

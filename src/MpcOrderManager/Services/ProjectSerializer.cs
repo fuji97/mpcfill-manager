@@ -2,7 +2,6 @@ using System.IO.Compression;
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
-using SixLabors.ImageSharp;
 using MpcOrderManager.Models;
 
 namespace MpcOrderManager.Services;
@@ -456,16 +455,8 @@ public static class ProjectSerializer
             {
                 CopyWithLimitAsync(input, output, MaxImageBytes);
             }
-            // Catch the two ImageSharp exceptions for corrupt/unknown input so the public
-            // failure surface stays an InvalidDataException, not an image-library throw.
-            ImageInfo? image = null;
-            try
-            {
-                image = Image.Identify(temp);
-            }
-            catch (InvalidImageContentException) { }
-            catch (UnknownImageFormatException) { }
-            if (image is null || (long)image.Width * image.Height > MaxImagePixels)
+            var image = ImageCodec.Identify(temp);
+            if (image is not { } size || (long)size.Width * size.Height > MaxImagePixels)
                 throw new InvalidDataException("Embedded image is invalid or exceeds the pixel limit.");
             File.Move(temp, destination, overwrite: true);
         }

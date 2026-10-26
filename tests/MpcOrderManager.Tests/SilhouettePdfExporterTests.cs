@@ -1,8 +1,6 @@
 using MpcOrderManager.Autofill;
 using MpcOrderManager.Models;
 using PdfSharp.Pdf.IO;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
 using Xunit;
 
 namespace MpcOrderManager.Tests;
@@ -42,8 +40,8 @@ public sealed class SilhouettePdfExporterTests : IDisposable
     [InlineData(SilhouetteRegistrationMarks.Four)]
     public async Task ExportWritesDuplexA4PagesForEverySheet(SilhouetteRegistrationMarks registration)
     {
-        var front = CreateImage("front.png", new Rgba32(220, 40, 40));
-        var back = CreateImage("back.png", new Rgba32(40, 40, 220));
+        var front = CreateImage("front.png", new Rgba(220, 40, 40));
+        var back = CreateImage("back.png", new Rgba(40, 40, 220));
         var order = CreateOrder(9);
         var source = new DictionaryImageSource(new Dictionary<string, string>
         {
@@ -75,7 +73,7 @@ public sealed class SilhouettePdfExporterTests : IDisposable
     [Fact]
     public async Task FrontOnlyExportWritesOneLetterPagePerSheet()
     {
-        var front = CreateImage("front-only.png", new Rgba32(20, 160, 80));
+        var front = CreateImage("front-only.png", new Rgba(20, 160, 80));
         var order = CreateOrder(8);
         var source = new DictionaryImageSource(new Dictionary<string, string> { ["front"] = front });
         var output = Path.Combine(_root, "front-only.pdf");
@@ -99,7 +97,7 @@ public sealed class SilhouettePdfExporterTests : IDisposable
     [Fact]
     public async Task NormalPdfUsesPortraitThreeByThreeSheetsWithoutTemplate()
     {
-        var front = CreateImage("normal-front.png", new Rgba32(80, 120, 200));
+        var front = CreateImage("normal-front.png", new Rgba(80, 120, 200));
         var order = CreateOrder(10);
         var source = new DictionaryImageSource(new Dictionary<string, string> { ["front"] = front });
         var output = Path.Combine(_root, "normal.pdf");
@@ -126,8 +124,8 @@ public sealed class SilhouettePdfExporterTests : IDisposable
     [Fact]
     public async Task LocalFrontAndBackImagesBypassDriveResolution()
     {
-        var front = CreateImage("local-front.png", new Rgba32(120, 40, 160));
-        var back = CreateImage("local-back.png", new Rgba32(20, 20, 20));
+        var front = CreateImage("local-front.png", new Rgba(120, 40, 160));
+        var back = CreateImage("local-back.png", new Rgba(20, 20, 20));
         var order = new MpcOrder { CardbackId = "global-back" };
         order.Slots.Add(new CardSlot
         {
@@ -166,6 +164,7 @@ public sealed class SilhouettePdfExporterTests : IDisposable
         Assert.Empty(Directory.GetFiles(_root, ".existing.pdf.*.tmp"));
     }
 
+
     private MpcOrder CreateOrder(int count)
     {
         var order = new MpcOrder { CardbackId = "back", CardbackName = "Back" };
@@ -180,10 +179,10 @@ public sealed class SilhouettePdfExporterTests : IDisposable
         return order;
     }
 
-    private string CreateImage(string name, Rgba32 color)
+    private string CreateImage(string name, Rgba color)
     {
         var path = Path.Combine(_root, name);
-        using var image = new Image<Rgba32>(MpcCardDimensions.FullBleedWidth, MpcCardDimensions.FullBleedHeight, color);
+        using var image = new TestImage(MpcCardDimensions.FullBleedWidth, MpcCardDimensions.FullBleedHeight, color);
         image.SaveAsPng(path);
         return path;
     }

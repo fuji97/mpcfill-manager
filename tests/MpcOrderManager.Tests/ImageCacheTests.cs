@@ -1,8 +1,6 @@
 using System.Net;
 using System.Net.Http;
 using MpcOrderManager.Services;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
 using Xunit;
 
 namespace MpcOrderManager.Tests;
@@ -61,7 +59,7 @@ public sealed class ImageCacheTests : IDisposable
 
     private static byte[] CreatePng()
     {
-        using var image = new Image<Rgba32>(2, 2, new Rgba32(255, 0, 0));
+        using var image = new TestImage(2, 2, new Rgba(255, 0, 0));
         using var stream = new MemoryStream();
         image.SaveAsPng(stream);
         return stream.ToArray();
