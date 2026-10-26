@@ -1,6 +1,5 @@
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
-using SixLabors.ImageSharp.Processing;
+using System.Runtime.InteropServices;
+using SkiaSharp;
 using MpcOrderManager.Models;
 
 namespace MpcOrderManager.Services;
@@ -36,7 +35,7 @@ public static class ImageCropper
 
     public static void ApplyCrop(string sourcePath, string destinationPath, CropRegion region)
     {
-        using var image = Image.Load<Rgba32>(sourcePath);
+        using var image = ImageCodec.Decode(sourcePath, SKAlphaType.Unpremul);
 
         var (cropWidth, cropHeight) = LargestAspectRect(image.Width, image.Height);
 
@@ -71,7 +70,7 @@ public static class ImageCropper
         // Write to a temp file then move, matching ImageCache's pattern so an interrupted save can
         // never leave a truncated image that a later step treats as a valid crop result.
         var temp = destinationPath + ".tmp";
-        output.SaveAsPng(temp);
+        ImageCodec.SavePng(output, temp);
         File.Move(temp, destinationPath, overwrite: true);
     }
 
@@ -116,84 +115,113 @@ public static class ImageCropper
             ? Math.Clamp(origin, 0, imageSize - windowSize)
             : (imageSize - windowSize) / 2;
 
-    private static Image<Rgba32> RenderWithExtendedEdges(
-        Image<Rgba32> source, double sourceX, double sourceY, double sourceWidth,
+    private static SKBitmap RenderWithExtendedEdges(
+        SKBitmap sourceBitmap, double sourceX, double sourceY, double sourceWidth,
         double sourceHeight, int outputWidth, int outputHeight)
     {
-        var output = new Image<Rgba32>(outputWidth, outputHeight);
-        var transparentEdgeFallbacks = new Dictionary<(int X, int Y, int StepX, int StepY), Rgba32>();
-        output.ProcessPixelRows(source, (destinationAccessor, sourceAccessor) =>
+        var output = new SKBitmap(new SKImageInfo(
+            outputWidth, outputHeight, SKColorType.Rgba8888, SKAlphaType.Unpremul));
+        var source = new PixelPlane(
+            MemoryMarshal.Cast<byte, Rgba>(sourceBitmap.GetPixelSpan()),
+            sourceBitmap.Width, sourceBitmap.Height);
+        var destination = MemoryMarshal.Cast<byte, Rgba>(output.GetPixelSpan());
+        var transparentEdgeFallbacks = new Dictionary<(int X, int Y, int StepX, int StepY), Rgba>();
+        for (var outputY = 0; outputY < outputHeight; outputY++)
         {
-            for (var outputY = 0; outputY < outputHeight; outputY++)
+            var sourcePixelY = sourceY + (outputY + 0.5) * sourceHeight / outputHeight - 0.5;
+            var y = Math.Clamp((int)Math.Round(sourcePixelY), 0, source.Height - 1);
+            var destinationRow = destination.Slice(outputY * outputWidth, outputWidth);
+            var sourceRow = source.GetRowSpan(y);
+
+            for (var outputX = 0; outputX < outputWidth; outputX++)
             {
-                var sourcePixelY = sourceY + (outputY + 0.5) * sourceHeight / outputHeight - 0.5;
-                var y = Math.Clamp((int)Math.Round(sourcePixelY), 0, source.Height - 1);
-                var destinationRow = destinationAccessor.GetRowSpan(outputY);
-                var sourceRow = sourceAccessor.GetRowSpan(y);
+                var sourcePixelX = sourceX + (outputX + 0.5) * sourceWidth / outputWidth - 0.5;
+                var x = Math.Clamp((int)Math.Round(sourcePixelX), 0, source.Width - 1);
+                var pixel = sourceRow[x];
 
-                for (var outputX = 0; outputX < outputWidth; outputX++)
+                // Rounded PNG artwork commonly has transparent corner pixels. Blindly
+                // clamping an out-of-bounds sample to (0,0), for example, extends that
+                // transparency into a large empty corner even though the adjacent top and
+                // side bleeds are correct. Walk inward from only the crossed edge(s) until
+                // visible artwork is reached. Cache boundary results because every pixel in
+                // an extended strip resolves through the same small set of edge coordinates.
+                var stepX = sourcePixelX < 0 ? 1 : sourcePixelX >= source.Width ? -1 : 0;
+                var stepY = sourcePixelY < 0 ? 1 : sourcePixelY >= source.Height ? -1 : 0;
+
+                // The transparent part of a rounded corner can also lie just inside the
+                // source bounds. It is still exterior background when it remains transparent
+                // all the way to an image edge, so extend artwork into it as well. Do not fill
+                // isolated transparent areas in the middle of the artwork.
+                if (pixel.A < 240)
                 {
-                    var sourcePixelX = sourceX + (outputX + 0.5) * sourceWidth / outputWidth - 0.5;
-                    var x = Math.Clamp((int)Math.Round(sourcePixelX), 0, source.Width - 1);
-                    var pixel = sourceRow[x];
-
-                    // Rounded PNG artwork commonly has transparent corner pixels. Blindly
-                    // clamping an out-of-bounds sample to (0,0), for example, extends that
-                    // transparency into a large empty corner even though the adjacent top and
-                    // side bleeds are correct. Walk inward from only the crossed edge(s) until
-                    // visible artwork is reached. Cache boundary results because every pixel in
-                    // an extended strip resolves through the same small set of edge coordinates.
-                    var stepX = sourcePixelX < 0 ? 1 : sourcePixelX >= source.Width ? -1 : 0;
-                    var stepY = sourcePixelY < 0 ? 1 : sourcePixelY >= source.Height ? -1 : 0;
-
-                    // The transparent part of a rounded corner can also lie just inside the
-                    // source bounds. It is still exterior background when it remains transparent
-                    // all the way to an image edge, so extend artwork into it as well. Do not fill
-                    // isolated transparent areas in the middle of the artwork.
-                    if (pixel.A < 240)
+                    if (stepX == 0)
                     {
-                        if (stepX == 0)
-                        {
-                            stepX = TransparentToHorizontalEdge(sourceAccessor, x, y);
-                        }
-                        if (stepY == 0)
-                        {
-                            stepY = TransparentToVerticalEdge(sourceAccessor, x, y);
-                        }
+                        stepX = TransparentToHorizontalEdge(source, x, y);
                     }
-
-                    // Treat the low-alpha antialias fringe around a rounded corner as empty too.
-                    // Stopping at the first A=1 pixel merely stretches that dark fringe into a
-                    // quarter-circle artifact across the generated corner.
-                    if (pixel.A < 240 && (stepX != 0 || stepY != 0))
+                    if (stepY == 0)
                     {
-                        var key = (x, y, stepX, stepY);
-                        if (!transparentEdgeFallbacks.TryGetValue(key, out pixel))
-                        {
-                            pixel = FindNearestVisiblePixel(
-                                sourceAccessor, source.Width, source.Height, x, y, stepX, stepY);
-
-                            transparentEdgeFallbacks[key] = pixel;
-                        }
-
-                        // Generated print bleed must be opaque. The selected source color may be
-                        // an almost-opaque antialias pixel at the threshold, so discard its alpha
-                        // after choosing the visible artwork color.
-                        if (pixel.A >= 240)
-                        {
-                            pixel.A = 255;
-                        }
+                        stepY = TransparentToVerticalEdge(source, x, y);
                     }
-
-                    destinationRow[outputX] = pixel;
                 }
+
+                // Treat the low-alpha antialias fringe around a rounded corner as empty too.
+                // Stopping at the first A=1 pixel merely stretches that dark fringe into a
+                // quarter-circle artifact across the generated corner.
+                if (pixel.A < 240 && (stepX != 0 || stepY != 0))
+                {
+                    var key = (x, y, stepX, stepY);
+                    if (!transparentEdgeFallbacks.TryGetValue(key, out pixel))
+                    {
+                        pixel = FindNearestVisiblePixel(
+                            source, source.Width, source.Height, x, y, stepX, stepY);
+
+                        transparentEdgeFallbacks[key] = pixel;
+                    }
+
+                    // Generated print bleed must be opaque. The selected source color may be
+                    // an almost-opaque antialias pixel at the threshold, so discard its alpha
+                    // after choosing the visible artwork color.
+                    if (pixel.A >= 240)
+                    {
+                        pixel.A = 255;
+                    }
+                }
+
+                destinationRow[outputX] = pixel;
             }
-        });
+        }
         return output;
     }
 
+    /// <summary>One decoded RGBA8888 pixel; layout matches <see cref="SKColorType.Rgba8888"/> bytes.</summary>
+    private struct Rgba
+    {
+        // Populated by reinterpreting the decoded byte buffer, never by field assignment.
+#pragma warning disable CS0649
+        public byte R, G, B, A;
+#pragma warning restore CS0649
+    }
+
+    /// <summary>Row-addressable view over a tightly packed <see cref="Rgba"/> image.</summary>
+    private readonly ref struct PixelPlane
+    {
+        private readonly ReadOnlySpan<Rgba> _pixels;
+
+        public PixelPlane(ReadOnlySpan<Rgba> pixels, int width, int height)
+        {
+            _pixels = pixels;
+            Width = width;
+            Height = height;
+        }
+
+        public int Width { get; }
+        public int Height { get; }
+
+        public ReadOnlySpan<Rgba> GetRowSpan(int y) => _pixels.Slice(y * Width, Width);
+    }
+
     private static int TransparentToHorizontalEdge(
-        PixelAccessor<Rgba32> source, int x, int y)
+        PixelPlane source, int x, int y)
     {
         var row = source.GetRowSpan(y);
         var direction = x < row.Length / 2 ? -1 : 1;
@@ -209,7 +237,7 @@ public static class ImageCropper
     }
 
     private static int TransparentToVerticalEdge(
-        PixelAccessor<Rgba32> source, int x, int y)
+        PixelPlane source, int x, int y)
     {
         var direction = y < source.Height / 2 ? -1 : 1;
         for (var candidateY = y; (uint)candidateY < (uint)source.Height; candidateY += direction)
@@ -223,8 +251,8 @@ public static class ImageCropper
         return -direction;
     }
 
-    private static Rgba32 FindNearestVisiblePixel(
-        PixelAccessor<Rgba32> source, int width, int height,
+    private static Rgba FindNearestVisiblePixel(
+        PixelPlane source, int width, int height,
         int x, int y, int stepX, int stepY)
     {
         var bestPixel = source.GetRowSpan(y)[x];
@@ -252,8 +280,8 @@ public static class ImageCropper
     }
 
     private static bool FindVisibleOnRay(
-        PixelAccessor<Rgba32> source, int width, int height,
-        int x, int y, int stepX, int stepY, out Rgba32 pixel, out int distance)
+        PixelPlane source, int width, int height,
+        int x, int y, int stepX, int stepY, out Rgba pixel, out int distance)
     {
         pixel = default;
         distance = 0;

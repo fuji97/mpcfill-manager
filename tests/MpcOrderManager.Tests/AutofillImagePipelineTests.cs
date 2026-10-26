@@ -1,8 +1,6 @@
 using System.Collections.Concurrent;
 using MpcOrderManager.Autofill;
 using MpcOrderManager.Models;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
 using Xunit;
 
 namespace MpcOrderManager.Tests;
@@ -95,7 +93,7 @@ public sealed class AutofillImagePipelineTests
             runDirectory = Assert.IsType<string>(pipeline.TemporaryDirectory);
             processedPath = (await pipeline.GetAsync(request)).Path;
             Assert.NotEqual(files.ImagePath, processedPath);
-            using var result = Image.Load(processedPath);
+            using var result = TestImage.Load(processedPath);
             Assert.Equal(2176, result.Width);
             Assert.Equal(2960, result.Height);
         }
@@ -293,7 +291,7 @@ public sealed class AutofillImagePipelineTests
             DirectoryPath = Path.Combine(Path.GetTempPath(), "mpc-autofill-tests", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(DirectoryPath);
             ImagePath = Path.Combine(DirectoryPath, "source.png");
-            using var image = new Image<Rgba32>(width, height, new Rgba32(20, 40, 80));
+            using var image = new TestImage(width, height, new Rgba(20, 40, 80));
             image.SaveAsPng(ImagePath);
         }
 

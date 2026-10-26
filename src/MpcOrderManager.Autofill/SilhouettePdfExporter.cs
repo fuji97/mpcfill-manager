@@ -1,7 +1,6 @@
 using MpcOrderManager.Models;
 using PdfSharp.Drawing;
 using PdfSharp.Pdf;
-using SixLabors.ImageSharp;
 
 namespace MpcOrderManager.Autofill;
 
@@ -561,9 +560,9 @@ public sealed class SilhouettePdfExporter
             {
                 try
                 {
-                    using var decoded = SixLabors.ImageSharp.Image.Load(path);
+                    using var decoded = MpcOrderManager.Services.ImageCodec.Decode(path);
                     var stream = new MemoryStream();
-                    decoded.SaveAsPng(stream);
+                    MpcOrderManager.Services.ImageCodec.SavePng(decoded, stream);
                     stream.Position = 0;
                     cached = XImage.FromStream(stream);
                     _backingStreams.Add(stream);

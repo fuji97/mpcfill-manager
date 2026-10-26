@@ -1,8 +1,5 @@
 using MpcOrderManager.Services;
 using MpcOrderManager.Models;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
-using SixLabors.ImageSharp.Processing;
 using Xunit;
 
 namespace MpcOrderManager.Tests;
@@ -30,7 +27,7 @@ public class ImageCropperTests : IDisposable
 
         ImageCropper.ApplyCrop(source, destination, ImageCropper.DefaultRegion);
 
-        using var result = Image.Load<Rgba32>(destination);
+        using var result = TestImage.Load(destination);
         Assert.Equal(MpcCardDimensions.FullBleedWidth, result.Width);
         Assert.Equal(MpcCardDimensions.FullBleedHeight, result.Height);
     }
@@ -45,8 +42,8 @@ public class ImageCropperTests : IDisposable
         ImageCropper.ApplyCrop(source, unzoomed, ImageCropper.DefaultRegion);
         ImageCropper.ApplyCrop(source, zoomed, ImageCropper.DefaultRegion with { Scale = 2.0 });
 
-        using var unzoomedImage = Image.Load<Rgba32>(unzoomed);
-        using var zoomedImage = Image.Load<Rgba32>(zoomed);
+        using var unzoomedImage = TestImage.Load(unzoomed);
+        using var zoomedImage = TestImage.Load(zoomed);
 
         Assert.Equal(MpcCardDimensions.FullBleedWidth, unzoomedImage.Width);
         Assert.Equal(MpcCardDimensions.FullBleedHeight, unzoomedImage.Height);
@@ -60,10 +57,10 @@ public class ImageCropperTests : IDisposable
         // Left half red, right half blue. Centering on the far left should yield a solid-red crop;
         // centering on the far right should yield solid blue.
         var source = Path.Combine(_tempDir, "halves.png");
-        using (var image = new Image<Rgba32>(800, 800))
+        using (var image = new TestImage(800, 800))
         {
-            var red = Color.Red.ToPixel<Rgba32>();
-            var blue = Color.Blue.ToPixel<Rgba32>();
+            var red = Rgba.Red;
+            var blue = Rgba.Blue;
             for (var y = 0; y < image.Height; y++)
             {
                 for (var x = 0; x < image.Width; x++)
@@ -81,11 +78,11 @@ public class ImageCropperTests : IDisposable
         ImageCropper.ApplyCrop(source, leftOut, new CropRegion(0.15, 0.5, 4.0));
         ImageCropper.ApplyCrop(source, rightOut, new CropRegion(0.85, 0.5, 4.0));
 
-        using var leftImage = Image.Load<Rgba32>(leftOut);
-        using var rightImage = Image.Load<Rgba32>(rightOut);
+        using var leftImage = TestImage.Load(leftOut);
+        using var rightImage = TestImage.Load(rightOut);
 
-        AssertDominantColor(leftImage, Color.Red);
-        AssertDominantColor(rightImage, Color.Blue);
+        AssertDominantColor(leftImage, Rgba.Red);
+        AssertDominantColor(rightImage, Rgba.Blue);
     }
 
     [Fact]
@@ -97,7 +94,7 @@ public class ImageCropperTests : IDisposable
         ImageCropper.ApplyCrop(source, destination, ImageCropper.DefaultRegion);
 
         Assert.True(File.Exists(destination));
-        using var result = Image.Load<Rgba32>(destination);
+        using var result = TestImage.Load(destination);
         Assert.True(result.Width > 0 && result.Height > 0);
     }
 
@@ -105,10 +102,10 @@ public class ImageCropperTests : IDisposable
     public void ApplyCrop_ZoomedAllTheWayOut_ExtendsNearestEdgePixels()
     {
         var source = Path.Combine(_tempDir, "stripes.png");
-        using (var image = new Image<Rgba32>(400, 200))
+        using (var image = new TestImage(400, 200))
         {
-            var red = Color.Red.ToPixel<Rgba32>();
-            var blue = Color.Blue.ToPixel<Rgba32>();
+            var red = Rgba.Red;
+            var blue = Rgba.Blue;
             for (var y = 0; y < image.Height; y++)
             {
                 for (var x = 0; x < image.Width; x++)
@@ -123,11 +120,11 @@ public class ImageCropperTests : IDisposable
         ImageCropper.ApplyCrop(source, destination,
             new CropRegion(0.5, 0.5, ImageCropper.MinimumScale(400, 200)));
 
-        using var result = Image.Load<Rgba32>(destination);
-        Assert.Equal(Color.Red.ToPixel<Rgba32>(), result[0, result.Height / 2]);
-        Assert.Equal(Color.Blue.ToPixel<Rgba32>(), result[result.Width - 1, result.Height / 2]);
-        Assert.Equal(Color.Red.ToPixel<Rgba32>(), result[result.Width / 4, 0]);
-        Assert.Equal(Color.Blue.ToPixel<Rgba32>(), result[result.Width * 3 / 4, result.Height - 1]);
+        using var result = TestImage.Load(destination);
+        Assert.Equal(Rgba.Red, result[0, result.Height / 2]);
+        Assert.Equal(Rgba.Blue, result[result.Width - 1, result.Height / 2]);
+        Assert.Equal(Rgba.Red, result[result.Width / 4, 0]);
+        Assert.Equal(Rgba.Blue, result[result.Width * 3 / 4, result.Height - 1]);
     }
 
     [Theory]
@@ -164,9 +161,9 @@ public class ImageCropperTests : IDisposable
     public void ApplyCrop_TrimArtworkIsCenteredInsideCanonicalBleed()
     {
         var source = Path.Combine(_tempDir, "trim.png");
-        using (var image = new Image<Rgba32>(
+        using (var image = new TestImage(
             MpcCardDimensions.TrimWidth, MpcCardDimensions.TrimHeight,
-            Color.Purple.ToPixel<Rgba32>()))
+            Rgba.Purple))
         {
             image.SaveAsPng(source);
         }
@@ -175,8 +172,8 @@ public class ImageCropperTests : IDisposable
         ImageCropper.ApplyCrop(source, destination,
             ImageCropper.RecommendedRegion(MpcCardDimensions.TrimWidth, MpcCardDimensions.TrimHeight));
 
-        using var result = Image.Load<Rgba32>(destination);
-        var expected = Color.Purple.ToPixel<Rgba32>();
+        using var result = TestImage.Load(destination);
+        var expected = Rgba.Purple;
         Assert.Equal(expected, result[0, 0]);
         Assert.Equal(expected, result[MpcCardDimensions.Bleed, MpcCardDimensions.Bleed]);
         Assert.Equal(expected, result[result.Width - 1, result.Height - 1]);
@@ -192,19 +189,19 @@ public class ImageCropperTests : IDisposable
         ImageCropper.ApplyCrop(source, destination,
             new CropRegion(0.5, 0.5, wholeImageFit / 1.10));
 
-        using var result = Image.Load<Rgba32>(destination);
-        Assert.Equal(Color.Green.ToPixel<Rgba32>(), result[0, 0]);
-        Assert.Equal(Color.Green.ToPixel<Rgba32>(), result[result.Width - 1, result.Height - 1]);
+        using var result = TestImage.Load(destination);
+        Assert.Equal(Rgba.Green, result[0, 0]);
+        Assert.Equal(Rgba.Green, result[result.Width - 1, result.Height - 1]);
     }
 
     [Fact]
     public void ApplyCrop_ExtraBleed_FillsTransparentRoundedCornersFromVisibleArtwork()
     {
         var source = Path.Combine(_tempDir, "transparent-corners.png");
-        using (var image = new Image<Rgba32>(100, 140))
+        using (var image = new TestImage(100, 140))
         {
-            var artwork = Color.Purple.ToPixel<Rgba32>();
-            var antialiasFringe = new Rgba32(0, 0, 0, 8);
+            var artwork = Rgba.Purple;
+            var antialiasFringe = new Rgba(0, 0, 0, 8);
             for (var y = 9; y < 131; y++)
             {
                 for (var x = 9; x < 91; x++)
@@ -227,8 +224,8 @@ public class ImageCropperTests : IDisposable
         ImageCropper.ApplyCrop(source, destination,
             new CropRegion(0.5, 0.5, wholeImageFit / 1.20));
 
-        using var result = Image.Load<Rgba32>(destination);
-        var expected = Color.Purple.ToPixel<Rgba32>();
+        using var result = TestImage.Load(destination);
+        var expected = Rgba.Purple;
         Assert.Equal(expected, result[0, 0]);
         Assert.Equal(expected, result[result.Width - 1, 0]);
         Assert.Equal(expected, result[0, result.Height - 1]);
@@ -246,9 +243,9 @@ public class ImageCropperTests : IDisposable
     public void ApplyCrop_ExtraBleed_PreservesInteriorTransparency()
     {
         var source = Path.Combine(_tempDir, "interior-transparency.png");
-        using (var image = new Image<Rgba32>(100, 140, Color.Purple.ToPixel<Rgba32>()))
+        using (var image = new TestImage(100, 140, Rgba.Purple))
         {
-            image[50, 70] = Color.Transparent.ToPixel<Rgba32>();
+            image[50, 70] = Rgba.Transparent;
             image.SaveAsPng(source);
         }
 
@@ -256,21 +253,21 @@ public class ImageCropperTests : IDisposable
         ImageCropper.ApplyCrop(source, destination,
             new CropRegion(0.5, 0.5, ImageCropper.MinimumScale(100, 140) / 1.20));
 
-        using var result = Image.Load<Rgba32>(destination);
+        using var result = TestImage.Load(destination);
         Assert.Equal(0, result[result.Width / 2, result.Height / 2].A);
     }
 
     private string CreateSolidImage(int width, int height)
     {
         var path = Path.Combine(_tempDir, $"solid_{width}x{height}_{Guid.NewGuid():N}.png");
-        using var image = new Image<Rgba32>(width, height, Color.Green.ToPixel<Rgba32>());
+        using var image = new TestImage(width, height, Rgba.Green);
         image.SaveAsPng(path);
         return path;
     }
 
-    private static void AssertDominantColor(Image<Rgba32> image, Color expected)
+    private static void AssertDominantColor(TestImage image, Rgba expected)
     {
-        var expectedPixel = expected.ToPixel<Rgba32>();
+        var expectedPixel = expected;
         var sample = image[image.Width / 2, image.Height / 2];
         Assert.Equal(expectedPixel.R, sample.R);
         Assert.Equal(expectedPixel.G, sample.G);

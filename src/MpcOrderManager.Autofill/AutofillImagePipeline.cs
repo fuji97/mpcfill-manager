@@ -1,5 +1,4 @@
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Processing;
+using MpcOrderManager.Services;
 using MpcOrderManager.Models;
 
 namespace MpcOrderManager.Autofill;
@@ -102,7 +101,7 @@ internal sealed class AutofillImagePipeline : IAsyncDisposable
         string? temporaryDirectory, int outputIndex, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var info = Image.Identify(sourcePath)
+        var info = ImageCodec.Identify(sourcePath)
             ?? throw new InvalidDataException($"'{Path.GetFileName(sourcePath)}' is not a supported image.");
 
         if (options?.Enabled != true)
@@ -119,20 +118,15 @@ internal sealed class AutofillImagePipeline : IAsyncDisposable
             throw new InvalidOperationException("A temporary directory is required for processed images.");
 
         cancellationToken.ThrowIfCancellationRequested();
-        using var image = Image.Load(sourcePath);
-        image.Mutate(context => context.Resize(new ResizeOptions
-        {
-            Mode = ResizeMode.Max,
-            Size = new Size(maximumWidth, maximumHeight),
-            Sampler = KnownResamplers.Lanczos3,
-        }));
+        using var image = ImageCodec.Decode(sourcePath);
+        using var resized = ImageCodec.ResizeToFit(image, maximumWidth, maximumHeight);
         cancellationToken.ThrowIfCancellationRequested();
 
         var destination = Path.Combine(temporaryDirectory, $"{outputIndex:D4}.png");
         var temporary = destination + ".tmp";
         try
         {
-            image.SaveAsPng(temporary);
+            ImageCodec.SavePng(resized, temporary);
             cancellationToken.ThrowIfCancellationRequested();
             File.Move(temporary, destination, overwrite: true);
             return destination;
