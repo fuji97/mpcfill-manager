@@ -450,9 +450,12 @@ public sealed partial class MainWindow : Window
 
             var typeLabel = options.Type == PdfExportType.Silhouette ? "Silhouette" : "normal";
             ViewModel.Status = $"Exported {result.Sheets} {typeLabel} PDF sheet(s) to {Path.GetFileName(result.Path)}.";
-            var duplexInstructions = options.IncludeBacks
-                ? "Print at actual size (100%) with duplex long-edge binding."
-                : "Print at actual size (100%).";
+            var duplexInstructions = options.Backs switch
+            {
+                PdfBackPlacement.Alternated => "Print at actual size (100%) with duplex long-edge binding.",
+                PdfBackPlacement.AtEnd => "Print at actual size (100%). Back pages follow all front pages; print fronts, reload the stack, then print the backs.",
+                _ => "Print at actual size (100%).",
+            };
             var templateInstructions = result.CuttingTemplate is null
                 ? string.Empty
                 : $"\n\nCutting template: {result.CuttingTemplate}\n"

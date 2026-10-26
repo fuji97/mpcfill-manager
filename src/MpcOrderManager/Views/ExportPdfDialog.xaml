@@ -69,9 +69,19 @@
                         <ComboBoxItem Content="A4" />
                         <ComboBoxItem Content="US Letter" />
                     </ComboBox>
-                    <CheckBox x:Name="NormalBacksBox" Content="Include card backs for duplex printing"
-                              IsChecked="True" Click="OnSettingChanged"
-                              AutomationProperties.Name="Include backs in normal PDF" />
+                    <ComboBox x:Name="NormalBacksBox" Header="Include backs" SelectedIndex="1"
+                              HorizontalAlignment="Stretch" SelectionChanged="OnBacksChanged"
+                              AutomationProperties.Name="Include backs in normal PDF">
+                        <ComboBoxItem Content="No" />
+                        <ComboBoxItem Content="Alternated" />
+                        <ComboBoxItem Content="At the end" />
+                    </ComboBox>
+                    <CheckBox x:Name="NormalUpsideDownBox" Content="Back upside-down"
+                              IsChecked="False" Click="OnSettingChanged"
+                              AutomationProperties.Name="Back upside-down in normal PDF" />
+                    <CheckBox x:Name="NormalReverseBackOrderBox" Content="Reverse back order"
+                              IsChecked="False" Visibility="Collapsed" Click="OnSettingChanged"
+                              AutomationProperties.Name="Reverse back order in normal PDF" />
                     <InfoBar IsOpen="True" IsClosable="False" Severity="Informational"
                              Title="Printing"
                              Message="Print at actual size (100%). For two-sided cards, choose long-edge duplex binding." />
@@ -93,9 +103,19 @@
                         <ComboBoxItem Content="3 marks — Cameo 1–5" />
                         <ComboBoxItem Content="4 marks — Cameo 5 Alpha" />
                     </ComboBox>
-                    <CheckBox x:Name="SilhouetteBacksBox" Content="Include card backs for duplex printing"
+                    <ComboBox x:Name="SilhouetteBacksBox" Header="Include backs" SelectedIndex="1"
+                              HorizontalAlignment="Stretch" SelectionChanged="OnBacksChanged"
+                              AutomationProperties.Name="Include backs in Silhouette PDF">
+                        <ComboBoxItem Content="No" />
+                        <ComboBoxItem Content="Alternated" />
+                        <ComboBoxItem Content="At the end" />
+                    </ComboBox>
+                    <CheckBox x:Name="SilhouetteUpsideDownBox" Content="Back upside-down"
                               IsChecked="True" Click="OnSettingChanged"
-                              AutomationProperties.Name="Include backs in Silhouette PDF" />
+                              AutomationProperties.Name="Back upside-down in Silhouette PDF" />
+                    <CheckBox x:Name="SilhouetteReverseBackOrderBox" Content="Reverse back order"
+                              IsChecked="False" Visibility="Collapsed" Click="OnSettingChanged"
+                              AutomationProperties.Name="Reverse back order in Silhouette PDF" />
                     <HyperlinkButton Content="Silhouette Card Maker templates and instructions"
                                      NavigateUri="https://github.com/Alan-Cha/silhouette-card-maker/tree/main/cutting_templates"
                                      Padding="0" />

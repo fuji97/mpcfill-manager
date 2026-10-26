@@ -22,13 +22,25 @@ public enum PdfExportType
     Silhouette,
 }
 
+/// <summary>Where back pages are placed in the exported PDF.</summary>
+public enum PdfBackPlacement
+{
+    None,
+    Alternated,
+    AtEnd,
+}
+
 /// <summary>Options shared by the generic PDF export command.</summary>
 public sealed record PrintPdfOptions(
     PdfExportType Type = PdfExportType.Normal,
     SilhouettePaperSize PaperSize = SilhouettePaperSize.A4,
     SilhouetteRegistrationMarks RegistrationMarks = SilhouetteRegistrationMarks.Three,
-    bool IncludeBacks = true)
+    PdfBackPlacement Backs = PdfBackPlacement.Alternated,
+    bool BacksUpsideDown = false,
+    bool ReverseBackOrder = false)
 {
+    public bool IncludeBacks => Backs != PdfBackPlacement.None;
+
     public void Validate()
     {
         if (!Enum.IsDefined(Type))
@@ -37,6 +49,8 @@ public sealed record PrintPdfOptions(
             throw new ArgumentOutOfRangeException(nameof(PaperSize));
         if (!Enum.IsDefined(RegistrationMarks))
             throw new ArgumentOutOfRangeException(nameof(RegistrationMarks));
+        if (!Enum.IsDefined(Backs))
+            throw new ArgumentOutOfRangeException(nameof(Backs));
     }
 }
 
@@ -54,7 +68,9 @@ public sealed record PrintPdfResult(
 public sealed record SilhouettePdfOptions(
     SilhouettePaperSize PaperSize = SilhouettePaperSize.A4,
     SilhouetteRegistrationMarks RegistrationMarks = SilhouetteRegistrationMarks.Three,
-    bool IncludeBacks = true)
+    PdfBackPlacement Backs = PdfBackPlacement.Alternated,
+    bool BacksUpsideDown = true,
+    bool ReverseBackOrder = false)
 {
     public void Validate()
     {
@@ -62,6 +78,8 @@ public sealed record SilhouettePdfOptions(
             throw new ArgumentOutOfRangeException(nameof(PaperSize));
         if (!Enum.IsDefined(RegistrationMarks))
             throw new ArgumentOutOfRangeException(nameof(RegistrationMarks));
+        if (!Enum.IsDefined(Backs))
+            throw new ArgumentOutOfRangeException(nameof(Backs));
     }
 }
 
@@ -183,7 +201,9 @@ public sealed class SilhouettePdfExporter
                 PdfExportType.Silhouette,
                 options.PaperSize,
                 options.RegistrationMarks,
-                options.IncludeBacks),
+                options.Backs,
+                options.BacksUpsideDown,
+                options.ReverseBackOrder),
             imageSource,
             progress,
             cancellationToken).ConfigureAwait(false);
@@ -342,17 +362,45 @@ public sealed class SilhouettePdfExporter
         document.Info.Creator = "MPC Order Manager";
         using var images = new PdfImageCache();
 
+        var registration = options.Type == PdfExportType.Silhouette ? options.RegistrationMarks : (SilhouetteRegistrationMarks?)null;
+        var sheets = new List<PreparedSlot[]>();
         for (var offset = 0; offset < slots.Count; offset += layout.CardsPerSheet)
+            sheets.Add(slots.Skip(offset).Take(layout.CardsPerSheet).ToArray());
+
+        void DrawFront(PreparedSlot[] sheet) =>
+            DrawPage(document, sheet.Select(slot => slot.FrontPath).ToArray(), layout, registration,
+                options.Type, isBack: false, upsideDown: false, images, token);
+        void DrawBack(PreparedSlot[] sheet) =>
+            DrawPage(document, sheet.Select(slot => slot.BackPath!).ToArray(), layout, registration,
+                options.Type, isBack: true, options.BacksUpsideDown, images, token);
+
+        switch (options.Backs)
         {
-            token.ThrowIfCancellationRequested();
-            var sheet = slots.Skip(offset).Take(layout.CardsPerSheet).ToArray();
-            DrawPage(document, sheet.Select(slot => slot.FrontPath).ToArray(), layout,
-                options.Type == PdfExportType.Silhouette ? options.RegistrationMarks : null,
-                options.Type, isBack: false, images, token);
-            if (options.IncludeBacks)
-                DrawPage(document, sheet.Select(slot => slot.BackPath!).ToArray(), layout,
-                    options.Type == PdfExportType.Silhouette ? options.RegistrationMarks : null,
-                    options.Type, isBack: true, images, token);
+            case PdfBackPlacement.AtEnd:
+                foreach (var sheet in sheets)
+                {
+                    token.ThrowIfCancellationRequested();
+                    DrawFront(sheet);
+                }
+
+                var backs = options.ReverseBackOrder ? Enumerable.Reverse(sheets) : sheets;
+                foreach (var sheet in backs)
+                {
+                    token.ThrowIfCancellationRequested();
+                    DrawBack(sheet);
+                }
+
+                break;
+            default:
+                foreach (var sheet in sheets)
+                {
+                    token.ThrowIfCancellationRequested();
+                    DrawFront(sheet);
+                    if (options.Backs == PdfBackPlacement.Alternated)
+                        DrawBack(sheet);
+                }
+
+                break;
         }
 
         document.Save(path);
@@ -365,6 +413,7 @@ public sealed class SilhouettePdfExporter
         SilhouetteRegistrationMarks? registration,
         PdfExportType exportType,
         bool isBack,
+        bool upsideDown,
         PdfImageCache images,
         CancellationToken token)
     {
@@ -394,7 +443,7 @@ public sealed class SilhouettePdfExporter
                 layout.XPositionsPx[column],
                 layout.YPositionsPx[row],
                 layout,
-                rotate180: isBack && exportType == PdfExportType.Silhouette);
+                rotate180: isBack && upsideDown);
         }
     }
 

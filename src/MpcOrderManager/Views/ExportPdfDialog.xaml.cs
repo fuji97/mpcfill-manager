@@ -33,6 +33,7 @@ public sealed partial class ExportPdfDialog : ContentDialog
     {
         _isLoaded = true;
         UpdateSettingsPanels();
+        UpdateBackControls();
         QueuePreview();
     }
 
@@ -44,6 +45,27 @@ public sealed partial class ExportPdfDialog : ContentDialog
     }
 
     private void OnSettingChanged(object sender, RoutedEventArgs e) => QueuePreview();
+
+    private void OnBacksChanged(object sender, SelectionChangedEventArgs e)
+    {
+        // Controls declared later in the XAML may still be unassigned during InitializeComponent.
+        if (NormalUpsideDownBox is null || SilhouetteReverseBackOrderBox is null) return;
+        UpdateBackControls();
+        QueuePreview();
+    }
+
+    private void UpdateBackControls()
+    {
+        UpdateBackControls(NormalBacksBox, NormalUpsideDownBox, NormalReverseBackOrderBox);
+        UpdateBackControls(SilhouetteBacksBox, SilhouetteUpsideDownBox, SilhouetteReverseBackOrderBox);
+
+        static void UpdateBackControls(ComboBox backs, CheckBox upsideDown, CheckBox reverse)
+        {
+            var placement = (PdfBackPlacement)Math.Max(0, backs.SelectedIndex);
+            upsideDown.Visibility = placement != PdfBackPlacement.None ? Visibility.Visible : Visibility.Collapsed;
+            reverse.Visibility = placement == PdfBackPlacement.AtEnd ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
 
     private void UpdateSettingsPanels()
     {
@@ -96,7 +118,12 @@ public sealed partial class ExportPdfDialog : ContentDialog
             var typeLabel = options.Type == PdfExportType.Silhouette ? "Silhouette" : "Normal";
             PreviewSummary.Text = $"{typeLabel} PDF · {layout.CardsPerSheet} cards per sheet · "
                 + $"{layout.PageWidthMm:0.#} × {layout.PageHeightMm:0.#} mm"
-                + (options.IncludeBacks ? " · duplex backs included" : " · fronts only");
+                + options.Backs switch
+                {
+                    PdfBackPlacement.Alternated => " · backs alternated",
+                    PdfBackPlacement.AtEnd => " · backs at the end",
+                    _ => " · fronts only",
+                };
         }
         catch (OperationCanceledException)
         {
@@ -129,6 +156,7 @@ public sealed partial class ExportPdfDialog : ContentDialog
     private PrintPdfOptions BuildOptions()
     {
         var silhouette = ExportTypeBox.SelectedIndex == 1;
+        var backs = (PdfBackPlacement)Math.Max(0, (silhouette ? SilhouetteBacksBox : NormalBacksBox).SelectedIndex);
         return new PrintPdfOptions(
             silhouette ? PdfExportType.Silhouette : PdfExportType.Normal,
             (silhouette ? SilhouettePaperBox.SelectedIndex : NormalPaperBox.SelectedIndex) == 1
@@ -137,7 +165,9 @@ public sealed partial class ExportPdfDialog : ContentDialog
             RegistrationBox.SelectedIndex == 1
                 ? SilhouetteRegistrationMarks.Four
                 : SilhouetteRegistrationMarks.Three,
-            silhouette ? SilhouetteBacksBox.IsChecked == true : NormalBacksBox.IsChecked == true);
+            backs,
+            (silhouette ? SilhouetteUpsideDownBox : NormalUpsideDownBox).IsChecked == true,
+            (silhouette ? SilhouetteReverseBackOrderBox : NormalReverseBackOrderBox).IsChecked == true);
     }
 
     private MpcOrder BuildPreviewOrder(int cardsPerSheet) => new()

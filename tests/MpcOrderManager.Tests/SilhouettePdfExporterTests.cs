@@ -81,7 +81,7 @@ public sealed class SilhouettePdfExporterTests : IDisposable
         var result = await new SilhouettePdfExporter().ExportAsync(
             order,
             output,
-            new SilhouettePdfOptions(SilhouettePaperSize.Letter, IncludeBacks: false),
+            new SilhouettePdfOptions(SilhouettePaperSize.Letter, Backs: PdfBackPlacement.None),
             source);
 
         Assert.Equal(1, result.Sheets);
@@ -105,7 +105,7 @@ public sealed class SilhouettePdfExporterTests : IDisposable
         var result = await new PdfExporter().ExportAsync(
             order,
             output,
-            new PrintPdfOptions(PdfExportType.Normal, IncludeBacks: false),
+            new PrintPdfOptions(PdfExportType.Normal, Backs: PdfBackPlacement.None),
             source);
 
         Assert.Equal(2, result.Sheets);
@@ -164,6 +164,111 @@ public sealed class SilhouettePdfExporterTests : IDisposable
         Assert.Empty(Directory.GetFiles(_root, ".existing.pdf.*.tmp"));
     }
 
+    [Theory]
+    [InlineData(PdfBackPlacement.None, false, "F1 F2")]
+    [InlineData(PdfBackPlacement.Alternated, false, "F1 B1 F2 B2")]
+    [InlineData(PdfBackPlacement.AtEnd, false, "F1 F2 B1 B2")]
+    [InlineData(PdfBackPlacement.AtEnd, true, "F1 F2 B2 B1")]
+    public async Task BackPlacementAndReverseOrderControlPageSequence(
+        PdfBackPlacement backs,
+        bool reverse,
+        string expected)
+    {
+        var source = new DictionaryImageSource(new Dictionary<string, string>
+        {
+            ["front-1"] = CreateImage("seq-front-1.png", new Rgba(220, 40, 40)),
+            ["front-2"] = CreateImage("seq-front-2.png", new Rgba(220, 140, 40)),
+            ["back-1"] = CreateImage("seq-back-1.png", new Rgba(40, 220, 40)),
+            ["back-2"] = CreateImage("seq-back-2.png", new Rgba(40, 40, 220)),
+            ["back"] = CreateImage("seq-global.png", new Rgba(1, 1, 1)),
+        });
+        var order = CreateOrder(10);
+        for (var index = 0; index < order.Slots.Count; index++)
+        {
+            order.Slots[index].FrontId = index < 8 ? "front-1" : "front-2";
+            order.Slots[index].BackId = index < 8 ? "back-1" : "back-2";
+        }
+        var output = Path.Combine(_root, $"seq-{backs}-{reverse}.pdf");
+
+        var result = await new SilhouettePdfExporter().ExportAsync(
+            order,
+            output,
+            new SilhouettePdfOptions(Backs: backs, ReverseBackOrder: reverse),
+            source);
+
+        using var pdf = PdfReader.Open(output, PdfDocumentOpenMode.Import);
+        Assert.Equal(result.Pages, pdf.PageCount);
+        Assert.Equal(expected, string.Join(' ', pdf.Pages.Cast<PdfSharp.Pdf.PdfPage>().Select(PageLabel)));
+    }
+
+    [Theory]
+    [InlineData(PdfExportType.Silhouette, true, true)]
+    [InlineData(PdfExportType.Silhouette, false, false)]
+    [InlineData(PdfExportType.Normal, true, true)]
+    [InlineData(PdfExportType.Normal, false, false)]
+    public async Task UpsideDownRotatesOnlyBackPages(PdfExportType type, bool upsideDown, bool expectRotation)
+    {
+        var source = new DictionaryImageSource(new Dictionary<string, string>
+        {
+            ["front"] = CreateImage("rot-front.png", new Rgba(220, 40, 40)),
+            ["back"] = CreateImage("rot-back.png", new Rgba(40, 40, 220)),
+        });
+        var output = Path.Combine(_root, $"rot-{type}-{upsideDown}.pdf");
+
+        await new PdfExporter().ExportAsync(
+            CreateOrder(4),
+            output,
+            new PrintPdfOptions(type, BacksUpsideDown: upsideDown),
+            source);
+
+        using var pdf = PdfReader.Open(output, PdfDocumentOpenMode.Import);
+        Assert.False(HasHalfTurn(pdf.Pages[0]));
+        Assert.Equal(expectRotation, HasHalfTurn(pdf.Pages[1]));
+    }
+
+    private static readonly (string Label, Rgba Color)[] SequenceColors =
+    [
+        ("F1", new Rgba(220, 40, 40)),
+        ("F2", new Rgba(220, 140, 40)),
+        ("B1", new Rgba(40, 220, 40)),
+        ("B2", new Rgba(40, 40, 220)),
+    ];
+
+    /// <summary>Identifies a page by the colour of its single embedded source image (JPEG-tolerant).</summary>
+    private static string PageLabel(PdfSharp.Pdf.PdfPage page)
+    {
+        var xObjects = page.Resources.Elements.GetDictionary("/XObject")
+            ?? throw new InvalidOperationException("Page has no XObject resources.");
+        var stream = xObjects.Elements.Values
+            .Select(value => (value as PdfSharp.Pdf.Advanced.PdfReference)?.Value as PdfSharp.Pdf.PdfDictionary)
+            .Single(dictionary => dictionary?.Stream is not null)!;
+        var bytes = stream.Elements.GetName("/Filter") == "/DCTDecode"
+            ? DecodeJpeg(stream.Stream.Value)
+            : stream.Stream.UnfilteredValue[..3];
+        var (r, g, b) = (bytes[0], bytes[1], bytes[2]);
+        return SequenceColors
+            .OrderBy(entry => Math.Abs(entry.Color.R - r) + Math.Abs(entry.Color.G - g) + Math.Abs(entry.Color.B - b))
+            .First().Label;
+
+        static byte[] DecodeJpeg(byte[] data)
+        {
+            using var image = TestImage.Load(data);
+            var pixel = image[0, 0];
+            return [pixel.R, pixel.G, pixel.B];
+        }
+    }
+
+    /// <summary>True when any content-stream matrix is a 180° rotation (a = d = -1, b = c = 0).</summary>
+    private static bool HasHalfTurn(PdfSharp.Pdf.PdfPage page)
+    {
+        var content = System.Text.Encoding.ASCII.GetString(page.Contents.CreateSingleContent().Stream.UnfilteredValue);
+        return System.Text.RegularExpressions.Regex.Matches(content, @"([-\d.Ee+]+) ([-\d.Ee+]+) ([-\d.Ee+]+) ([-\d.Ee+]+) [-\d.Ee+]+ [-\d.Ee+]+ cm")
+            .Any(match =>
+            {
+                var v = Enumerable.Range(1, 4).Select(i => double.Parse(match.Groups[i].Value, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+                return Math.Abs(v[0] + 1) < 1e-6 && Math.Abs(v[3] + 1) < 1e-6 && Math.Abs(v[1]) < 1e-6 && Math.Abs(v[2]) < 1e-6;
+            });
+    }
 
     private MpcOrder CreateOrder(int count)
     {
