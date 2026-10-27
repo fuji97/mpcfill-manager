@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/fuji97/mpcfill-manager/compare/v0.1.4...v0.2.0) (2026-10-27)
+
+
+### Features
+
+* **export:** add PDF back placement and orientation options ([87677ff](https://github.com/fuji97/mpcfill-manager/commit/87677ff801c227157770c118adbb899a53384df6))
+
 ## [0.1.4](https://github.com/fuji97/mpcfill-manager/compare/v0.1.3...v0.1.4) (2026-10-26)
 
 
