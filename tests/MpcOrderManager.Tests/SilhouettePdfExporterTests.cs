@@ -36,6 +36,22 @@ public sealed class SilhouettePdfExporterTests : IDisposable
     }
 
     [Theory]
+    [InlineData(PdfExportType.Normal, true, 2, 0)]
+    [InlineData(PdfExportType.Normal, false, 0, 0)]
+    [InlineData(PdfExportType.Silhouette, true, 0, 1)]
+    [InlineData(PdfExportType.Silhouette, false, 0, 0)]
+    public void CardCellMirrorsOnlyMirroredBacks(PdfExportType type, bool mirror, int column, int row)
+    {
+        var layout = PdfExporter.GetLayout(new PrintPdfOptions(type));
+
+        Assert.Equal((column, row), SilhouettePdfExporter.CardCell(0, layout, type, mirror));
+    }
+
+    [Fact]
+    public void UndefinedBackLayoutIsRejected() =>
+        Assert.Throws<ArgumentOutOfRangeException>(() => new PrintPdfOptions(BackLayout: (PdfBackLayout)99).Validate());
+
+    [Theory]
     [InlineData(SilhouetteRegistrationMarks.Three)]
     [InlineData(SilhouetteRegistrationMarks.Four)]
     public async Task ExportWritesDuplexA4PagesForEverySheet(SilhouetteRegistrationMarks registration)

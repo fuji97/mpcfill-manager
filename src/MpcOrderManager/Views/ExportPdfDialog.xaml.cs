@@ -56,13 +56,15 @@ public sealed partial class ExportPdfDialog : ContentDialog
 
     private void UpdateBackControls()
     {
-        UpdateBackControls(NormalBacksBox, NormalUpsideDownBox, NormalReverseBackOrderBox);
-        UpdateBackControls(SilhouetteBacksBox, SilhouetteUpsideDownBox, SilhouetteReverseBackOrderBox);
+        UpdateBackControls(NormalBacksBox, NormalBackLayoutBox, NormalUpsideDownBox, NormalReverseBackOrderBox);
+        UpdateBackControls(SilhouetteBacksBox, SilhouetteBackLayoutBox, SilhouetteUpsideDownBox, SilhouetteReverseBackOrderBox);
 
-        static void UpdateBackControls(ComboBox backs, CheckBox upsideDown, CheckBox reverse)
+        static void UpdateBackControls(ComboBox backs, ComboBox layout, CheckBox upsideDown, CheckBox reverse)
         {
             var placement = (PdfBackPlacement)Math.Max(0, backs.SelectedIndex);
-            upsideDown.Visibility = placement != PdfBackPlacement.None ? Visibility.Visible : Visibility.Collapsed;
+            var hasBacks = placement != PdfBackPlacement.None ? Visibility.Visible : Visibility.Collapsed;
+            layout.Visibility = hasBacks;
+            upsideDown.Visibility = hasBacks;
             reverse.Visibility = placement == PdfBackPlacement.AtEnd ? Visibility.Visible : Visibility.Collapsed;
         }
     }
@@ -123,7 +125,8 @@ public sealed partial class ExportPdfDialog : ContentDialog
                     PdfBackPlacement.Alternated => " · backs alternated",
                     PdfBackPlacement.AtEnd => " · backs at the end",
                     _ => " · fronts only",
-                };
+                }
+                + (options.IncludeBacks && options.BackLayout == PdfBackLayout.Linear ? " · linear backs" : "");
         }
         catch (OperationCanceledException)
         {
@@ -167,7 +170,10 @@ public sealed partial class ExportPdfDialog : ContentDialog
                 : SilhouetteRegistrationMarks.Three,
             backs,
             (silhouette ? SilhouetteUpsideDownBox : NormalUpsideDownBox).IsChecked == true,
-            (silhouette ? SilhouetteReverseBackOrderBox : NormalReverseBackOrderBox).IsChecked == true);
+            (silhouette ? SilhouetteReverseBackOrderBox : NormalReverseBackOrderBox).IsChecked == true,
+            (silhouette ? SilhouetteBackLayoutBox : NormalBackLayoutBox).SelectedIndex == 1
+                ? PdfBackLayout.Linear
+                : PdfBackLayout.Mirrored);
     }
 
     private MpcOrder BuildPreviewOrder(int cardsPerSheet) => new()

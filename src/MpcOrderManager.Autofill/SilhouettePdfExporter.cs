@@ -30,6 +30,9 @@ public enum PdfBackPlacement
     AtEnd,
 }
 
+/// <summary>How back cards are positioned relative to their fronts.</summary>
+public enum PdfBackLayout { Mirrored, Linear }
+
 /// <summary>Options shared by the generic PDF export command.</summary>
 public sealed record PrintPdfOptions(
     PdfExportType Type = PdfExportType.Normal,
@@ -37,7 +40,8 @@ public sealed record PrintPdfOptions(
     SilhouetteRegistrationMarks RegistrationMarks = SilhouetteRegistrationMarks.Three,
     PdfBackPlacement Backs = PdfBackPlacement.Alternated,
     bool BacksUpsideDown = false,
-    bool ReverseBackOrder = false)
+    bool ReverseBackOrder = false,
+    PdfBackLayout BackLayout = PdfBackLayout.Mirrored)
 {
     public bool IncludeBacks => Backs != PdfBackPlacement.None;
 
@@ -51,6 +55,8 @@ public sealed record PrintPdfOptions(
             throw new ArgumentOutOfRangeException(nameof(RegistrationMarks));
         if (!Enum.IsDefined(Backs))
             throw new ArgumentOutOfRangeException(nameof(Backs));
+        if (!Enum.IsDefined(BackLayout))
+            throw new ArgumentOutOfRangeException(nameof(BackLayout));
     }
 }
 
@@ -70,7 +76,8 @@ public sealed record SilhouettePdfOptions(
     SilhouetteRegistrationMarks RegistrationMarks = SilhouetteRegistrationMarks.Three,
     PdfBackPlacement Backs = PdfBackPlacement.Alternated,
     bool BacksUpsideDown = true,
-    bool ReverseBackOrder = false)
+    bool ReverseBackOrder = false,
+    PdfBackLayout BackLayout = PdfBackLayout.Mirrored)
 {
     public void Validate()
     {
@@ -80,6 +87,8 @@ public sealed record SilhouettePdfOptions(
             throw new ArgumentOutOfRangeException(nameof(RegistrationMarks));
         if (!Enum.IsDefined(Backs))
             throw new ArgumentOutOfRangeException(nameof(Backs));
+        if (!Enum.IsDefined(BackLayout))
+            throw new ArgumentOutOfRangeException(nameof(BackLayout));
     }
 }
 
@@ -203,7 +212,8 @@ public sealed class SilhouettePdfExporter
                 options.RegistrationMarks,
                 options.Backs,
                 options.BacksUpsideDown,
-                options.ReverseBackOrder),
+                options.ReverseBackOrder,
+                options.BackLayout),
             imageSource,
             progress,
             cancellationToken).ConfigureAwait(false);
@@ -369,10 +379,10 @@ public sealed class SilhouettePdfExporter
 
         void DrawFront(PreparedSlot[] sheet) =>
             DrawPage(document, sheet.Select(slot => slot.FrontPath).ToArray(), layout, registration,
-                options.Type, isBack: false, upsideDown: false, images, token);
+                options.Type, isBack: false, upsideDown: false, mirror: false, images, token);
         void DrawBack(PreparedSlot[] sheet) =>
             DrawPage(document, sheet.Select(slot => slot.BackPath!).ToArray(), layout, registration,
-                options.Type, isBack: true, options.BacksUpsideDown, images, token);
+                options.Type, isBack: true, options.BacksUpsideDown, options.BackLayout == PdfBackLayout.Mirrored, images, token);
 
         switch (options.Backs)
         {
@@ -414,6 +424,7 @@ public sealed class SilhouettePdfExporter
         PdfExportType exportType,
         bool isBack,
         bool upsideDown,
+        bool mirror,
         PdfImageCache images,
         CancellationToken token)
     {
@@ -427,15 +438,7 @@ public sealed class SilhouettePdfExporter
         for (var index = 0; index < paths.Count; index++)
         {
             token.ThrowIfCancellationRequested();
-            var column = index % layout.Columns;
-            var row = index / layout.Columns;
-            if (isBack)
-            {
-                if (exportType == PdfExportType.Silhouette)
-                    row = layout.Rows - row - 1;
-                else
-                    column = layout.Columns - column - 1;
-            }
+            var (column, row) = CardCell(index, layout, exportType, isBack && mirror);
 
             DrawCard(
                 graphics,
@@ -445,6 +448,22 @@ public sealed class SilhouettePdfExporter
                 layout,
                 rotate180: isBack && upsideDown);
         }
+    }
+
+    /// <summary>Grid cell for the card at <paramref name="index"/>; mirrored backs line up for long-edge duplex.</summary>
+    internal static (int Column, int Row) CardCell(int index, SilhouetteLayout layout, PdfExportType type, bool mirrorBack)
+    {
+        var column = index % layout.Columns;
+        var row = index / layout.Columns;
+        if (mirrorBack)
+        {
+            if (type == PdfExportType.Silhouette)
+                row = layout.Rows - row - 1;
+            else
+                column = layout.Columns - column - 1;
+        }
+
+        return (column, row);
     }
 
     private static void DrawCard(

@@ -76,6 +76,12 @@
                         <ComboBoxItem Content="Alternated" />
                         <ComboBoxItem Content="At the end" />
                     </ComboBox>
+                    <ComboBox x:Name="NormalBackLayoutBox" Header="Back layout" SelectedIndex="0"
+                              HorizontalAlignment="Stretch" SelectionChanged="OnSettingChanged"
+                              AutomationProperties.Name="Back layout in normal PDF">
+                        <ComboBoxItem Content="Mirrored (automatic duplex)" />
+                        <ComboBoxItem Content="Linear (same position as front)" />
+                    </ComboBox>
                     <CheckBox x:Name="NormalUpsideDownBox" Content="Back upside-down"
                               IsChecked="False" Click="OnSettingChanged"
                               AutomationProperties.Name="Back upside-down in normal PDF" />
@@ -109,6 +115,12 @@
                         <ComboBoxItem Content="No" />
                         <ComboBoxItem Content="Alternated" />
                         <ComboBoxItem Content="At the end" />
+                    </ComboBox>
+                    <ComboBox x:Name="SilhouetteBackLayoutBox" Header="Back layout" SelectedIndex="0"
+                              HorizontalAlignment="Stretch" SelectionChanged="OnSettingChanged"
+                              AutomationProperties.Name="Back layout in Silhouette PDF">
+                        <ComboBoxItem Content="Mirrored (automatic duplex)" />
+                        <ComboBoxItem Content="Linear (same position as front)" />
                     </ComboBox>
                     <CheckBox x:Name="SilhouetteUpsideDownBox" Content="Back upside-down"
                               IsChecked="True" Click="OnSettingChanged"
