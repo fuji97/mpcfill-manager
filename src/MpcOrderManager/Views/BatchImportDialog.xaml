@@ -116,19 +116,19 @@
                                  PlaceholderText="2,island,,," TextChanged="OnInputTextChanged" />
                     </Grid>
                 </PivotItem>
-                <PivotItem Header="Deck or Drive URL">
+                <PivotItem Header="Deck, card, or Drive URL">
                     <Grid RowSpacing="8">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
                         <TextBlock Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                   Text="Paste one public deck or Google Drive file link per line."
+                                   Text="Paste one public deck, card page, or Google Drive file link per line."
                                    TextWrapping="Wrap" />
                         <TextBox x:Name="UrlInputBox" Grid.Row="1" AcceptsReturn="True"
                                  TextWrapping="Wrap" Height="230"
                                  ScrollViewer.VerticalScrollBarVisibility="Auto"
-                                 PlaceholderText="https://www.moxfield.com/decks/…&#x0a;https://drive.google.com/file/d/…"
+                                 PlaceholderText="https://www.moxfield.com/decks/…&#x0a;https://scryfall.com/card/…&#x0a;https://drive.google.com/file/d/…"
                                  TextChanged="OnInputTextChanged" />
                     </Grid>
                 </PivotItem>

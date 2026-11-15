@@ -577,7 +577,7 @@
                     <FontIcon Glyph="&#xE8E5;" FontSize="18"
                               Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
                               VerticalAlignment="Center" />
-                    <TextBlock Text="Drop order XML files to load them" FontSize="14"
+                    <TextBlock x:Name="DropOverlayText" Text="Drop order XML files to load them" FontSize="14"
                                VerticalAlignment="Center" />
                 </StackPanel>
             </Border>

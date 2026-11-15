@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -214,30 +215,43 @@ public sealed partial class MainWindow : Window
             ResolveCardbackConflictAsync);
     }
 
+    private const string DroppedCardsGroup = "Dropped cards";
+    private const string GroupDragPrefix = "MpcOrderManagerGroup:";
+
     /// <summary>
-    /// Accepts the drag only when it carries at least one .xml file, so dropping anything
-    /// else shows the "no" cursor rather than silently doing nothing.
+    /// Accepts the drag only when it carries at least one .xml file or a supported card/deck/Drive link
+    /// (added to <see cref="DroppedCardsGroup"/>), so dropping anything else shows the "no" cursor.
     /// </summary>
     private async void OnDragOver(object sender, DragEventArgs e)
     {
-        if (!e.DataView.Contains(StandardDataFormats.StorageItems))
-        {
-            e.AcceptedOperation = DataPackageOperation.None;
-            return;
-        }
-
         // Inspecting the items is async, so the deferral keeps the event alive until we answer.
         var deferral = e.GetDeferral();
         try
         {
-            var hasXml = (await e.DataView.GetStorageItemsAsync()).OfType<StorageFile>().Any(IsXml);
-
-            e.AcceptedOperation = hasXml ? DataPackageOperation.Copy : DataPackageOperation.None;
-            if (hasXml)
+            if (e.DataView.Contains(StandardDataFormats.StorageItems))
             {
-                e.DragUIOverride.Caption = "Load order XML";
+                var hasXml = (await e.DataView.GetStorageItemsAsync()).OfType<StorageFile>().Any(IsXml);
+
+                e.AcceptedOperation = hasXml ? DataPackageOperation.Copy : DataPackageOperation.None;
+                if (hasXml)
+                {
+                    e.DragUIOverride.Caption = "Load order XML";
+                    e.DragUIOverride.IsGlyphVisible = true;
+                    DropOverlayText.Text = "Drop order XML files to load them";
+                    DropOverlay.Visibility = Visibility.Visible;
+                }
+            }
+            else if ((await GetDroppedLinksAsync(e.DataView)).Any(LinkImporter.IsSupported))
+            {
+                e.AcceptedOperation = DataPackageOperation.Copy;
+                e.DragUIOverride.Caption = "Add cards";
                 e.DragUIOverride.IsGlyphVisible = true;
+                DropOverlayText.Text = $"Drop card links to add them to \"{DroppedCardsGroup}\"";
                 DropOverlay.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                e.AcceptedOperation = DataPackageOperation.None;
             }
         }
         catch (Exception)
@@ -259,6 +273,27 @@ public sealed partial class MainWindow : Window
 
         if (!e.DataView.Contains(StandardDataFormats.StorageItems))
         {
+            var linkDeferral = e.GetDeferral();
+            List<string> links;
+            try
+            {
+                links = (await GetDroppedLinksAsync(e.DataView)).Where(LinkImporter.IsSupported).ToList();
+            }
+            catch (Exception ex)
+            {
+                await ShowMessageAsync("Could not read the dropped links", ex.Message);
+                return;
+            }
+            finally
+            {
+                linkDeferral.Complete();
+            }
+
+            if (links.Count > 0)
+            {
+                await AddDroppedLinksAsync(links, DroppedCardsGroup);
+            }
+
             return;
         }
 
@@ -1184,28 +1219,146 @@ public sealed partial class MainWindow : Window
         args.AllowedOperations = DataPackageOperation.Move;
     }
 
-    private void OnGroupDragOver(object sender, DragEventArgs args)
+    private async void OnGroupDragOver(object sender, DragEventArgs args)
     {
-        if (args.DataView.Contains(StandardDataFormats.Text))
+        var view = args.DataView;
+        var hasText = view.Contains(StandardDataFormats.Text);
+        if (!hasText && !view.Contains(StandardDataFormats.WebLink))
         {
-            args.AcceptedOperation = DataPackageOperation.Move;
-            args.DragUIOverride.Caption = "Drop to place before this category";
+            return;
+        }
+
+        // Handled keeps the root handler from overriding the answer given here.
+        args.Handled = true;
+        DropOverlay.Visibility = Visibility.Collapsed;
+        var deferral = args.GetDeferral();
+        try
+        {
+            if (hasText && (await view.GetTextAsync()).StartsWith(GroupDragPrefix, StringComparison.Ordinal))
+            {
+                args.AcceptedOperation = DataPackageOperation.Move;
+                args.DragUIOverride.Caption = "Drop to place before this category";
+            }
+            else if ((sender as FrameworkElement)?.DataContext is CardGroupViewModel group
+                && (await GetDroppedLinksAsync(view)).Any(LinkImporter.IsSupported))
+            {
+                args.AcceptedOperation = DataPackageOperation.Copy;
+                args.DragUIOverride.Caption = $"Add cards to \"{group.SourceFile}\"";
+            }
+            else
+            {
+                args.AcceptedOperation = DataPackageOperation.None;
+            }
+        }
+        catch (Exception)
+        {
+            args.AcceptedOperation = DataPackageOperation.None;
+        }
+        finally
+        {
+            deferral.Complete();
         }
     }
 
     private async void OnGroupDrop(object sender, DragEventArgs args)
     {
+        args.Handled = true;
+        DropOverlay.Visibility = Visibility.Collapsed;
         if ((sender as FrameworkElement)?.DataContext is not CardGroupViewModel target
-            || !args.DataView.Contains(StandardDataFormats.Text))
+            || !args.DataView.Contains(StandardDataFormats.Text) && !args.DataView.Contains(StandardDataFormats.WebLink))
         {
             return;
         }
 
-        var text = await args.DataView.GetTextAsync();
-        const string prefix = "MpcOrderManagerGroup:";
-        if (text.StartsWith(prefix, StringComparison.Ordinal))
+        var deferral = args.GetDeferral();
+        List<string> links;
+        try
         {
-            ViewModel.MoveGroup(text[prefix.Length..], target.SourceFile);
+            if (args.DataView.Contains(StandardDataFormats.Text))
+            {
+                var text = await args.DataView.GetTextAsync();
+                if (text.StartsWith(GroupDragPrefix, StringComparison.Ordinal))
+                {
+                    ViewModel.MoveGroup(text[GroupDragPrefix.Length..], target.SourceFile);
+                    return;
+                }
+            }
+
+            links = (await GetDroppedLinksAsync(args.DataView)).Where(LinkImporter.IsSupported).ToList();
+        }
+        catch (Exception ex)
+        {
+            await ShowMessageAsync("Could not read the dropped links", ex.Message);
+            return;
+        }
+        finally
+        {
+            deferral.Complete();
+        }
+
+        if (links.Count > 0)
+        {
+            await AddDroppedLinksAsync(links, target.SourceFile);
+        }
+    }
+
+    private static async Task<IReadOnlyList<string>> GetDroppedLinksAsync(DataPackageView view)
+    {
+        if (view.Contains(StandardDataFormats.WebLink))
+        {
+            return [(await view.GetWebLinkAsync()).AbsoluteUri];
+        }
+
+        if (view.Contains(StandardDataFormats.Text))
+        {
+            return (await view.GetTextAsync())
+                .Split([' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+                .Where(t => t.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                    || t.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+        }
+
+        return [];
+    }
+
+    private async Task AddDroppedLinksAsync(IReadOnlyList<string> links, string groupName)
+    {
+        if (ViewModel.IsBusy)
+        {
+            ViewModel.Status = "Wait for the current operation to finish before dropping cards.";
+            return;
+        }
+
+        ViewModel.IsBusy = true;
+        ViewModel.Status = $"Adding {links.Count} dropped link(s)…";
+        try
+        {
+            var result = await LinkImporter.ImportAsync(
+                ViewModel.Api, ViewModel.CurrentSearchFilters, links, groupName);
+            if (result.Slots.Count > 0)
+            {
+                ViewModel.ImportBatch(groupName, result.Slots);
+                if (result.UnresolvedCount > 0)
+                {
+                    ViewModel.Status += $" {result.UnresolvedCount} link(s) could not be used.";
+                }
+            }
+            else
+            {
+                await ShowMessageAsync(
+                    "No cards added",
+                    result.Warnings.Count > 0
+                        ? string.Join(" ", result.Warnings.Distinct())
+                        : "None of the dropped links matched a card.");
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidDataException)
+        {
+            await ShowMessageAsync("Could not add dropped cards", ex.Message);
+        }
+        finally
+        {
+            ViewModel.IsBusy = false;
         }
     }
 
