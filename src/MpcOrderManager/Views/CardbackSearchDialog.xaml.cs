@@ -34,7 +34,7 @@ public sealed partial class CardbackSearchDialog : ContentDialog
     private readonly ImageCache _cache;
     private readonly nint _hwnd;
 
-    private readonly PagedImagePickerController _pager;
+    private readonly ImagePickerController _picker;
 
     private readonly Notifier _state = new();
 
@@ -48,19 +48,12 @@ public sealed partial class CardbackSearchDialog : ContentDialog
 
         _state.IsLoading = true;
         _state.StatusText = "Loading card backs…";
-        _state.PageLabel = "Page 0 of 0";
         _state.EmptyResultsVisibility = Visibility.Collapsed;
-        _pager = new PagedImagePickerController(_cache, PageTiles, MinColumns * MinRows,
-            (label, previous, next) =>
-            {
-                _state.PageLabel = label;
-                _state.CanGoPrevious = previous;
-                _state.CanGoNext = next;
-            }, () =>
-            {
-                SelectedId = null;
-                IsPrimaryButtonEnabled = false;
-            });
+        _picker = new ImagePickerController(_cache, ResultTiles, () =>
+        {
+            SelectedId = null;
+            IsPrimaryButtonEnabled = false;
+        });
 
         Loaded += async (_, _) =>
         {
@@ -76,7 +69,7 @@ public sealed partial class CardbackSearchDialog : ContentDialog
 
         Unloaded += (_, _) =>
         {
-            _pager.Dispose();
+            _picker.Dispose();
             if (XamlRoot is not null)
             {
                 XamlRoot.Changed -= OnXamlRootChanged;
@@ -165,15 +158,13 @@ public sealed partial class CardbackSearchDialog : ContentDialog
     }
 
     // XamlRoot.Changed fires for the app window's actual resize, not for our own dialog-content
-    // layout changes — this is what makes page size track "if the popup is constrained by the
-    // system" without re-triggering itself off the page repopulating PageTiles.
+    // layout changes, so it can't re-trigger itself off the result list growing.
     private void OnXamlRootChanged(XamlRoot sender, XamlRootChangedEventArgs args) => SizeGridAreaToWindow();
 
     /// <summary>
-    /// Sizes GridArea (and derives _pageSize from it) from the available window size alone —
-    /// never from GridArea's own content, which would create a resize/reload feedback loop every
-    /// time a page turn repopulates PageTiles. Falls back to a minimum 3x2 grid when the window
-    /// is very small (e.g. a constrained/low-res display), rather than overflowing it.
+    /// Sizes GridArea from the available window size alone — never from GridArea's own content.
+    /// Falls back to a minimum 3x2 grid when the window is very small (e.g. a constrained/low-res
+    /// display), rather than overflowing it.
     /// </summary>
     private void SizeGridAreaToWindow()
     {
@@ -199,8 +190,6 @@ public sealed partial class CardbackSearchDialog : ContentDialog
 
         GridArea.Width = columns * CellWidth;
         GridArea.Height = rows * CellHeight;
-
-        _ = _pager.ResizeAsync(columns * rows);
     }
 
     /// <summary>The dialog's mutable display state, bound via x:Bind against this object's properties.</summary>
@@ -208,7 +197,7 @@ public sealed partial class CardbackSearchDialog : ContentDialog
 
     public string? SelectedId { get; private set; }
 
-    public ObservableCollection<PickerTile> PageTiles { get; } = [];
+    public ObservableCollection<PickerTile> ResultTiles { get; } = [];
 
     private async Task LoadCardbacksAsync()
     {
@@ -223,7 +212,7 @@ public sealed partial class CardbackSearchDialog : ContentDialog
                 _state.EmptyResultsVisibility = Visibility.Visible;
             }
 
-            await _pager.SetResultsAsync(ids).ConfigureAwait(true);
+            _picker.SetResults(ids);
         }
         catch (Exception)
         {
@@ -253,14 +242,9 @@ public sealed partial class CardbackSearchDialog : ContentDialog
         IsPrimaryButtonEnabled = SelectedId is not null;
     }
 
-    private async void OnPreviousPage(object sender, RoutedEventArgs e)
+    private void OnResultsContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
-        await _pager.PreviousAsync().ConfigureAwait(true);
-    }
-
-    private async void OnNextPage(object sender, RoutedEventArgs e)
-    {
-        await _pager.NextAsync().ConfigureAwait(true);
+        if (!args.InRecycleQueue && args.Item is PickerTile tile) _picker.EnsureLoaded(tile);
     }
 
     /// <summary>
@@ -273,18 +257,12 @@ public sealed partial class CardbackSearchDialog : ContentDialog
     {
         private bool _isLoading;
         private string _statusText = string.Empty;
-        private bool _canGoPrevious;
-        private bool _canGoNext;
-        private string _pageLabel = string.Empty;
         private Visibility _emptyResultsVisibility;
         private bool _isInLocalFileMode;
         private bool _isCropping;
 
         public bool IsLoading { get => _isLoading; set => SetProperty(ref _isLoading, value); }
         public string StatusText { get => _statusText; set => SetProperty(ref _statusText, value); }
-        public bool CanGoPrevious { get => _canGoPrevious; set => SetProperty(ref _canGoPrevious, value); }
-        public bool CanGoNext { get => _canGoNext; set => SetProperty(ref _canGoNext, value); }
-        public string PageLabel { get => _pageLabel; set => SetProperty(ref _pageLabel, value); }
 
         /// <summary>
         /// True while ImageCropControl is standing in for the catalogue grid, between "Use a
