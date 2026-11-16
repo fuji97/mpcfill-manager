@@ -12,8 +12,12 @@ _Avoid_: duplex mode, flip mode
 A URL identifying a single card on a card-database or deck-building site (Scryfall, EDHREC, Moxfield, Archidekt), as opposed to a deck URL or a Drive file link.
 _Avoid_: card URL, card page
 
+**Color correction mode**:
+Which system corrects print colors for a printer: Printer default (the driver's automatic correction), Printer driver (the driver's color controls, set from the app) or In app (the app corrects the card images and the driver makes no adjustment). Only one is active at a time.
+_Avoid_: color profile, color management
+
 **Color preset**:
-A named, per-printer snapshot of the printer driver's settings, used to recall a color correction.
+A named, per-printer snapshot of the color correction mode, its in-app values, and the printer driver's settings.
 _Avoid_: color profile (that is an ICC file)
 
 **Print flow**:
