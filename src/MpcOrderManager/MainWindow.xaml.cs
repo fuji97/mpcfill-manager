@@ -51,12 +51,18 @@ public sealed partial class MainWindow : Window
         try
         {
             await ViewModel.LoadProjectAsync(path);
-            _projectFilePath = path;
+            SetProjectFilePath(path);
         }
         catch (Exception ex)
         {
             await ShowMessageAsync("Open project failed", ex.Message);
         }
+    }
+
+    private void SetProjectFilePath(string? path)
+    {
+        _projectFilePath = path;
+        ProjectNameText.Text = path is null ? string.Empty : System.IO.Path.GetFileName(path);
     }
 
     private nint Hwnd => WinRT.Interop.WindowNative.GetWindowHandle(this);
@@ -395,7 +401,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async void OnAutofill(SplitButton sender, SplitButtonClickEventArgs e)
+    private async void OnAutofill(object sender, RoutedEventArgs e)
     {
         if (!ViewModel.HasCards || ViewModel.IsBusy) return;
         var order = ViewModel.BuildCurrentOrder();
@@ -645,7 +651,7 @@ public sealed partial class MainWindow : Window
         return await warning.ShowAsync() == ContentDialogResult.Primary;
     }
 
-    private async void OnSaveProject(SplitButton sender, SplitButtonClickEventArgs e) => await SaveProjectFromCommandAsync();
+    private async void OnSaveProject(object sender, RoutedEventArgs e) => await SaveProjectFromCommandAsync();
 
     private async Task SaveProjectFromCommandAsync()
     {
@@ -695,7 +701,7 @@ public sealed partial class MainWindow : Window
         try
         {
             await ViewModel.SaveProjectAsync(path);
-            _projectFilePath = path;
+            SetProjectFilePath(path);
         }
         catch (Exception ex)
         {
@@ -743,7 +749,7 @@ public sealed partial class MainWindow : Window
         try
         {
             await ViewModel.LoadProjectAsync(file.Path);
-            _projectFilePath = file.Path;
+            SetProjectFilePath(file.Path);
         }
         catch (Exception ex)
         {
@@ -1291,7 +1297,7 @@ public sealed partial class MainWindow : Window
             ViewModel.RemoveCards(ViewModel.Cards.ToList());
             ViewModel.LoadedFiles.Clear();
             ViewModel.LoadedFilePaths.Clear();
-            _projectFilePath = null;
+            SetProjectFilePath(null);
         }
     }
 

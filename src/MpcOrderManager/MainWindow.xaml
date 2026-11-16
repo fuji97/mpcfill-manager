@@ -60,12 +60,13 @@
               BorderThickness="0,0,0,1"
               BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="160" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <Grid Grid.Column="0" Padding="16,0,12,0"
+            <Grid Grid.Column="0" Padding="16,0,8,0"
                   Background="Transparent">
                 <TextBlock Text="MPC Order Manager"
                            VerticalAlignment="Center"
@@ -74,148 +75,89 @@
                            TextTrimming="CharacterEllipsis" />
             </Grid>
 
-            <CommandBar Grid.Column="1" DefaultLabelPosition="Right" IsOpen="False"
-                        HorizontalAlignment="Left" Background="Transparent">
-                <AppBarButton Icon="Add" Label="New" Click="OnNewProject"
-                              IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
-                              ToolTipService.ToolTip="Start a new empty project (Ctrl+N)" />
-                <AppBarButton Icon="Folder" Label="Open" Click="OnOpenProject"
-                              IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
-                              ToolTipService.ToolTip="Open a .mpcproj project file, replacing the cards currently loaded (Ctrl+O)" />
-                <AppBarElementContainer>
-                    <SplitButton Click="OnSaveProject"
-                                 IsEnabled="{x:Bind ViewModel.CanSaveProject, Mode=OneWay}"
-                                 HorizontalContentAlignment="Center"
-                                 VerticalContentAlignment="Center"
-                                 Padding="14,0,4,0"
-                                 AutomationProperties.Name="Save project"
-                                 ToolTipService.ToolTip="Save this self-contained .mpcproj project, including copies of any custom images (Ctrl+S; Ctrl+Shift+S for Save as)">
-                        <SplitButton.Content>
-                            <StackPanel Orientation="Horizontal" Spacing="8"
-                                        HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <SymbolIcon Symbol="SaveLocal" VerticalAlignment="Center" />
-                                <TextBlock Text="Save" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </SplitButton.Content>
-                        <SplitButton.Flyout>
-                            <MenuFlyout>
-                                <MenuFlyout.MenuFlyoutPresenterStyle>
-                                    <Style TargetType="MenuFlyoutPresenter">
-                                        <Setter Property="MinWidth" Value="230" />
-                                    </Style>
-                                </MenuFlyout.MenuFlyoutPresenterStyle>
-                                <MenuFlyoutItem Text="Save as" Click="OnSaveProjectAs"
-                                                KeyboardAcceleratorTextOverride="Ctrl+Shift+S">
-                                    <MenuFlyoutItem.Icon>
-                                        <SymbolIcon Symbol="SaveLocal" />
-                                    </MenuFlyoutItem.Icon>
-                                </MenuFlyoutItem>
-                            </MenuFlyout>
-                        </SplitButton.Flyout>
-                    </SplitButton>
-                </AppBarElementContainer>
-                <AppBarSeparator />
-                <AppBarButton Icon="OpenFile" Label="Open XML" Click="OnOpenFiles"
-                              IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
-                              ToolTipService.ToolTip="Open and merge order XML files (Ctrl+Shift+O)" />
-                <AppBarButton Icon="NewFolder" Label="New group" Click="OnCreateGroup"
-                              IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
-                              ToolTipService.ToolTip="Create an empty card group, the same as loading an XML file (Ctrl+G)" />
-                <AppBarButton Icon="ImportAll" Label="Batch import" Click="OnBatchImport"
-                              IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
-                              ToolTipService.ToolTip="Import many cards at once from pasted text, CSV, or Drive links (Ctrl+Shift+I)" />
-                <AppBarElementContainer>
-                    <SplitButton Click="OnAutofill"
-                                 IsEnabled="{x:Bind ViewModel.CanExport, Mode=OneWay}"
-                                 HorizontalContentAlignment="Center"
-                                 VerticalContentAlignment="Center"
-                                 Padding="14,0,4,0"
-                                 AutomationProperties.Name="Autofill"
-                                 ToolTipService.ToolTip="Open a printing-site project and populate it in an external browser">
-                        <SplitButton.Content>
-                            <StackPanel Orientation="Horizontal" Spacing="8"
-                                        HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <SymbolIcon Symbol="Play" VerticalAlignment="Center" />
-                                <TextBlock Text="Autofill" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </SplitButton.Content>
-                        <SplitButton.Flyout>
-                            <MenuFlyout>
-                                <MenuFlyout.MenuFlyoutPresenterStyle>
-                                    <Style TargetType="MenuFlyoutPresenter">
-                                        <Setter Property="MinWidth" Value="230" />
-                                    </Style>
-                                </MenuFlyout.MenuFlyoutPresenterStyle>
-                                <MenuFlyoutItem Text="Export XML" Click="OnExport">
-                                    <MenuFlyoutItem.Icon>
-                                        <SymbolIcon Symbol="Save" />
-                                    </MenuFlyoutItem.Icon>
-                                </MenuFlyoutItem>
-                                <MenuFlyoutItem Text="Export package" Click="OnExportPackage">
-                                    <MenuFlyoutItem.Icon>
-                                        <SymbolIcon Symbol="Folder" />
-                                    </MenuFlyoutItem.Icon>
-                                </MenuFlyoutItem>
-                                <MenuFlyoutItem Text="Export PDF" Click="OnExportPdf">
-                                    <MenuFlyoutItem.Icon>
-                                        <SymbolIcon Symbol="Print" />
-                                    </MenuFlyoutItem.Icon>
-                                </MenuFlyoutItem>
-                            </MenuFlyout>
-                        </SplitButton.Flyout>
-                    </SplitButton>
-                </AppBarElementContainer>
-                <AppBarSeparator />
-                <AppBarButton Icon="Pictures" Label="Default card back" Click="OnDefaultCardback"
-                              IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
-                              ToolTipService.ToolTip="View the default card back and choose a replacement" />
-                <AppBarButton Icon="Setting" Label="Project settings" Click="OnProjectSettings"
-                              ToolTipService.ToolTip="Choose the card stock and foil finish for this project" />
-            </CommandBar>
+            <!-- Shortcuts are display-only here: the root-grid accelerators handle the keys. -->
+            <MenuBar Grid.Column="1" VerticalAlignment="Center">
+                <MenuBarItem Title="File">
+                    <MenuFlyoutItem Text="New project" Click="OnNewProject"
+                                    IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
+                                    KeyboardAcceleratorTextOverride="Ctrl+N"
+                                    ToolTipService.ToolTip="Start a new empty project">
+                        <MenuFlyoutItem.Icon><SymbolIcon Symbol="Add" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="Open project…" Click="OnOpenProject"
+                                    IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
+                                    KeyboardAcceleratorTextOverride="Ctrl+O"
+                                    ToolTipService.ToolTip="Open a .mpcproj project file, replacing the cards currently loaded">
+                        <MenuFlyoutItem.Icon><SymbolIcon Symbol="Folder" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="Save project" Click="OnSaveProject"
+                                    IsEnabled="{x:Bind ViewModel.CanSaveProject, Mode=OneWay}"
+                                    KeyboardAcceleratorTextOverride="Ctrl+S"
+                                    ToolTipService.ToolTip="Save this self-contained .mpcproj project, including copies of any custom images">
+                        <MenuFlyoutItem.Icon><SymbolIcon Symbol="SaveLocal" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="Save project as…" Click="OnSaveProjectAs"
+                                    IsEnabled="{x:Bind ViewModel.CanSaveProject, Mode=OneWay}"
+                                    KeyboardAcceleratorTextOverride="Ctrl+Shift+S">
+                        <MenuFlyoutItem.Icon><SymbolIcon Symbol="SaveLocal" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutSeparator />
+                    <MenuFlyoutItem Text="Open order XML…" Click="OnOpenFiles"
+                                    IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
+                                    KeyboardAcceleratorTextOverride="Ctrl+Shift+O"
+                                    ToolTipService.ToolTip="Open and merge order XML files">
+                        <MenuFlyoutItem.Icon><SymbolIcon Symbol="OpenFile" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="New group" Click="OnCreateGroup"
+                                    IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
+                                    KeyboardAcceleratorTextOverride="Ctrl+G"
+                                    ToolTipService.ToolTip="Create an empty card group, the same as loading an XML file">
+                        <MenuFlyoutItem.Icon><SymbolIcon Symbol="NewFolder" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="Batch import…" Click="OnBatchImport"
+                                    IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
+                                    KeyboardAcceleratorTextOverride="Ctrl+Shift+I"
+                                    ToolTipService.ToolTip="Import many cards at once from pasted text, CSV, or Drive links">
+                        <MenuFlyoutItem.Icon><SymbolIcon Symbol="ImportAll" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutSeparator />
+                    <MenuFlyoutItem Text="Default card back…" Click="OnDefaultCardback"
+                                    IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
+                                    ToolTipService.ToolTip="View the default card back and choose a replacement">
+                        <MenuFlyoutItem.Icon><SymbolIcon Symbol="Pictures" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="Project settings…" Click="OnProjectSettings"
+                                    ToolTipService.ToolTip="Choose the card stock and foil finish for this project">
+                        <MenuFlyoutItem.Icon><SymbolIcon Symbol="Setting" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                </MenuBarItem>
 
-            <!-- A compact help affordance keeps the full shortcut list discoverable without
-                 adding another command-bar label or an overflow menu. -->
-            <Button Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center"
-                    Width="40" Height="40" Padding="0" Margin="0,0,8,0"
-                    AutomationProperties.Name="Keyboard shortcuts"
-                    ToolTipService.ToolTip="Keyboard shortcuts">
-                <Button.Content>
-                    <FontIcon Glyph="&#xE765;" />
-                </Button.Content>
-                <Button.Flyout>
-                    <Flyout Placement="Bottom">
-                        <StackPanel Width="330" Spacing="12" Padding="16">
-                            <TextBlock Text="Keyboard shortcuts" FontSize="16" FontWeight="SemiBold" />
-                            <Grid ColumnSpacing="20" RowSpacing="6">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                </Grid.RowDefinitions>
-                                <TextBlock Text="New project" /><TextBlock Grid.Column="1" Text="Ctrl+N" FontFamily="Consolas" FontSize="12" Opacity="0.6" />
-                                <TextBlock Grid.Row="1" Text="Open project" /><TextBlock Grid.Row="1" Grid.Column="1" Text="Ctrl+O" FontFamily="Consolas" FontSize="12" Opacity="0.6" />
-                                <TextBlock Grid.Row="2" Text="Save project" /><TextBlock Grid.Row="2" Grid.Column="1" Text="Ctrl+S" FontFamily="Consolas" FontSize="12" Opacity="0.6" />
-                                <TextBlock Grid.Row="3" Text="Save project as" /><TextBlock Grid.Row="3" Grid.Column="1" Text="Ctrl+Shift+S" FontFamily="Consolas" FontSize="12" Opacity="0.6" />
-                                <TextBlock Grid.Row="4" Text="Open XML files" /><TextBlock Grid.Row="4" Grid.Column="1" Text="Ctrl+Shift+O" FontFamily="Consolas" FontSize="12" Opacity="0.6" />
-                                <TextBlock Grid.Row="5" Text="Batch import" /><TextBlock Grid.Row="5" Grid.Column="1" Text="Ctrl+Shift+I" FontFamily="Consolas" FontSize="12" Opacity="0.6" />
-                                <TextBlock Grid.Row="6" Text="New group" /><TextBlock Grid.Row="6" Grid.Column="1" Text="Ctrl+G" FontFamily="Consolas" FontSize="12" Opacity="0.6" />
-                                <TextBlock Grid.Row="7" Text="Focus card search" /><TextBlock Grid.Row="7" Grid.Column="1" Text="Ctrl+F" FontFamily="Consolas" FontSize="12" Opacity="0.6" />
-                                <TextBlock Grid.Row="8" Text="Remove selected cards" /><TextBlock Grid.Row="8" Grid.Column="1" Text="Delete" FontFamily="Consolas" FontSize="12" Opacity="0.6" />
-                            </Grid>
-                            <TextBlock Text="Card selection: Ctrl-click adds or removes a card; Shift-click selects a range."
-                                       TextWrapping="Wrap" Opacity="0.7" />
-                        </StackPanel>
-                    </Flyout>
-                </Button.Flyout>
-            </Button>
+                <MenuBarItem Title="Export">
+                    <MenuFlyoutItem Text="Autofill…" Click="OnAutofill"
+                                    IsEnabled="{x:Bind ViewModel.CanExport, Mode=OneWay}"
+                                    ToolTipService.ToolTip="Open a printing-site project and populate it in an external browser">
+                        <MenuFlyoutItem.Icon><SymbolIcon Symbol="Play" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="Export XML…" Click="OnExport"
+                                    IsEnabled="{x:Bind ViewModel.CanExport, Mode=OneWay}">
+                        <MenuFlyoutItem.Icon><SymbolIcon Symbol="Save" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="Export package…" Click="OnExportPackage"
+                                    IsEnabled="{x:Bind ViewModel.CanExport, Mode=OneWay}">
+                        <MenuFlyoutItem.Icon><SymbolIcon Symbol="Folder" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="Export PDF…" Click="OnExportPdf"
+                                    IsEnabled="{x:Bind ViewModel.CanExport, Mode=OneWay}">
+                        <MenuFlyoutItem.Icon><SymbolIcon Symbol="Print" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                </MenuBarItem>
+            </MenuBar>
 
-            <Border x:Name="CaptionButtonSpacer" Grid.Column="2" />
+            <TextBlock x:Name="ProjectNameText" Grid.Column="2"
+                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                       Opacity="0.7" Margin="12,0" TextTrimming="CharacterEllipsis" />
+
+            <Border x:Name="CaptionButtonSpacer" Grid.Column="3" />
         </Grid>
 
         <!-- Order details: quantity and bracket are derived, never typed in. -->

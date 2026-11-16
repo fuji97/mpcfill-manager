@@ -68,8 +68,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             unchecked { _validationVersion++; }
             HasCards = Cards.Count > 0;
             IsDirty = true;
-            OnPropertyChanged(nameof(Quantity));
             OnPropertyChanged(nameof(Bracket));
+            OnPropertyChanged(nameof(Quantity));
             OnPropertyChanged(nameof(SummaryText));
             OnPropertyChanged(nameof(IsOversize));
             OnPropertyChanged(nameof(OversizeVisibility));
