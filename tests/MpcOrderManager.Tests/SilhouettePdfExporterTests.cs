@@ -1,5 +1,6 @@
 using MpcOrderManager.Autofill;
 using MpcOrderManager.Models;
+using MpcOrderManager.Services;
 using PdfSharp.Pdf.IO;
 using Xunit;
 
@@ -33,6 +34,42 @@ public sealed class SilhouettePdfExporterTests : IDisposable
         Assert.Equal(8, layout.BleedPx);
         Assert.Equal(registrationLengthMm, layout.RegistrationLengthMm);
         Assert.Equal(template, layout.CuttingTemplate);
+    }
+
+    [Theory]
+    [InlineData(PdfExportType.Normal, true, 2, 0)]
+    [InlineData(PdfExportType.Normal, false, 0, 0)]
+    [InlineData(PdfExportType.Silhouette, true, 0, 1)]
+    [InlineData(PdfExportType.Silhouette, false, 0, 0)]
+    public void CardCellMirrorsOnlyMirroredBacks(PdfExportType type, bool mirror, int column, int row)
+    {
+        var layout = PdfExporter.GetLayout(new PrintPdfOptions(type));
+
+        Assert.Equal((column, row), SilhouettePdfExporter.CardCell(0, layout, type, mirror));
+    }
+
+    [Fact]
+    public void UndefinedBackLayoutIsRejected() =>
+        Assert.Throws<ArgumentOutOfRangeException>(() => new PrintPdfOptions(BackLayout: (PdfBackLayout)99).Validate());
+
+    [Fact]
+    public void WithFlow_SetsBackSettingsPerFlow()
+    {
+        var manual = new PrintPdfOptions(PdfExportType.Normal).WithFlow(PrintFlow.ManualTwoSided);
+        Assert.Equal(
+            (PdfBackPlacement.AtEnd, PdfBackLayout.Mirrored, false, true),
+            (manual.Backs, manual.BackLayout, manual.BacksUpsideDown, manual.ReverseBackOrder));
+
+        var automatic = new PrintPdfOptions(PdfExportType.Silhouette).WithFlow(PrintFlow.AutomaticTwoSided);
+        Assert.Equal(
+            (PdfBackPlacement.Alternated, PdfBackLayout.Mirrored, true, false),
+            (automatic.Backs, automatic.BackLayout, automatic.BacksUpsideDown, automatic.ReverseBackOrder));
+
+        var fronts = new PrintPdfOptions(PdfExportType.Silhouette, SilhouettePaperSize.Letter,
+            SilhouetteRegistrationMarks.Four).WithFlow(PrintFlow.FrontsOnly);
+        Assert.Equal(
+            (PdfBackPlacement.None, SilhouettePaperSize.Letter, SilhouetteRegistrationMarks.Four),
+            (fronts.Backs, fronts.PaperSize, fronts.RegistrationMarks));
     }
 
     [Theory]
@@ -119,6 +156,23 @@ public sealed class SilhouettePdfExporterTests : IDisposable
             Assert.Equal(210 / 25.4 * 72, page.Width.Point, precision: 3);
             Assert.Equal(297 / 25.4 * 72, page.Height.Point, precision: 3);
         });
+    }
+
+    [Fact]
+    public async Task ColorCorrectedExportStillProducesTheSameSheets()
+    {
+        var front = CreateImage("color-front.png", new Rgba(80, 120, 200));
+        var order = CreateOrder(3);
+        var source = new DictionaryImageSource(new Dictionary<string, string> { ["front"] = front });
+        var options = new PrintPdfOptions(PdfExportType.Normal, Backs: PdfBackPlacement.None);
+
+        var plain = await new PdfExporter().ExportAsync(order, Path.Combine(_root, "plain.pdf"), options, source);
+        var corrected = await new PdfExporter().ExportAsync(
+            order, Path.Combine(_root, "corrected.pdf"), options with { Color = new ColorAdjustment(Brightness: 100) }, source);
+
+        Assert.Equal(plain.Pages, corrected.Pages);
+        using var pdf = PdfReader.Open(Path.Combine(_root, "corrected.pdf"), PdfDocumentOpenMode.Import);
+        Assert.Equal(corrected.Pages, pdf.PageCount);
     }
 
     [Fact]

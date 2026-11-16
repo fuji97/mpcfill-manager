@@ -40,7 +40,7 @@ public sealed partial class ImageSearchDialog : ContentDialog
     private readonly ImageCache _cache;
     private readonly nint _hwnd;
 
-    private readonly PagedImagePickerController _pager;
+    private readonly ImagePickerController _picker;
     private readonly SearchFiltersEditor FilterEditor;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _searchDebounceTimer;
     private CancellationTokenSource? _searchCancellation;
@@ -63,7 +63,6 @@ public sealed partial class ImageSearchDialog : ContentDialog
         _localSearchFilters = viewModel.CurrentSearchFilters;
 
         _state.StatusText = "Search for a card to see alternate art.";
-        _state.PageLabel = "Page 0 of 0";
         _state.EmptyResultsVisibility = Visibility.Visible;
         _state.SourcesSummary = "All sources";
         _state.IncludeTagsSummary = "Include tags";
@@ -71,17 +70,11 @@ public sealed partial class ImageSearchDialog : ContentDialog
         _searchDebounceTimer = DispatcherQueue.CreateTimer();
         _searchDebounceTimer.Interval = TimeSpan.FromMilliseconds(250);
         _searchDebounceTimer.Tick += OnSearchDebounceTimerTick;
-        _pager = new PagedImagePickerController(_cache, PageTiles, MinColumns * MinRows,
-            (label, previous, next) =>
-            {
-                _state.PageLabel = label;
-                _state.CanGoPrevious = previous;
-                _state.CanGoNext = next;
-            }, () =>
-            {
-                SelectedId = null;
-                IsPrimaryButtonEnabled = false;
-            });
+        _picker = new ImagePickerController(_cache, ResultTiles, () =>
+        {
+            SelectedId = null;
+            IsPrimaryButtonEnabled = false;
+        });
 
         QueryBox.Text = seedQuery ?? string.Empty;
         PendingCustomImagePath = initialLocalFilePath;
@@ -119,7 +112,7 @@ public sealed partial class ImageSearchDialog : ContentDialog
             _searchDebounceTimer.Tick -= OnSearchDebounceTimerTick;
             _searchCancellation?.Cancel();
             _searchCancellation?.Dispose();
-            _pager.Dispose();
+            _picker.Dispose();
             if (XamlRoot is not null)
             {
                 XamlRoot.Changed -= OnXamlRootChanged;
@@ -210,16 +203,13 @@ public sealed partial class ImageSearchDialog : ContentDialog
     }
 
     // XamlRoot.Changed fires for the app window's actual resize, not for our own dialog-content
-    // layout changes — this is what makes page size track "if the popup is constrained by the
-    // system" without re-triggering itself off the page repopulating PageTiles.
+    // layout changes, so it can't re-trigger itself off the result list growing.
     private void OnXamlRootChanged(XamlRoot sender, XamlRootChangedEventArgs args) => SizeGridAreaToWindow();
 
     /// <summary>
-    /// Sizes GridArea (and derives _pageSize from it) from the available window size alone —
-    /// never from GridArea's own content, which would create a resize/reload feedback loop every
-    /// time a page turn repopulates PageTiles. The query controls, fixed filter command, and
-    /// pagination are reserved first, so neither Next nor the dialog actions can be pushed out
-    /// of the picker on a short display.
+    /// Sizes GridArea from the available window size alone — never from GridArea's own content.
+    /// The query controls and fixed filter command are reserved first, so the dialog actions
+    /// can't be pushed out of the picker on a short display.
     /// </summary>
     private void SizeGridAreaToWindow()
     {
@@ -240,9 +230,8 @@ public sealed partial class ImageSearchDialog : ContentDialog
         var gridWidth = dialogWidth - 64;
         // The final 112px allows for ContentDialog's title, action buttons, and template chrome.
         // The filter editor is a Flyout in SearchHeader, so its open state must never be included
-        // here: doing so would recalculate the page size and resize the result grid beneath it.
+        // here: doing so would resize the result grid beneath it.
         var reservedHeight = Math.Max(40, SearchHeader.ActualHeight)
-            + Math.Max(32, PaginationPanel.ActualHeight)
             + 112;
         var gridHeight = Math.Max(CellHeight, dialogHeight - reservedHeight);
 
@@ -251,8 +240,6 @@ public sealed partial class ImageSearchDialog : ContentDialog
 
         GridArea.Width = columns * CellWidth;
         GridArea.Height = rows * CellHeight;
-
-        _ = _pager.ResizeAsync(columns * rows);
     }
 
     /// <summary>The dialog's mutable display state, bound via x:Bind against this object's properties.</summary>
@@ -263,7 +250,7 @@ public sealed partial class ImageSearchDialog : ContentDialog
     /// <summary>The search text that produced the currently selectable results.</summary>
     public string? LastSearchQuery { get; private set; }
 
-    public ObservableCollection<PickerTile> PageTiles { get; } = [];
+    public ObservableCollection<PickerTile> ResultTiles { get; } = [];
 
     private void OnQueryBoxKeyDown(object sender, KeyRoutedEventArgs e)
     {
@@ -310,7 +297,7 @@ public sealed partial class ImageSearchDialog : ContentDialog
         {
             _state.StatusText = "Search for a card to see alternate art.";
             _state.EmptyResultsVisibility = Visibility.Visible;
-            await _pager.ClearAsync().ConfigureAwait(true);
+            _picker.Clear();
             if (searchGeneration == _searchGeneration)
             {
                 _state.IsSearching = false;
@@ -341,7 +328,7 @@ public sealed partial class ImageSearchDialog : ContentDialog
                 _state.EmptyResultsVisibility = Visibility.Visible;
             }
 
-            await _pager.SetResultsAsync(ids).ConfigureAwait(true);
+            _picker.SetResults(ids);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
@@ -358,7 +345,7 @@ public sealed partial class ImageSearchDialog : ContentDialog
                 ? "mpcfill.com is limiting searches right now. Wait a few seconds, then press Enter to search again."
                 : "Search failed. Check your connection, then press Enter to try again.";
             _state.EmptyResultsVisibility = Visibility.Visible;
-            await _pager.ClearAsync().ConfigureAwait(true);
+            _picker.Clear();
         }
         finally
         {
@@ -386,14 +373,9 @@ public sealed partial class ImageSearchDialog : ContentDialog
         IsPrimaryButtonEnabled = _state.IsInLocalFileMode || SelectedId is not null;
     }
 
-    private async void OnPreviousPage(object sender, RoutedEventArgs e)
+    private void OnResultsContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
-        await _pager.PreviousAsync().ConfigureAwait(true);
-    }
-
-    private async void OnNextPage(object sender, RoutedEventArgs e)
-    {
-        await _pager.NextAsync().ConfigureAwait(true);
+        if (!args.InRecycleQueue && args.Item is PickerTile tile) _picker.EnsureLoaded(tile);
     }
 
     /// <summary>
@@ -406,9 +388,6 @@ public sealed partial class ImageSearchDialog : ContentDialog
     {
         private bool _isSearching;
         private string _statusText = string.Empty;
-        private bool _canGoPrevious;
-        private bool _canGoNext;
-        private string _pageLabel = string.Empty;
         private Visibility _emptyResultsVisibility;
         private string _sourcesSummary = "All sources";
         private string _dpiRangeLabel = "DPI range (0–1500)";
@@ -446,9 +425,6 @@ public sealed partial class ImageSearchDialog : ContentDialog
 
         public Visibility SearchAreaVisibility => IsCropping ? Visibility.Collapsed : Visibility.Visible;
         public Visibility CropAreaVisibility => IsCropping ? Visibility.Visible : Visibility.Collapsed;
-        public bool CanGoPrevious { get => _canGoPrevious; set => SetProperty(ref _canGoPrevious, value); }
-        public bool CanGoNext { get => _canGoNext; set => SetProperty(ref _canGoNext, value); }
-        public string PageLabel { get => _pageLabel; set => SetProperty(ref _pageLabel, value); }
         public string SourcesSummary { get => _sourcesSummary; set => SetProperty(ref _sourcesSummary, value); }
         public string DpiRangeLabel { get => _dpiRangeLabel; set => SetProperty(ref _dpiRangeLabel, value); }
 

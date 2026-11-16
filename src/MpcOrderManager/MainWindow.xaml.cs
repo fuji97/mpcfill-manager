@@ -1,3 +1,5 @@
+using System.Text.Json;
+using MpcOrderManager.Printing;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -5,6 +7,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using MpcOrderManager.Models;
 using MpcOrderManager.Services;
 using MpcOrderManager.Autofill;
 using MpcOrderManager.ViewModels;
@@ -48,12 +51,18 @@ public sealed partial class MainWindow : Window
         try
         {
             await ViewModel.LoadProjectAsync(path);
-            _projectFilePath = path;
+            SetProjectFilePath(path);
         }
         catch (Exception ex)
         {
             await ShowMessageAsync("Open project failed", ex.Message);
         }
+    }
+
+    private void SetProjectFilePath(string? path)
+    {
+        _projectFilePath = path;
+        ProjectNameText.Text = path is null ? string.Empty : System.IO.Path.GetFileName(path);
     }
 
     private nint Hwnd => WinRT.Interop.WindowNative.GetWindowHandle(this);
@@ -214,30 +223,43 @@ public sealed partial class MainWindow : Window
             ResolveCardbackConflictAsync);
     }
 
+    private const string DroppedCardsGroup = "Dropped cards";
+    private const string GroupDragPrefix = "MpcOrderManagerGroup:";
+
     /// <summary>
-    /// Accepts the drag only when it carries at least one .xml file, so dropping anything
-    /// else shows the "no" cursor rather than silently doing nothing.
+    /// Accepts the drag only when it carries at least one .xml file or a supported card/deck/Drive link
+    /// (added to <see cref="DroppedCardsGroup"/>), so dropping anything else shows the "no" cursor.
     /// </summary>
     private async void OnDragOver(object sender, DragEventArgs e)
     {
-        if (!e.DataView.Contains(StandardDataFormats.StorageItems))
-        {
-            e.AcceptedOperation = DataPackageOperation.None;
-            return;
-        }
-
         // Inspecting the items is async, so the deferral keeps the event alive until we answer.
         var deferral = e.GetDeferral();
         try
         {
-            var hasXml = (await e.DataView.GetStorageItemsAsync()).OfType<StorageFile>().Any(IsXml);
-
-            e.AcceptedOperation = hasXml ? DataPackageOperation.Copy : DataPackageOperation.None;
-            if (hasXml)
+            if (e.DataView.Contains(StandardDataFormats.StorageItems))
             {
-                e.DragUIOverride.Caption = "Load order XML";
+                var hasXml = (await e.DataView.GetStorageItemsAsync()).OfType<StorageFile>().Any(IsXml);
+
+                e.AcceptedOperation = hasXml ? DataPackageOperation.Copy : DataPackageOperation.None;
+                if (hasXml)
+                {
+                    e.DragUIOverride.Caption = "Load order XML";
+                    e.DragUIOverride.IsGlyphVisible = true;
+                    DropOverlayText.Text = "Drop order XML files to load them";
+                    DropOverlay.Visibility = Visibility.Visible;
+                }
+            }
+            else if ((await GetDroppedLinksAsync(e.DataView)).Any(LinkImporter.IsSupported))
+            {
+                e.AcceptedOperation = DataPackageOperation.Copy;
+                e.DragUIOverride.Caption = "Add cards";
                 e.DragUIOverride.IsGlyphVisible = true;
+                DropOverlayText.Text = $"Drop card links to add them to \"{DroppedCardsGroup}\"";
                 DropOverlay.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                e.AcceptedOperation = DataPackageOperation.None;
             }
         }
         catch (Exception)
@@ -259,6 +281,27 @@ public sealed partial class MainWindow : Window
 
         if (!e.DataView.Contains(StandardDataFormats.StorageItems))
         {
+            var linkDeferral = e.GetDeferral();
+            List<string> links;
+            try
+            {
+                links = (await GetDroppedLinksAsync(e.DataView)).Where(LinkImporter.IsSupported).ToList();
+            }
+            catch (Exception ex)
+            {
+                await ShowMessageAsync("Could not read the dropped links", ex.Message);
+                return;
+            }
+            finally
+            {
+                linkDeferral.Complete();
+            }
+
+            if (links.Count > 0)
+            {
+                await AddDroppedLinksAsync(links, DroppedCardsGroup);
+            }
+
             return;
         }
 
@@ -288,7 +331,37 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        await ViewModel.LoadFilesAsync(paths, ResolveCardbackConflictAsync);
+        // Each dropped file becomes one group; the user names it (default: the file name).
+        var groupNames = new Dictionary<string, string>();
+        var accepted = new List<string>();
+        foreach (var path in paths)
+        {
+            var name = await PromptGroupNameAsync(Path.GetFileNameWithoutExtension(path));
+            if (name is null) continue;
+            accepted.Add(path);
+            groupNames[path] = name;
+        }
+
+        await ViewModel.LoadFilesAsync(accepted, ResolveCardbackConflictAsync, groupNames);
+    }
+
+    /// <summary>Asks for a group name; null when cancelled, the default when left blank.</summary>
+    private async Task<string?> PromptGroupNameAsync(string defaultName)
+    {
+        var nameBox = new TextBox { PlaceholderText = "Group name", Text = defaultName };
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Content.XamlRoot,
+            Title = $"Load \"{defaultName}\" as a group",
+            Content = nameBox,
+            PrimaryButtonText = "Load",
+            CloseButtonText = "Skip",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return null;
+        var name = nameBox.Text.Trim();
+        return name.Length == 0 ? defaultName : name;
     }
 
     private static bool IsXml(StorageFile file) =>
@@ -328,7 +401,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async void OnAutofill(SplitButton sender, SplitButtonClickEventArgs e)
+    private async void OnAutofill(object sender, RoutedEventArgs e)
     {
         if (!ViewModel.HasCards || ViewModel.IsBusy) return;
         var order = ViewModel.BuildCurrentOrder();
@@ -414,12 +487,18 @@ public sealed partial class MainWindow : Window
 
         var order = ViewModel.BuildCurrentOrder();
         var source = new CachedAutofillImageSource(ViewModel.ImageCache);
-        var dialog = new ExportPdfDialog(order, source) { XamlRoot = Content.XamlRoot };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        var dialog = new ExportPdfDialog(order, source, Hwnd) { XamlRoot = Content.XamlRoot };
+        var choice = await dialog.ShowAsync();
+        if (choice != ContentDialogResult.Primary)
         {
             return;
         }
         var options = dialog.Options;
+        if (dialog.IsPrintSelected)
+        {
+            await PrintPdfAsync(order, source, options, dialog.PrinterName!, dialog.PrintTicket!);
+            return;
+        }
 
         var picker = new FileSavePicker
         {
@@ -452,7 +531,9 @@ public sealed partial class MainWindow : Window
             ViewModel.Status = $"Exported {result.Sheets} {typeLabel} PDF sheet(s) to {Path.GetFileName(result.Path)}.";
             var duplexInstructions = options.Backs switch
             {
-                PdfBackPlacement.Alternated => "Print at actual size (100%) with duplex long-edge binding.",
+                PdfBackPlacement.Alternated => options.BackLayout == PdfBackLayout.Linear
+                    ? "Print at actual size (100%). Backs are not mirrored for duplex: each back is in the same position as its front."
+                    : "Print at actual size (100%) with duplex long-edge binding.",
                 PdfBackPlacement.AtEnd => "Print at actual size (100%). Back pages follow all front pages; print fronts, reload the stack, then print the backs.",
                 _ => "Print at actual size (100%).",
             };
@@ -469,6 +550,79 @@ public sealed partial class MainWindow : Window
         catch (Exception ex)
         {
             await ShowMessageAsync("PDF export failed", ex.Message);
+        }
+        finally
+        {
+            ViewModel.IsBusy = false;
+        }
+    }
+
+    /// <summary>Exports the PDF to a temp folder and prints it through the driver settings chosen in the dialog.</summary>
+    private async Task PrintPdfAsync(MpcOrder order, CachedAutofillImageSource source, PrintPdfOptions options,
+        string printer, string ticket)
+    {
+        ViewModel.IsBusy = true;
+        try
+        {
+            using var temp = new ScopedTempDirectory("pdf-print-source");
+            var pdf = Path.Combine(temp.Path, "cards.pdf");
+            var exportProgress = new Progress<SilhouettePdfProgress>(p =>
+                ViewModel.Status = $"Preparing print images… {p.CompletedImages}/{p.TotalImages} — {p.CurrentImage}");
+            var result = await new PdfExporter().ExportAsync(order, pdf, options, source, exportProgress);
+
+            var layout = PdfExporter.GetLayout(options);
+            var devMode = await Task.Run(() =>
+            {
+                var caps = PrintTicketXml.ParseCapabilities(PrinterDriver.GetCapabilities(printer, ticket));
+                var forced = PrintTicketXml.ForcedSelections(
+                    options.PaperSize == SilhouettePaperSize.Letter, layout.PageWidthMm > layout.PageHeightMm, caps);
+                return PrinterDriver.ToDevMode(printer,
+                    PrinterDriver.MergeAndValidate(printer, ticket, PrintTicketXml.BuildDelta(forced)));
+            });
+
+            var progress = new Progress<string>(s => ViewModel.Status = s);
+            var jobName = options.Type == PdfExportType.Silhouette ? "Silhouette cards" : "Cards";
+            var printedPages = result.Pages;
+            if (options.Backs == PdfBackPlacement.AtEnd)
+            {
+                await PdfPrinting.PrintAsync(pdf, printer, devMode, 0, result.Sheets, jobName + " (fronts)", progress);
+                var prompt = new ContentDialog
+                {
+                    XamlRoot = Content.XamlRoot,
+                    Title = "Re-feed the sheets",
+                    Content = new TextBlock
+                    {
+                        TextWrapping = TextWrapping.Wrap,
+                        Text = $"{result.Sheets} front sheet(s) were sent to {printer}. Wait until they have all come out, then put them back in for the backs:\n\n"
+                            + "• Keep the stack in the order it came out. Don't shuffle it or turn the whole stack around.\n\n"
+                            + "• In a cassette or tray: put the stack in as it came out, printed side up, so the blank side faces down.\n\n"
+                            + "• In a rear feed slot: take the top sheet, turn it over so the blank side faces up, and feed it. Repeat with the next sheet.\n\n"
+                            + "• The edge that came out of the printer first goes in first.\n\n"
+                            + "First time with this printer or paper? Re-feed one sheet, print, and check the alignment before the rest.",
+                    },
+                    PrimaryButtonText = "Print backs",
+                    CloseButtonText = "Cancel",
+                    DefaultButton = ContentDialogButton.Primary,
+                };
+                if (await prompt.ShowAsync() == ContentDialogResult.Primary)
+                {
+                    await PdfPrinting.PrintAsync(pdf, printer, devMode, result.Sheets, result.Sheets, jobName + " (backs)", progress);
+                }
+                else
+                {
+                    printedPages = result.Sheets;
+                }
+            }
+            else
+            {
+                await PdfPrinting.PrintAsync(pdf, printer, devMode, 0, result.Pages, jobName, progress);
+            }
+
+            ViewModel.Status = $"Sent {printedPages} page(s) to {printer}.";
+        }
+        catch (Exception ex)
+        {
+            await ShowMessageAsync("Printing failed", ex.Message);
         }
         finally
         {
@@ -497,7 +651,7 @@ public sealed partial class MainWindow : Window
         return await warning.ShowAsync() == ContentDialogResult.Primary;
     }
 
-    private async void OnSaveProject(SplitButton sender, SplitButtonClickEventArgs e) => await SaveProjectFromCommandAsync();
+    private async void OnSaveProject(object sender, RoutedEventArgs e) => await SaveProjectFromCommandAsync();
 
     private async Task SaveProjectFromCommandAsync()
     {
@@ -547,7 +701,7 @@ public sealed partial class MainWindow : Window
         try
         {
             await ViewModel.SaveProjectAsync(path);
-            _projectFilePath = path;
+            SetProjectFilePath(path);
         }
         catch (Exception ex)
         {
@@ -595,7 +749,7 @@ public sealed partial class MainWindow : Window
         try
         {
             await ViewModel.LoadProjectAsync(file.Path);
-            _projectFilePath = file.Path;
+            SetProjectFilePath(file.Path);
         }
         catch (Exception ex)
         {
@@ -1143,7 +1297,7 @@ public sealed partial class MainWindow : Window
             ViewModel.RemoveCards(ViewModel.Cards.ToList());
             ViewModel.LoadedFiles.Clear();
             ViewModel.LoadedFilePaths.Clear();
-            _projectFilePath = null;
+            SetProjectFilePath(null);
         }
     }
 
@@ -1182,28 +1336,146 @@ public sealed partial class MainWindow : Window
         args.AllowedOperations = DataPackageOperation.Move;
     }
 
-    private void OnGroupDragOver(object sender, DragEventArgs args)
+    private async void OnGroupDragOver(object sender, DragEventArgs args)
     {
-        if (args.DataView.Contains(StandardDataFormats.Text))
+        var view = args.DataView;
+        var hasText = view.Contains(StandardDataFormats.Text);
+        if (!hasText && !view.Contains(StandardDataFormats.WebLink))
         {
-            args.AcceptedOperation = DataPackageOperation.Move;
-            args.DragUIOverride.Caption = "Drop to place before this category";
+            return;
+        }
+
+        // Handled keeps the root handler from overriding the answer given here.
+        args.Handled = true;
+        DropOverlay.Visibility = Visibility.Collapsed;
+        var deferral = args.GetDeferral();
+        try
+        {
+            if (hasText && (await view.GetTextAsync()).StartsWith(GroupDragPrefix, StringComparison.Ordinal))
+            {
+                args.AcceptedOperation = DataPackageOperation.Move;
+                args.DragUIOverride.Caption = "Drop to place before this category";
+            }
+            else if ((sender as FrameworkElement)?.DataContext is CardGroupViewModel group
+                && (await GetDroppedLinksAsync(view)).Any(LinkImporter.IsSupported))
+            {
+                args.AcceptedOperation = DataPackageOperation.Copy;
+                args.DragUIOverride.Caption = $"Add cards to \"{group.SourceFile}\"";
+            }
+            else
+            {
+                args.AcceptedOperation = DataPackageOperation.None;
+            }
+        }
+        catch (Exception)
+        {
+            args.AcceptedOperation = DataPackageOperation.None;
+        }
+        finally
+        {
+            deferral.Complete();
         }
     }
 
     private async void OnGroupDrop(object sender, DragEventArgs args)
     {
+        args.Handled = true;
+        DropOverlay.Visibility = Visibility.Collapsed;
         if ((sender as FrameworkElement)?.DataContext is not CardGroupViewModel target
-            || !args.DataView.Contains(StandardDataFormats.Text))
+            || !args.DataView.Contains(StandardDataFormats.Text) && !args.DataView.Contains(StandardDataFormats.WebLink))
         {
             return;
         }
 
-        var text = await args.DataView.GetTextAsync();
-        const string prefix = "MpcOrderManagerGroup:";
-        if (text.StartsWith(prefix, StringComparison.Ordinal))
+        var deferral = args.GetDeferral();
+        List<string> links;
+        try
         {
-            ViewModel.MoveGroup(text[prefix.Length..], target.SourceFile);
+            if (args.DataView.Contains(StandardDataFormats.Text))
+            {
+                var text = await args.DataView.GetTextAsync();
+                if (text.StartsWith(GroupDragPrefix, StringComparison.Ordinal))
+                {
+                    ViewModel.MoveGroup(text[GroupDragPrefix.Length..], target.SourceFile);
+                    return;
+                }
+            }
+
+            links = (await GetDroppedLinksAsync(args.DataView)).Where(LinkImporter.IsSupported).ToList();
+        }
+        catch (Exception ex)
+        {
+            await ShowMessageAsync("Could not read the dropped links", ex.Message);
+            return;
+        }
+        finally
+        {
+            deferral.Complete();
+        }
+
+        if (links.Count > 0)
+        {
+            await AddDroppedLinksAsync(links, target.SourceFile);
+        }
+    }
+
+    private static async Task<IReadOnlyList<string>> GetDroppedLinksAsync(DataPackageView view)
+    {
+        if (view.Contains(StandardDataFormats.WebLink))
+        {
+            return [(await view.GetWebLinkAsync()).AbsoluteUri];
+        }
+
+        if (view.Contains(StandardDataFormats.Text))
+        {
+            return (await view.GetTextAsync())
+                .Split([' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+                .Where(t => t.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                    || t.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+        }
+
+        return [];
+    }
+
+    private async Task AddDroppedLinksAsync(IReadOnlyList<string> links, string groupName)
+    {
+        if (ViewModel.IsBusy)
+        {
+            ViewModel.Status = "Wait for the current operation to finish before dropping cards.";
+            return;
+        }
+
+        ViewModel.IsBusy = true;
+        ViewModel.Status = $"Adding {links.Count} dropped link(s)…";
+        try
+        {
+            var result = await LinkImporter.ImportAsync(
+                ViewModel.Api, ViewModel.CurrentSearchFilters, links, groupName);
+            if (result.Slots.Count > 0)
+            {
+                ViewModel.ImportBatch(groupName, result.Slots);
+                if (result.UnresolvedCount > 0)
+                {
+                    ViewModel.Status += $" {result.UnresolvedCount} link(s) could not be used.";
+                }
+            }
+            else
+            {
+                await ShowMessageAsync(
+                    "No cards added",
+                    result.Warnings.Count > 0
+                        ? string.Join(" ", result.Warnings.Distinct())
+                        : "None of the dropped links matched a card.");
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidDataException)
+        {
+            await ShowMessageAsync("Could not add dropped cards", ex.Message);
+        }
+        finally
+        {
+            ViewModel.IsBusy = false;
         }
     }
 

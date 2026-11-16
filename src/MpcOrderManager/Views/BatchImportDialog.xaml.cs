@@ -208,8 +208,9 @@ public sealed partial class BatchImportDialog : ContentDialog
     /// Handles the URL mode: each line is either a Google Drive file share link (resolved
     /// directly to a pinned <see cref="CardSlot.FrontId"/>, no search needed) or a public deck
     /// URL from a supported site (Archidekt/Scryfall/CubeCobra/TappedOut/Moxfield), which is fetched, flattened
-    /// to plain "quantity name" text, and resolved through the same
-    /// <see cref="BatchImportParser"/>/<see cref="BatchImportResolver"/> pipeline as Text mode.
+    /// to plain "quantity name" text, or a card link (Scryfall/EDHREC/Archidekt/Moxfield), resolved to its
+    /// card name; both then go through the same
+    /// <see cref="BatchImportParser"/>/<see cref="BatchImportResolver"/> pipeline as Text mode. See <see cref="LinkImporter"/>.
     /// </summary>
     private async Task ResolveUrlsAsync(string groupName, List<string> warnings)
     {
@@ -227,83 +228,23 @@ public sealed partial class BatchImportDialog : ContentDialog
             return;
         }
 
-        var slots = new List<CardSlot>();
-        var deckTextLines = new List<string>();
-        var unresolvedCount = 0;
-
-        foreach (var url in lines)
-        {
-            if (BatchImportUrlResolver.IsFolderLink(url))
-            {
-                unresolvedCount++;
-                warnings.Add(
-                    "Folder links aren't supported — this would need a Google Drive API key this "
-                    + "app doesn't have. Paste individual file links, or use Text/CSV import instead.");
-                continue;
-            }
-
-            var driveId = BatchImportUrlResolver.TryExtractFileId(url);
-            if (driveId is not null)
-            {
-                slots.Add(new CardSlot { FrontId = driveId, FrontName = driveId, SourceFile = groupName });
-                continue;
-            }
-
-            var deckMatch = DeckSiteImporter.Match(url);
-            if (deckMatch is null)
-            {
-                unresolvedCount++;
-                warnings.Add($"Not a recognised Drive file link or supported deck URL: \"{url}\".");
-                continue;
-            }
-
-            try
-            {
-                var deck = await DeckSiteImporter.FetchAsync(_viewModel.Api.Http, deckMatch).ConfigureAwait(true);
-                deckTextLines.Add(deck.DeckText);
-            }
-            catch (NotSupportedException ex)
-            {
-                unresolvedCount++;
-                warnings.Add(ex.Message);
-            }
-            catch (HttpRequestException ex)
-            {
-                unresolvedCount++;
-                warnings.Add($"Could not fetch {DeckSiteImporter.DisplayName(deckMatch.Site)} deck: {ex.Message}");
-            }
-        }
-
-        var driveLinkCount = slots.Count;
-
-        if (deckTextLines.Count > 0)
-        {
-            var parseResult = BatchImportParser.ParseText(string.Join('\n', deckTextLines));
-            warnings.AddRange(parseResult.Warnings);
-
-            if (parseResult.Lines.Count > 0)
-            {
-                var resolver = new BatchImportResolver(_viewModel.Api);
-                var resolveResult = await resolver
-                    .ResolveAsync(parseResult.Lines, _viewModel.CurrentSearchFilters, groupName)
-                    .ConfigureAwait(true);
-
-                slots.AddRange(resolveResult.Resolved.Select(r => r.Slot));
-                unresolvedCount += resolveResult.Unresolved.Count;
-            }
-        }
+        var result = await LinkImporter
+            .ImportAsync(_viewModel.Api, _viewModel.CurrentSearchFilters, lines, groupName)
+            .ConfigureAwait(true);
+        warnings.AddRange(result.Warnings);
+        var slots = result.Slots;
 
         GroupName = groupName;
         ResolvedSlots = slots;
         IsPrimaryButtonEnabled = slots.Count > 0;
 
-        var summary = deckTextLines.Count > 0
-            ? $"{slots.Count} card(s) resolved ({driveLinkCount} from Drive link(s), {slots.Count - driveLinkCount} from deck link(s))."
+        var summary = result.UsedSearch
+            ? $"{slots.Count} card(s) resolved ({result.DriveLinkCount} from Drive link(s), {slots.Count - result.DriveLinkCount} from deck or card link(s))."
             : $"{slots.Count} of {lines.Count} link(s) resolved.";
 
-        if (unresolvedCount > 0)
+        if (result.UnresolvedCount > 0)
         {
-            summary += $" {unresolvedCount} entr{(unresolvedCount == 1 ? "y" : "ies")} could not be used.";
+            summary += $" {result.UnresolvedCount} entr{(result.UnresolvedCount == 1 ? "y" : "ies")} could not be used.";
         }
 
         if (warnings.Count > 0)
@@ -312,7 +253,7 @@ public sealed partial class BatchImportDialog : ContentDialog
         }
 
         ShowStatus(
-            unresolvedCount > 0 || warnings.Count > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success,
+            result.UnresolvedCount > 0 || warnings.Count > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success,
             slots.Count == 1 ? "1 card ready to import" : $"{slots.Count} cards ready to import",
             summary);
     }

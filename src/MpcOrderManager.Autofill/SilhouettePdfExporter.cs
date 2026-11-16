@@ -1,6 +1,8 @@
 using MpcOrderManager.Models;
+using MpcOrderManager.Services;
 using PdfSharp.Drawing;
 using PdfSharp.Pdf;
+using SkiaSharp;
 
 namespace MpcOrderManager.Autofill;
 
@@ -30,6 +32,9 @@ public enum PdfBackPlacement
     AtEnd,
 }
 
+/// <summary>How back cards are positioned relative to their fronts.</summary>
+public enum PdfBackLayout { Mirrored, Linear }
+
 /// <summary>Options shared by the generic PDF export command.</summary>
 public sealed record PrintPdfOptions(
     PdfExportType Type = PdfExportType.Normal,
@@ -37,9 +42,35 @@ public sealed record PrintPdfOptions(
     SilhouetteRegistrationMarks RegistrationMarks = SilhouetteRegistrationMarks.Three,
     PdfBackPlacement Backs = PdfBackPlacement.Alternated,
     bool BacksUpsideDown = false,
-    bool ReverseBackOrder = false)
+    bool ReverseBackOrder = false,
+    PdfBackLayout BackLayout = PdfBackLayout.Mirrored,
+    ColorAdjustment? Color = null)
 {
     public bool IncludeBacks => Backs != PdfBackPlacement.None;
+
+    /// <summary>The back settings a print flow needs; the sheet fields (type, paper, marks) are kept.</summary>
+    public PrintPdfOptions WithFlow(PrintFlow flow) => flow switch
+    {
+        PrintFlow.FrontsOnly => this with { Backs = PdfBackPlacement.None },
+        PrintFlow.AutomaticTwoSided => this with
+        {
+            Backs = PdfBackPlacement.Alternated,
+            BackLayout = PdfBackLayout.Mirrored,
+            BacksUpsideDown = Type == PdfExportType.Silhouette,
+            ReverseBackOrder = false,
+        },
+        // Both jobs share one driver ticket, so the driver's own reverse-order setting applies to both.
+        // If the user reloads the stack as it came out (top sheet first), the backs job sent in reverse
+        // order always meets its fronts, whether the driver reverses or not.
+        PrintFlow.ManualTwoSided => this with
+        {
+            Backs = PdfBackPlacement.AtEnd,
+            BackLayout = PdfBackLayout.Mirrored,
+            BacksUpsideDown = Type == PdfExportType.Silhouette,
+            ReverseBackOrder = true,
+        },
+        _ => throw new ArgumentOutOfRangeException(nameof(flow)),
+    };
 
     public void Validate()
     {
@@ -51,6 +82,8 @@ public sealed record PrintPdfOptions(
             throw new ArgumentOutOfRangeException(nameof(RegistrationMarks));
         if (!Enum.IsDefined(Backs))
             throw new ArgumentOutOfRangeException(nameof(Backs));
+        if (!Enum.IsDefined(BackLayout))
+            throw new ArgumentOutOfRangeException(nameof(BackLayout));
     }
 }
 
@@ -70,7 +103,8 @@ public sealed record SilhouettePdfOptions(
     SilhouetteRegistrationMarks RegistrationMarks = SilhouetteRegistrationMarks.Three,
     PdfBackPlacement Backs = PdfBackPlacement.Alternated,
     bool BacksUpsideDown = true,
-    bool ReverseBackOrder = false)
+    bool ReverseBackOrder = false,
+    PdfBackLayout BackLayout = PdfBackLayout.Mirrored)
 {
     public void Validate()
     {
@@ -80,6 +114,8 @@ public sealed record SilhouettePdfOptions(
             throw new ArgumentOutOfRangeException(nameof(RegistrationMarks));
         if (!Enum.IsDefined(Backs))
             throw new ArgumentOutOfRangeException(nameof(Backs));
+        if (!Enum.IsDefined(BackLayout))
+            throw new ArgumentOutOfRangeException(nameof(BackLayout));
     }
 }
 
@@ -203,7 +239,8 @@ public sealed class SilhouettePdfExporter
                 options.RegistrationMarks,
                 options.Backs,
                 options.BacksUpsideDown,
-                options.ReverseBackOrder),
+                options.ReverseBackOrder,
+                options.BackLayout),
             imageSource,
             progress,
             cancellationToken).ConfigureAwait(false);
@@ -360,7 +397,7 @@ public sealed class SilhouettePdfExporter
             ? $"Use with {layout.CuttingTemplate}; print at actual size with long-edge duplex binding."
             : "Print at actual size; use long-edge duplex binding when backs are included.";
         document.Info.Creator = "MPC Order Manager";
-        using var images = new PdfImageCache();
+        using var images = new PdfImageCache(options.Color);
 
         var registration = options.Type == PdfExportType.Silhouette ? options.RegistrationMarks : (SilhouetteRegistrationMarks?)null;
         var sheets = new List<PreparedSlot[]>();
@@ -369,10 +406,10 @@ public sealed class SilhouettePdfExporter
 
         void DrawFront(PreparedSlot[] sheet) =>
             DrawPage(document, sheet.Select(slot => slot.FrontPath).ToArray(), layout, registration,
-                options.Type, isBack: false, upsideDown: false, images, token);
+                options.Type, isBack: false, upsideDown: false, mirror: false, images, token);
         void DrawBack(PreparedSlot[] sheet) =>
             DrawPage(document, sheet.Select(slot => slot.BackPath!).ToArray(), layout, registration,
-                options.Type, isBack: true, options.BacksUpsideDown, images, token);
+                options.Type, isBack: true, options.BacksUpsideDown, options.BackLayout == PdfBackLayout.Mirrored, images, token);
 
         switch (options.Backs)
         {
@@ -414,6 +451,7 @@ public sealed class SilhouettePdfExporter
         PdfExportType exportType,
         bool isBack,
         bool upsideDown,
+        bool mirror,
         PdfImageCache images,
         CancellationToken token)
     {
@@ -427,15 +465,7 @@ public sealed class SilhouettePdfExporter
         for (var index = 0; index < paths.Count; index++)
         {
             token.ThrowIfCancellationRequested();
-            var column = index % layout.Columns;
-            var row = index / layout.Columns;
-            if (isBack)
-            {
-                if (exportType == PdfExportType.Silhouette)
-                    row = layout.Rows - row - 1;
-                else
-                    column = layout.Columns - column - 1;
-            }
+            var (column, row) = CardCell(index, layout, exportType, isBack && mirror);
 
             DrawCard(
                 graphics,
@@ -445,6 +475,22 @@ public sealed class SilhouettePdfExporter
                 layout,
                 rotate180: isBack && upsideDown);
         }
+    }
+
+    /// <summary>Grid cell for the card at <paramref name="index"/>; mirrored backs line up for long-edge duplex.</summary>
+    internal static (int Column, int Row) CardCell(int index, SilhouetteLayout layout, PdfExportType type, bool mirrorBack)
+    {
+        var column = index % layout.Columns;
+        var row = index / layout.Columns;
+        if (mirrorBack)
+        {
+            if (type == PdfExportType.Silhouette)
+                row = layout.Rows - row - 1;
+            else
+                column = layout.Columns - column - 1;
+        }
+
+        return (column, row);
     }
 
     private static void DrawCard(
@@ -591,7 +637,7 @@ public sealed class SilhouettePdfExporter
     private sealed record FaceReference(string Key, string? LocalPath, CardSlot? Slot, string Id, string? Name);
     private sealed record PreparedSlot(string FrontPath, string? BackPath);
 
-    private sealed class PdfImageCache : IDisposable
+    private sealed class PdfImageCache(ColorAdjustment? color) : IDisposable
     {
         private readonly Dictionary<string, XImage> _images = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<Stream> _backingStreams = [];
@@ -603,9 +649,9 @@ public sealed class SilhouettePdfExporter
 
             try
             {
-                cached = XImage.FromFile(path);
+                cached = color is { IsIdentity: false } ? FromCorrected(path, color) : XImage.FromFile(path);
             }
-            catch (Exception firstError)
+            catch (Exception firstError) when (color is not { IsIdentity: false })
             {
                 try
                 {
@@ -625,6 +671,25 @@ public sealed class SilhouettePdfExporter
 
             _images[path] = cached;
             return cached;
+        }
+
+        private XImage FromCorrected(string path, ColorAdjustment adjustment)
+        {
+            try
+            {
+                using var decoded = MpcOrderManager.Services.ImageCodec.Decode(path, SKAlphaType.Unpremul);
+                MpcOrderManager.Services.ColorCorrection.Apply(decoded, adjustment);
+                var stream = new MemoryStream();
+                MpcOrderManager.Services.ImageCodec.SavePng(decoded, stream);
+                stream.Position = 0;
+                var image = XImage.FromStream(stream);
+                _backingStreams.Add(stream);
+                return image;
+            }
+            catch (Exception error)
+            {
+                throw new InvalidOperationException($"Could not embed image '{path}' in the PDF.", error);
+            }
         }
 
         public void Dispose()

@@ -1,0 +1,29 @@
+# MPC Order Manager
+
+Desktop tool for assembling MPC Autofill orders and printing card sheets.
+
+## Language
+
+**Back layout**:
+How back cards on a back page are positioned relative to their fronts: Mirrored (positioned for automatic long-edge duplex) or Linear (same cell as the front).
+_Avoid_: duplex mode, flip mode
+
+**Card link**:
+A URL identifying a single card on a card-database or deck-building site (Scryfall, EDHREC, Moxfield, Archidekt), as opposed to a deck URL or a Drive file link.
+_Avoid_: card URL, card page
+
+**Color correction mode**:
+Which system corrects print colors for a printer: Printer default (the driver's automatic correction), Printer driver (the driver's color controls, set from the app) or In app (the app corrects the card images and the driver makes no adjustment). Only one is active at a time.
+_Avoid_: color profile, color management
+
+**Color preset**:
+A named, per-printer snapshot of the color correction mode, its in-app values, and the printer driver's settings.
+_Avoid_: color profile (that is an ICC file)
+
+**Print flow**:
+How a print job handles card backs: Fronts only, Automatic two-sided (the printer turns the sheet), or Manual two-sided (the user re-feeds the sheets).
+_Avoid_: print mode, duplex mode
+
+**Re-feed**:
+Putting sheets already printed with fronts back into the printer so their backs print.
+_Avoid_: reload, reinsert
