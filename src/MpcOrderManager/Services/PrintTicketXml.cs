@@ -14,7 +14,6 @@ public static class PrintTicketXml
     public static readonly XName Duplex = Psk + "JobDuplexAllDocumentsContiguously";
     public static readonly XName MediaType = Psk + "PageMediaType";
     public static readonly XName InputBin = Psk + "PageInputBin";
-    public static readonly XName OutputColor = Psk + "PageOutputColor";
     public static readonly XName TwoSidedLongEdge = Psk + "TwoSidedLongEdge";
 
     private static readonly XName PageMediaSize = Psk + "PageMediaSize";
@@ -136,9 +135,6 @@ public static class PrintTicketXml
 
     public static bool SupportsAutomaticTwoSided(IReadOnlyList<PrinterFeature> capabilities) =>
         capabilities.Any(f => f.Name == Duplex && f.Options.Any(o => o.Name == TwoSidedLongEdge));
-
-    public static bool SupportsColor(IReadOnlyList<PrinterFeature> capabilities) =>
-        capabilities.Any(f => f.Name == OutputColor && f.Options.Any(o => o.Name == Psk + "Color"));
 
     /// <summary>The driver selections a print flow needs, limited to what the printer offers.</summary>
     public static IReadOnlyDictionary<XName, XName> FlowSelections(

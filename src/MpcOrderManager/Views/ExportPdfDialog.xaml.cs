@@ -1,4 +1,5 @@
 using System.Xml.Linq;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -14,7 +15,8 @@ namespace MpcOrderManager.Views;
 /// <summary>Card sheet settings, then either PDF back options or a print flow, with a preview of the first page.</summary>
 public sealed partial class ExportPdfDialog : ContentDialog
 {
-    private const string CurrentDriverSettings = "Current driver settings";
+    private const string CurrentSettingsLabel = "Current driver settings";
+    private static readonly EpsonColorMode[] DriverColorModes = [EpsonColorMode.Vivid, EpsonColorMode.Standard, EpsonColorMode.AdobeRgb];
 
     private readonly MpcOrder _order;
     private readonly IAutofillImageSource _imageSource;
@@ -32,6 +34,11 @@ public sealed partial class ExportPdfDialog : ContentDialog
     private int _printerVersion;
     // Set while code (not the user) changes the flow, preset or back-override controls.
     private bool _updatingControls;
+    private byte[]? _devMode;
+    private bool _epson;
+    private ColorCorrectionMode _colorMode;
+    // Debounces driver round-trips while a color slider is being dragged.
+    private readonly DispatcherQueueTimer _driverColorTimer;
 
     public ExportPdfDialog(MpcOrder order, IAutofillImageSource imageSource, nint ownerHwnd)
     {
@@ -41,13 +48,17 @@ public sealed partial class ExportPdfDialog : ContentDialog
         _imageSource = imageSource;
         _ownerHwnd = ownerHwnd;
         InitializeComponent();
+        _driverColorTimer = DispatcherQueue.GetForCurrentThread().CreateTimer();
+        _driverColorTimer.Interval = TimeSpan.FromMilliseconds(400);
+        _driverColorTimer.IsRepeating = false;
+        _driverColorTimer.Tick += (_, _) => ApplyColorToDriver();
         Loaded += OnLoaded;
     }
 
     public PrintPdfOptions Options => BuildOptions();
 
     /// <summary>True when the primary button prints instead of saving a PDF.</summary>
-    public bool IsPrintSelected => PrintOutputItem.IsSelected;
+    public bool IsPrintSelected => OutputBar.SelectedItem == PrintOutputItem;
 
     /// <summary>The printer chosen in the dialog; null until its settings have loaded.</summary>
     public string? PrinterName => _printerName;
@@ -72,11 +83,14 @@ public sealed partial class ExportPdfDialog : ContentDialog
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        // ContentDialog does not stretch its content; size it from the window.
+        RootGrid.Width = Math.Clamp(XamlRoot.Size.Width - 120, 900, 1500);
+        RootGrid.Height = Math.Clamp(XamlRoot.Size.Height - 220, 560, 900);
         _isLoaded = true;
         _saved = _printStore.Load();
         Quietly(() =>
         {
-            if (_saved.PrintSelected) PrintOutputItem.IsSelected = true;
+            if (_saved.PrintSelected) OutputBar.SelectedItem = PrintOutputItem;
             FlowBox.SelectedIndex = (int)_saved.LastFlow;
         });
         ApplyFlowDefaults();
@@ -197,6 +211,8 @@ public sealed partial class ExportPdfDialog : ContentDialog
         if (PrinterBox.SelectedItem is not string printer) return;
         _ticket = null;
         _capabilities = [];
+        _devMode = null;
+        _epson = false;
         _presetName = _saved.LastPresets.GetValueOrDefault(printer);
         RebuildFeatureControls();
         await UpdateTicketAsync(printer, () =>
@@ -236,16 +252,19 @@ public sealed partial class ExportPdfDialog : ContentDialog
 
         try
         {
-            var (ticket, capabilities) = await Task.Run(() =>
+            var (ticket, capabilities, devMode) = await Task.Run(() =>
             {
                 var produced = produceTicket();
-                return (produced, PrintTicketXml.ParseCapabilities(PrinterDriver.GetCapabilities(printer, produced)));
+                return (produced, PrintTicketXml.ParseCapabilities(PrinterDriver.GetCapabilities(printer, produced)),
+                    PrinterDriver.ToDevMode(printer, produced));
             });
             if (version != _printerVersion) return;
 
             _printerName = printer;
             _ticket = ticket;
             _capabilities = capabilities;
+            _devMode = devMode;
+            _epson = EpsonColorControls.IsSupported(devMode);
             _saved.Tickets[printer] = ticket;
             _saved = _saved with { LastPrinter = printer };
             _printStore.Save(_saved);
@@ -263,7 +282,7 @@ public sealed partial class ExportPdfDialog : ContentDialog
         // A started sync runs this tail again once it finishes.
         if (syncFlow && SyncFlowSelections()) return;
         UpdateAutomaticAvailability();
-        UpdatePresetPanel();
+        UpdateColorPanel();
         UpdateFlowWarning();
         UpdatePrimaryEnabled();
     }
@@ -381,11 +400,9 @@ public sealed partial class ExportPdfDialog : ContentDialog
         UpdatePrimaryEnabled();
     }
 
-    private void UpdatePresetPanel()
+    private void UpdatePresetList()
     {
-        var show = _printerName is not null && PrintTicketXml.SupportsColor(_capabilities);
-        PresetPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        if (!show) return;
+        if (_printerName is null) return;
 
         var names = _saved.Presets.TryGetValue(_printerName!, out var presets)
             ? presets.Keys.Order(StringComparer.OrdinalIgnoreCase).ToList()
@@ -394,10 +411,172 @@ public sealed partial class ExportPdfDialog : ContentDialog
         if (selected < 0) _presetName = null;
         Quietly(() =>
         {
-            PresetBox.ItemsSource = new[] { CurrentDriverSettings }.Concat(names).ToList();
+            PresetBox.ItemsSource = new[] { CurrentSettingsLabel }.Concat(names).ToList();
             PresetBox.SelectedIndex = selected + 1;
         });
         DeletePresetButton.IsEnabled = selected >= 0;
+    }
+
+    // Load and Empty always set it.
+    private Dictionary<string, SavedColorState> ColorStates => _saved.ColorStates!;
+
+    private ColorCorrectionMode ModeAt(int index) => _epson
+        ? (ColorCorrectionMode)Math.Max(0, index)
+        : index == 1 ? ColorCorrectionMode.InApp : ColorCorrectionMode.PrinterDefault;
+
+    private int IndexOf(ColorCorrectionMode mode) => _epson
+        ? (int)mode
+        : mode == ColorCorrectionMode.InApp ? 1 : 0;
+
+    private static int Value(Slider slider) => (int)Math.Round(slider.Value);
+
+    private ColorAdjustment CurrentInApp() => new(
+        Value(InAppBrightness), Value(InAppContrast), Value(InAppSaturation), InAppGamma.Value / 100,
+        Value(InAppCyan), Value(InAppMagenta), Value(InAppYellow));
+
+    private EpsonColorSettings CurrentDriverSettings() => new(
+        DriverColorModes[Math.Max(0, DriverColorModeBox.SelectedIndex)],
+        Value(DriverBrightness), Value(DriverContrast), Value(DriverSaturation),
+        Value(DriverCyan), Value(DriverMagenta), Value(DriverYellow));
+
+    /// <summary>Shows the color correction mode the printer is in, with its values, and the preset list.</summary>
+    private void UpdateColorPanel()
+    {
+        var printer = _printerName;
+        var visible = printer is not null && _ticket is not null;
+        ColorPanel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        if (!visible) return;
+
+        var state = ColorStates.GetValueOrDefault(printer!);
+        var epsonMode = _epson ? EpsonColorControls.ReadMode(_devMode!) : null;
+        // An Epson DEVMODE is the truth; for other printers the app remembers the mode itself.
+        _colorMode = _epson
+            ? epsonMode ?? ColorCorrectionMode.PrinterDefault
+            : state?.Mode == ColorCorrectionMode.InApp ? ColorCorrectionMode.InApp : ColorCorrectionMode.PrinterDefault;
+        ColorModeNote.Visibility = _epson && epsonMode is null ? Visibility.Visible : Visibility.Collapsed;
+
+        Quietly(() =>
+        {
+            ColorModeBox.ItemsSource = _epson
+                ? new[] { "Printer default", "Printer driver", "In app" }
+                : new[] { "Printer default", "In app" };
+            ColorModeBox.SelectedIndex = IndexOf(_colorMode);
+
+            // While a slider is still being dragged the driver values are older than the sliders.
+            if (_epson && !_driverColorTimer.IsRunning)
+            {
+                var driver = EpsonColorControls.Read(_devMode!);
+                DriverColorModeBox.SelectedIndex = Array.IndexOf(DriverColorModes, driver.ColorMode);
+                DriverBrightness.Value = driver.Brightness;
+                DriverContrast.Value = driver.Contrast;
+                DriverSaturation.Value = driver.Saturation;
+                DriverCyan.Value = driver.Cyan;
+                DriverMagenta.Value = driver.Magenta;
+                DriverYellow.Value = driver.Yellow;
+            }
+
+            var inApp = state?.InApp ?? ColorAdjustment.None;
+            InAppBrightness.Value = inApp.Brightness;
+            InAppContrast.Value = inApp.Contrast;
+            InAppSaturation.Value = inApp.Saturation;
+            InAppGamma.Value = Math.Round(inApp.Gamma * 100);
+            InAppCyan.Value = inApp.Cyan;
+            InAppMagenta.Value = inApp.Magenta;
+            InAppYellow.Value = inApp.Yellow;
+        });
+
+        UpdateColorSections();
+        UpdatePresetList();
+        QueuePreview();
+    }
+
+    private void UpdateColorSections()
+    {
+        DriverColorPanel.Visibility = _colorMode == ColorCorrectionMode.Driver ? Visibility.Visible : Visibility.Collapsed;
+        InAppColorPanel.Visibility = _colorMode == ColorCorrectionMode.InApp ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnColorModeChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_isLoaded || _updatingControls || _printerName is not { } printer || ColorModeBox.SelectedIndex < 0) return;
+        _colorMode = ModeAt(ColorModeBox.SelectedIndex);
+        DetachPreset();
+        ColorStates[printer] = new SavedColorState(_colorMode, CurrentInApp());
+        _printStore.Save(_saved);
+        UpdateColorSections();
+        QueuePreview();
+        if (_epson) ApplyColorToDriver();
+    }
+
+    /// <summary>Writes the chosen color correction mode into the printer's driver settings (Epson only).</summary>
+    private void ApplyColorToDriver()
+    {
+        if (!_epson || _ticket is null || _printerName is null) return;
+        var printer = _printerName;
+        var baseTicket = _ticket;
+        var mode = _colorMode;
+        var settings = CurrentDriverSettings();
+        _ = UpdateTicketAsync(printer, () =>
+        {
+            var devMode = PrinterDriver.ToDevMode(printer, baseTicket);
+            switch (mode)
+            {
+                case ColorCorrectionMode.Driver: EpsonColorControls.WriteDriver(devMode, settings); break;
+                case ColorCorrectionMode.InApp: EpsonColorControls.WriteNoAdjustment(devMode); break;
+                default: EpsonColorControls.WritePrinterDefault(devMode); break;
+            }
+
+            return ValidateOrDefault(printer, PrinterDriver.FromDevMode(printer, devMode));
+        });
+    }
+
+    private void OnDriverColorChanged(object sender, RoutedEventArgs e)
+    {
+        if (!_isLoaded || _updatingControls) return;
+        DriverColorEdited();
+    }
+
+    private void DriverColorEdited()
+    {
+        DetachPreset();
+        QueuePreview();
+        _driverColorTimer.Stop();
+        _driverColorTimer.Start();
+    }
+
+    private void OnInAppColorChanged(object sender, RoutedEventArgs e)
+    {
+        if (!_isLoaded || _updatingControls) return;
+        InAppColorEdited();
+    }
+
+    private void InAppColorEdited()
+    {
+        DetachPreset();
+        if (_printerName is { } printer) ColorStates[printer] = new SavedColorState(_colorMode, CurrentInApp());
+        QueuePreview();
+    }
+
+    private void OnResetDriverColor(object sender, RoutedEventArgs e)
+    {
+        Quietly(() =>
+        {
+            DriverColorModeBox.SelectedIndex = 0;
+            DriverBrightness.Value = DriverContrast.Value = DriverSaturation.Value = 0;
+            DriverCyan.Value = DriverMagenta.Value = DriverYellow.Value = 0;
+        });
+        DriverColorEdited();
+    }
+
+    private void OnResetInAppColor(object sender, RoutedEventArgs e)
+    {
+        Quietly(() =>
+        {
+            InAppBrightness.Value = InAppContrast.Value = InAppSaturation.Value = 0;
+            InAppGamma.Value = 100;
+            InAppCyan.Value = InAppMagenta.Value = InAppYellow.Value = 0;
+        });
+        InAppColorEdited();
     }
 
     /// <summary>A hand edit of the driver settings means the selected preset no longer describes them.</summary>
@@ -426,10 +605,12 @@ public sealed partial class ExportPdfDialog : ContentDialog
         }
 
         var name = (string)PresetBox.SelectedItem;
-        if (!_saved.Presets.TryGetValue(printer, out var presets) || !presets.TryGetValue(name, out var presetTicket)) return;
+        if (!_saved.Presets.TryGetValue(printer, out var presets) || !presets.TryGetValue(name, out var preset)) return;
         _presetName = name;
+        // For printers without a driver map the mode comes from here; an Epson DEVMODE carries its own.
+        ColorStates[printer] = new SavedColorState(preset.Mode, preset.InApp);
         // syncFlow re-applies the flow's duplex, paper and source on top of the preset.
-        await UpdateTicketAsync(printer, () => ValidateOrDefault(printer, presetTicket), syncFlow: true);
+        await UpdateTicketAsync(printer, () => ValidateOrDefault(printer, preset.Ticket), syncFlow: true);
         _saved.LastPresets[printer] = name;
         _printStore.Save(_saved);
     }
@@ -444,12 +625,12 @@ public sealed partial class ExportPdfDialog : ContentDialog
         if (name.Length == 0) return;
 
         if (!_saved.Presets.TryGetValue(printer, out var presets))
-            _saved.Presets[printer] = presets = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        presets[name] = _ticket;
+            _saved.Presets[printer] = presets = new Dictionary<string, SavedColorPreset>(StringComparer.OrdinalIgnoreCase);
+        presets[name] = new SavedColorPreset(_ticket, _colorMode, CurrentInApp());
         _presetName = name;
         _saved.LastPresets[printer] = name;
         _printStore.Save(_saved);
-        UpdatePresetPanel();
+        UpdatePresetList();
         SavePresetButton.Flyout.Hide();
         PresetNameBox.Text = "";
     }
@@ -464,7 +645,7 @@ public sealed partial class ExportPdfDialog : ContentDialog
         _saved.LastPresets.Remove(printer);
         _presetName = null;
         _printStore.Save(_saved);
-        UpdatePresetPanel();
+        UpdatePresetList();
         DeletePresetButton.Flyout.Hide();
     }
 
@@ -512,7 +693,7 @@ public sealed partial class ExportPdfDialog : ContentDialog
         try
         {
             await Task.Delay(180, token);
-            var options = BuildOptions();
+            var options = PreviewOptions();
             var layout = PdfExporter.GetLayout(options);
             var previewOrder = BuildPreviewOrder(layout.CardsPerSheet);
             temporaryPath = Path.Combine(Path.GetTempPath(), $"mpc-pdf-preview-{Guid.NewGuid():N}.pdf");
@@ -541,7 +722,9 @@ public sealed partial class ExportPdfDialog : ContentDialog
                     PdfBackPlacement.AtEnd => " · backs at the end",
                     _ => " · fronts only",
                 }
-                + (options.IncludeBacks && options.BackLayout == PdfBackLayout.Linear ? " · linear backs" : "");
+                + (options.IncludeBacks && options.BackLayout == PdfBackLayout.Linear ? " · linear backs" : "")
+                + (IsPrintSelected && _colorMode == ColorCorrectionMode.InApp && options.Color is { IsIdentity: false } ? " · in-app color" : "")
+                + (IsPrintSelected && _colorMode == ColorCorrectionMode.Driver ? " · driver color (approximate preview)" : "");
         }
         catch (OperationCanceledException)
         {
@@ -591,6 +774,7 @@ public sealed partial class ExportPdfDialog : ContentDialog
             BackLayout = (PdfBackLayout)Math.Max(0, PrintBackLayoutBox.SelectedIndex),
             BacksUpsideDown = PrintUpsideDownBox.IsChecked == true,
             ReverseBackOrder = PrintReverseBackOrderBox.IsChecked == true,
+            Color = _colorMode == ColorCorrectionMode.InApp ? CurrentInApp() : null,
         }
         : SheetOptions() with
         {
@@ -599,6 +783,11 @@ public sealed partial class ExportPdfDialog : ContentDialog
             BacksUpsideDown = PdfUpsideDownBox.IsChecked == true,
             ReverseBackOrder = PdfReverseBackOrderBox.IsChecked == true,
         };
+
+    /// <summary>The export options, except that Epson driver color is approximated in-app since the driver cannot render a preview.</summary>
+    private PrintPdfOptions PreviewOptions() => IsPrintSelected && _colorMode == ColorCorrectionMode.Driver
+        ? BuildOptions() with { Color = ColorAdjustment.ApproximateEpson(CurrentDriverSettings()) }
+        : BuildOptions();
 
     private MpcOrder BuildPreviewOrder(int cardsPerSheet) => new()
     {
@@ -611,6 +800,8 @@ public sealed partial class ExportPdfDialog : ContentDialog
 
     private void OnDialogClosed(ContentDialog sender, ContentDialogClosedEventArgs args)
     {
+        if (_isLoaded) _printStore.Save(_saved);
+        _driverColorTimer.Stop();
         _isLoaded = false;
         _printerVersion++;
         _previewCancellation?.Cancel();

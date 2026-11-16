@@ -118,6 +118,21 @@ internal static class PrinterDriver
         }
     });
 
+    /// <summary>Converts a full DEVMODE (public + private part) back into a PrintTicket.</summary>
+    public static string FromDevMode(string printer, byte[] devMode)
+    {
+        var buffer = Marshal.AllocHGlobal(devMode.Length);
+        try
+        {
+            Marshal.Copy(devMode, 0, buffer, devMode.Length);
+            return DevModeToTicket(printer, buffer);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
+
     /// <summary>Opens the driver's own preferences window. Returns the new ticket, or null if cancelled.</summary>
     public static string? ShowPreferences(nint ownerHwnd, string printer, string ticket)
     {

@@ -159,6 +159,23 @@ public sealed class SilhouettePdfExporterTests : IDisposable
     }
 
     [Fact]
+    public async Task ColorCorrectedExportStillProducesTheSameSheets()
+    {
+        var front = CreateImage("color-front.png", new Rgba(80, 120, 200));
+        var order = CreateOrder(3);
+        var source = new DictionaryImageSource(new Dictionary<string, string> { ["front"] = front });
+        var options = new PrintPdfOptions(PdfExportType.Normal, Backs: PdfBackPlacement.None);
+
+        var plain = await new PdfExporter().ExportAsync(order, Path.Combine(_root, "plain.pdf"), options, source);
+        var corrected = await new PdfExporter().ExportAsync(
+            order, Path.Combine(_root, "corrected.pdf"), options with { Color = new ColorAdjustment(Brightness: 100) }, source);
+
+        Assert.Equal(plain.Pages, corrected.Pages);
+        using var pdf = PdfReader.Open(Path.Combine(_root, "corrected.pdf"), PdfDocumentOpenMode.Import);
+        Assert.Equal(corrected.Pages, pdf.PageCount);
+    }
+
+    [Fact]
     public async Task LocalFrontAndBackImagesBypassDriveResolution()
     {
         var front = CreateImage("local-front.png", new Rgba(120, 40, 160));

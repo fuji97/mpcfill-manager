@@ -12,14 +12,14 @@
 
     <ContentDialog.Resources>
         <x:Double x:Key="ContentDialogMinWidth">980</x:Double>
-        <x:Double x:Key="ContentDialogMaxWidth">1080</x:Double>
-        <x:Double x:Key="ContentDialogMaxHeight">820</x:Double>
+        <x:Double x:Key="ContentDialogMaxWidth">1600</x:Double>
+        <x:Double x:Key="ContentDialogMaxHeight">1200</x:Double>
     </ContentDialog.Resources>
 
-    <Grid Width="920" Height="610" ColumnSpacing="28">
+    <Grid x:Name="RootGrid" ColumnSpacing="28">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*" />
-            <ColumnDefinition Width="340" />
+            <ColumnDefinition Width="460" />
         </Grid.ColumnDefinitions>
 
         <Grid Grid.Column="0" RowSpacing="10">
@@ -50,7 +50,7 @@
                        TextWrapping="Wrap" />
         </Grid>
 
-        <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
+        <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" Padding="0,0,16,0">
             <StackPanel Spacing="18">
                 <StackPanel Spacing="14">
                     <TextBlock Text="Card sheet" FontSize="16" FontWeight="SemiBold" />
@@ -135,7 +135,41 @@
                     <InfoBar x:Name="FlowWarning" IsOpen="False" IsClosable="False" Severity="Warning"
                              Title="Two-sided printing is off" />
 
-                    <StackPanel x:Name="PresetPanel" Visibility="Collapsed" Spacing="8">
+                    <StackPanel x:Name="ColorPanel" Visibility="Collapsed" Spacing="12">
+                        <TextBlock Text="Color" FontSize="16" FontWeight="SemiBold" />
+                        <ComboBox x:Name="ColorModeBox" Header="Color correction" HorizontalAlignment="Stretch"
+                                  SelectionChanged="OnColorModeChanged" AutomationProperties.Name="Color correction" />
+                        <TextBlock x:Name="ColorModeNote" TextWrapping="Wrap" Opacity="0.75" Visibility="Collapsed"
+                                   Text="Printer preferences currently use PhotoEnhance or ICM. Choose a mode here to replace it." />
+
+                        <StackPanel x:Name="DriverColorPanel" Visibility="Collapsed" Spacing="8">
+                            <ComboBox x:Name="DriverColorModeBox" Header="Color mode" HorizontalAlignment="Stretch"
+                                      SelectedIndex="0" SelectionChanged="OnDriverColorChanged"
+                                      AutomationProperties.Name="Epson color mode">
+                                <ComboBoxItem Content="EPSON Vivid" />
+                                <ComboBoxItem Content="EPSON Standard" />
+                                <ComboBoxItem Content="Adobe RGB" />
+                            </ComboBox>
+                            <Slider x:Name="DriverBrightness" Header="Brightness" Minimum="-25" Maximum="25" StepFrequency="1" ValueChanged="OnDriverColorChanged" />
+                            <Slider x:Name="DriverContrast" Header="Contrast" Minimum="-25" Maximum="25" StepFrequency="1" ValueChanged="OnDriverColorChanged" />
+                            <Slider x:Name="DriverSaturation" Header="Saturation" Minimum="-25" Maximum="25" StepFrequency="1" ValueChanged="OnDriverColorChanged" />
+                            <Slider x:Name="DriverCyan" Header="Cyan" Minimum="-25" Maximum="25" StepFrequency="1" ValueChanged="OnDriverColorChanged" />
+                            <Slider x:Name="DriverMagenta" Header="Magenta" Minimum="-25" Maximum="25" StepFrequency="1" ValueChanged="OnDriverColorChanged" />
+                            <Slider x:Name="DriverYellow" Header="Yellow" Minimum="-25" Maximum="25" StepFrequency="1" ValueChanged="OnDriverColorChanged" />
+                            <Button Content="Reset" Click="OnResetDriverColor" />
+                        </StackPanel>
+
+                        <StackPanel x:Name="InAppColorPanel" Visibility="Collapsed" Spacing="8">
+                            <Slider x:Name="InAppBrightness" Header="Brightness" Minimum="-100" Maximum="100" StepFrequency="1" ValueChanged="OnInAppColorChanged" />
+                            <Slider x:Name="InAppContrast" Header="Contrast" Minimum="-100" Maximum="100" StepFrequency="1" ValueChanged="OnInAppColorChanged" />
+                            <Slider x:Name="InAppSaturation" Header="Saturation" Minimum="-100" Maximum="100" StepFrequency="1" ValueChanged="OnInAppColorChanged" />
+                            <Slider x:Name="InAppGamma" Header="Midtones (gamma ×100)" Minimum="50" Maximum="200" StepFrequency="1" Value="100" ValueChanged="OnInAppColorChanged" />
+                            <Slider x:Name="InAppCyan" Header="Cyan ↔ Red" Minimum="-50" Maximum="50" StepFrequency="1" ValueChanged="OnInAppColorChanged" />
+                            <Slider x:Name="InAppMagenta" Header="Magenta ↔ Green" Minimum="-50" Maximum="50" StepFrequency="1" ValueChanged="OnInAppColorChanged" />
+                            <Slider x:Name="InAppYellow" Header="Yellow ↔ Blue" Minimum="-50" Maximum="50" StepFrequency="1" ValueChanged="OnInAppColorChanged" />
+                            <Button Content="Reset" Click="OnResetInAppColor" />
+                        </StackPanel>
+
                         <ComboBox x:Name="PresetBox" Header="Color preset" HorizontalAlignment="Stretch"
                                   SelectionChanged="OnPresetChanged" AutomationProperties.Name="Color preset" />
                         <StackPanel Orientation="Horizontal" Spacing="8">
@@ -162,7 +196,7 @@
                                 </Button.Flyout>
                             </Button>
                         </StackPanel>
-                        <TextBlock Text="A preset stores this printer's driver settings, including color adjustments made in Printer preferences. Changing a driver setting afterwards returns to Current driver settings."
+                        <TextBlock Text="A preset stores the color correction mode, its values, and this printer's driver settings."
                                    TextWrapping="Wrap" Opacity="0.75" />
                     </StackPanel>
 

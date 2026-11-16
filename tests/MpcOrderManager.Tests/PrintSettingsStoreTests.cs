@@ -18,6 +18,7 @@ public sealed class PrintSettingsStoreTests : IDisposable
 
         Assert.Empty(loaded.Presets);
         Assert.Empty(loaded.LastPresets);
+        Assert.Empty(loaded.ColorStates!);
         Assert.False(loaded.PrintSelected);
         Assert.Equal(PrintFlow.ManualTwoSided, loaded.LastFlow);
         Assert.Equal("<t/>", loaded.Tickets["p"]);
@@ -30,8 +31,15 @@ public sealed class PrintSettingsStoreTests : IDisposable
         var saved = SavedPrintSettings.Empty with
         {
             LastPrinter = "P",
-            Presets = new(StringComparer.OrdinalIgnoreCase) { ["P"] = new() { ["Matte"] = "<m/>" } },
+            Presets = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["P"] = new() { ["Matte"] = new SavedColorPreset("<m/>", ColorCorrectionMode.InApp, new ColorAdjustment(Brightness: 10)) },
+            },
             LastPresets = new(StringComparer.OrdinalIgnoreCase) { ["P"] = "Matte" },
+            ColorStates = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["P"] = new SavedColorState(ColorCorrectionMode.Driver, new ColorAdjustment(Saturation: -20)),
+            },
             PrintSelected = true,
             LastFlow = PrintFlow.AutomaticTwoSided,
         };
@@ -39,7 +47,11 @@ public sealed class PrintSettingsStoreTests : IDisposable
         store.Save(saved);
         var loaded = store.Load();
 
-        Assert.Equal("<m/>", loaded.Presets["p"]["matte"]);
+        var preset = loaded.Presets["p"]["matte"];
+        Assert.Equal("<m/>", preset.Ticket);
+        Assert.Equal(ColorCorrectionMode.InApp, preset.Mode);
+        Assert.Equal(new ColorAdjustment(Brightness: 10), preset.InApp);
+        Assert.Equal(new SavedColorState(ColorCorrectionMode.Driver, new ColorAdjustment(Saturation: -20)), loaded.ColorStates!["p"]);
         Assert.Equal("Matte", loaded.LastPresets["p"]);
         Assert.True(loaded.PrintSelected);
         Assert.Equal(PrintFlow.AutomaticTwoSided, loaded.LastFlow);

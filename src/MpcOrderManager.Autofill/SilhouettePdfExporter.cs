@@ -2,6 +2,7 @@ using MpcOrderManager.Models;
 using MpcOrderManager.Services;
 using PdfSharp.Drawing;
 using PdfSharp.Pdf;
+using SkiaSharp;
 
 namespace MpcOrderManager.Autofill;
 
@@ -42,7 +43,8 @@ public sealed record PrintPdfOptions(
     PdfBackPlacement Backs = PdfBackPlacement.Alternated,
     bool BacksUpsideDown = false,
     bool ReverseBackOrder = false,
-    PdfBackLayout BackLayout = PdfBackLayout.Mirrored)
+    PdfBackLayout BackLayout = PdfBackLayout.Mirrored,
+    ColorAdjustment? Color = null)
 {
     public bool IncludeBacks => Backs != PdfBackPlacement.None;
 
@@ -395,7 +397,7 @@ public sealed class SilhouettePdfExporter
             ? $"Use with {layout.CuttingTemplate}; print at actual size with long-edge duplex binding."
             : "Print at actual size; use long-edge duplex binding when backs are included.";
         document.Info.Creator = "MPC Order Manager";
-        using var images = new PdfImageCache();
+        using var images = new PdfImageCache(options.Color);
 
         var registration = options.Type == PdfExportType.Silhouette ? options.RegistrationMarks : (SilhouetteRegistrationMarks?)null;
         var sheets = new List<PreparedSlot[]>();
@@ -635,7 +637,7 @@ public sealed class SilhouettePdfExporter
     private sealed record FaceReference(string Key, string? LocalPath, CardSlot? Slot, string Id, string? Name);
     private sealed record PreparedSlot(string FrontPath, string? BackPath);
 
-    private sealed class PdfImageCache : IDisposable
+    private sealed class PdfImageCache(ColorAdjustment? color) : IDisposable
     {
         private readonly Dictionary<string, XImage> _images = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<Stream> _backingStreams = [];
@@ -647,9 +649,9 @@ public sealed class SilhouettePdfExporter
 
             try
             {
-                cached = XImage.FromFile(path);
+                cached = color is { IsIdentity: false } ? FromCorrected(path, color) : XImage.FromFile(path);
             }
-            catch (Exception firstError)
+            catch (Exception firstError) when (color is not { IsIdentity: false })
             {
                 try
                 {
@@ -669,6 +671,25 @@ public sealed class SilhouettePdfExporter
 
             _images[path] = cached;
             return cached;
+        }
+
+        private XImage FromCorrected(string path, ColorAdjustment adjustment)
+        {
+            try
+            {
+                using var decoded = MpcOrderManager.Services.ImageCodec.Decode(path, SKAlphaType.Unpremul);
+                MpcOrderManager.Services.ColorCorrection.Apply(decoded, adjustment);
+                var stream = new MemoryStream();
+                MpcOrderManager.Services.ImageCodec.SavePng(decoded, stream);
+                stream.Position = 0;
+                var image = XImage.FromStream(stream);
+                _backingStreams.Add(stream);
+                return image;
+            }
+            catch (Exception error)
+            {
+                throw new InvalidOperationException($"Could not embed image '{path}' in the PDF.", error);
+            }
         }
 
         public void Dispose()

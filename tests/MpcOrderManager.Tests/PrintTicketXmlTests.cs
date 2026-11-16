@@ -58,7 +58,7 @@ public sealed class PrintTicketXmlTests
         var features = PrintTicketXml.UserEditable(PrintTicketXml.ParseCapabilities(Capabilities));
 
         Assert.Equal(
-            [Psk + "PageInputBin", PrintTicketXml.Duplex, PrintTicketXml.MediaType, PrintTicketXml.OutputColor],
+            [Psk + "PageInputBin", PrintTicketXml.Duplex, PrintTicketXml.MediaType, Psk + "PageOutputColor"],
             features.Select(f => f.Name));
         var bin = features[0];
         Assert.Equal("Origine carta", bin.DisplayName);
@@ -98,7 +98,6 @@ public sealed class PrintTicketXmlTests
     {
         var capabilities = PrintTicketXml.ParseCapabilities(Capabilities);
         Assert.True(PrintTicketXml.SupportsAutomaticTwoSided(capabilities));
-        Assert.True(PrintTicketXml.SupportsColor(capabilities));
 
         var minimal = PrintTicketXml.ParseCapabilities("""
             <psf:PrintCapabilities version="1"
@@ -107,7 +106,6 @@ public sealed class PrintTicketXmlTests
               <psf:Feature name="psk:JobDuplexAllDocumentsContiguously"><psf:Option name="psk:OneSided" /></psf:Feature>
             </psf:PrintCapabilities>
             """);
-        Assert.False(PrintTicketXml.SupportsColor(minimal));
         Assert.False(PrintTicketXml.SupportsAutomaticTwoSided(minimal));
     }
 
