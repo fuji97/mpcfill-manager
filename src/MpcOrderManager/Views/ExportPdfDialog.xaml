@@ -153,7 +153,7 @@
                             </controls:SettingsCard>
                         </controls:SettingsExpander.Items>
                     </controls:SettingsExpander>
-                    <InfoBar IsOpen="True" IsClosable="False" Severity="Informational"
+                    <InfoBar x:Name="PrintingNote" IsOpen="True" IsClosable="False" Severity="Informational"
                              Title="Printing" Margin="0,8,0,0"
                              Message="Print at actual size (100%). For two-sided cards, choose long-edge duplex binding." />
                 </StackPanel>

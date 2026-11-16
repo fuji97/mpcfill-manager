@@ -4,6 +4,7 @@ using CommunityToolkit.WinUI.Controls;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media.Imaging;
 using MpcOrderManager.Autofill;
 using MpcOrderManager.Models;
@@ -104,6 +105,32 @@ public sealed partial class ExportPdfDialog : ContentDialog
         UpdateFlowDescription();
         QueuePreview();
         _ = LoadPrintersAsync();
+        // After the first layout, so the sections do not fly in from the corner.
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, AnimateLayoutShifts);
+    }
+
+    /// <summary>
+    /// The expander animates only its content; the layout below it jumps. Sliding every stacked element
+    /// to its new offset makes opening and closing sections (and the accordion) move smoothly.
+    /// </summary>
+    private void AnimateLayoutShifts()
+    {
+        FrameworkElement[] stacked =
+        [
+            SheetExpander, PdfPanel, PrintPanel, BacksExpander, PrintingNote,
+            PrinterError, FlowWarning, PrinterExpander, ColorExpander, AdvancedExpander,
+        ];
+        foreach (var element in stacked)
+        {
+            var visual = ElementCompositionPreview.GetElementVisual(element);
+            var slide = visual.Compositor.CreateVector3KeyFrameAnimation();
+            slide.Target = "Offset";
+            slide.Duration = TimeSpan.FromMilliseconds(250);
+            slide.InsertExpressionKeyFrame(1f, "this.FinalValue");
+            var animations = visual.Compositor.CreateImplicitAnimationCollection();
+            animations["Offset"] = slide;
+            visual.ImplicitAnimations = animations;
+        }
     }
 
     private void OnOutputChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
@@ -706,6 +733,8 @@ public sealed partial class ExportPdfDialog : ContentDialog
     // Accordion: opening a section closes the others.
     private void OnSectionExpanded(object? sender, EventArgs e)
     {
+        // The parser raises Expanded for IsExpanded="True" while later sections do not exist yet.
+        if (!_isLoaded) return;
         foreach (var section in new[] { SheetExpander, BacksExpander, PrinterExpander, ColorExpander, AdvancedExpander })
             if (!ReferenceEquals(section, sender)) section.IsExpanded = false;
     }
