@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/fuji97/mpcfill-manager/compare/v0.2.0...v0.3.0) (2026-11-16)
+
+
+### Features
+
+* **ui:** print flows, export dialog, picker and menu-bar top bar ([8646dcf](https://github.com/fuji97/mpcfill-manager/commit/8646dcff5b760c40b33818c33bd49eaf49b3a5b5))
+
 ## [0.2.0](https://github.com/fuji97/mpcfill-manager/compare/v0.1.4...v0.2.0) (2026-10-27)
 
 
