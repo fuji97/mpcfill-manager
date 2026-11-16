@@ -1,4 +1,5 @@
 using System.Text.Json;
+using MpcOrderManager.Printing;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -6,6 +7,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using MpcOrderManager.Models;
 using MpcOrderManager.Services;
 using MpcOrderManager.Autofill;
 using MpcOrderManager.ViewModels;
@@ -449,12 +451,18 @@ public sealed partial class MainWindow : Window
 
         var order = ViewModel.BuildCurrentOrder();
         var source = new CachedAutofillImageSource(ViewModel.ImageCache);
-        var dialog = new ExportPdfDialog(order, source) { XamlRoot = Content.XamlRoot };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        var dialog = new ExportPdfDialog(order, source, Hwnd) { XamlRoot = Content.XamlRoot };
+        var choice = await dialog.ShowAsync();
+        if (choice == ContentDialogResult.None)
         {
             return;
         }
         var options = dialog.Options;
+        if (choice == ContentDialogResult.Secondary)
+        {
+            await PrintPdfAsync(order, source, options, dialog.PrinterName!, dialog.PrintTicket!);
+            return;
+        }
 
         var picker = new FileSavePicker
         {
@@ -506,6 +514,71 @@ public sealed partial class MainWindow : Window
         catch (Exception ex)
         {
             await ShowMessageAsync("PDF export failed", ex.Message);
+        }
+        finally
+        {
+            ViewModel.IsBusy = false;
+        }
+    }
+
+    /// <summary>Exports the PDF to a temp folder and prints it through the driver settings chosen in the dialog.</summary>
+    private async Task PrintPdfAsync(MpcOrder order, CachedAutofillImageSource source, PrintPdfOptions options,
+        string printer, string ticket)
+    {
+        ViewModel.IsBusy = true;
+        try
+        {
+            using var temp = new ScopedTempDirectory("pdf-print-source");
+            var pdf = Path.Combine(temp.Path, "cards.pdf");
+            var exportProgress = new Progress<SilhouettePdfProgress>(p =>
+                ViewModel.Status = $"Preparing print images… {p.CompletedImages}/{p.TotalImages} — {p.CurrentImage}");
+            var result = await new PdfExporter().ExportAsync(order, pdf, options, source, exportProgress);
+
+            var layout = PdfExporter.GetLayout(options);
+            var devMode = await Task.Run(() =>
+            {
+                var caps = PrintTicketXml.ParseCapabilities(PrinterDriver.GetCapabilities(printer, ticket));
+                var forced = PrintTicketXml.ForcedSelections(
+                    options.PaperSize == SilhouettePaperSize.Letter, layout.PageWidthMm > layout.PageHeightMm, caps);
+                return PrinterDriver.ToDevMode(printer,
+                    PrinterDriver.MergeAndValidate(printer, ticket, PrintTicketXml.BuildDelta(forced)));
+            });
+
+            var progress = new Progress<string>(s => ViewModel.Status = s);
+            var jobName = options.Type == PdfExportType.Silhouette ? "Silhouette cards" : "Cards";
+            var printedPages = result.Pages;
+            if (options.Backs == PdfBackPlacement.AtEnd)
+            {
+                await PdfPrinting.PrintAsync(pdf, printer, devMode, 0, result.Sheets, jobName + " (fronts)", progress);
+                var prompt = new ContentDialog
+                {
+                    XamlRoot = Content.XamlRoot,
+                    Title = "Print the backs",
+                    Content = $"Fronts were sent to {printer}. When they finish, reload the printed sheets as your "
+                        + "printer's manual describes for two-sided printing, then print the backs.",
+                    PrimaryButtonText = "Print backs",
+                    CloseButtonText = "Cancel",
+                    DefaultButton = ContentDialogButton.Primary,
+                };
+                if (await prompt.ShowAsync() == ContentDialogResult.Primary)
+                {
+                    await PdfPrinting.PrintAsync(pdf, printer, devMode, result.Sheets, result.Sheets, jobName + " (backs)", progress);
+                }
+                else
+                {
+                    printedPages = result.Sheets;
+                }
+            }
+            else
+            {
+                await PdfPrinting.PrintAsync(pdf, printer, devMode, 0, result.Pages, jobName, progress);
+            }
+
+            ViewModel.Status = $"Sent {printedPages} page(s) to {printer}.";
+        }
+        catch (Exception ex)
+        {
+            await ShowMessageAsync("Printing failed", ex.Message);
         }
         finally
         {

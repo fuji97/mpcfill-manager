@@ -4,7 +4,9 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="Export PDF"
-    PrimaryButtonText="Choose PDF"
+    PrimaryButtonText="Save PDF…"
+    SecondaryButtonText="Print…"
+    IsSecondaryButtonEnabled="False"
     CloseButtonText="Cancel"
     DefaultButton="Primary"
     Closed="OnDialogClosed"
@@ -77,7 +79,7 @@
                         <ComboBoxItem Content="At the end" />
                     </ComboBox>
                     <ComboBox x:Name="NormalBackLayoutBox" Header="Back layout" SelectedIndex="0"
-                              HorizontalAlignment="Stretch" SelectionChanged="OnSettingChanged"
+                              HorizontalAlignment="Stretch" SelectionChanged="OnBackLayoutChanged"
                               AutomationProperties.Name="Back layout in normal PDF">
                         <ComboBoxItem Content="Mirrored (automatic duplex)" />
                         <ComboBoxItem Content="Linear (same position as front)" />
@@ -117,7 +119,7 @@
                         <ComboBoxItem Content="At the end" />
                     </ComboBox>
                     <ComboBox x:Name="SilhouetteBackLayoutBox" Header="Back layout" SelectedIndex="0"
-                              HorizontalAlignment="Stretch" SelectionChanged="OnSettingChanged"
+                              HorizontalAlignment="Stretch" SelectionChanged="OnBackLayoutChanged"
                               AutomationProperties.Name="Back layout in Silhouette PDF">
                         <ComboBoxItem Content="Mirrored (automatic duplex)" />
                         <ComboBoxItem Content="Linear (same position as front)" />
@@ -131,6 +133,19 @@
                     <HyperlinkButton Content="Silhouette Card Maker templates and instructions"
                                      NavigateUri="https://github.com/Alan-Cha/silhouette-card-maker/tree/main/cutting_templates"
                                      Padding="0" />
+                </StackPanel>
+
+                <StackPanel x:Name="PrinterPanel" Spacing="14">
+                    <TextBlock Text="Printer" FontSize="16" FontWeight="SemiBold" />
+                    <ComboBox x:Name="PrinterBox" Header="Printer" HorizontalAlignment="Stretch"
+                              SelectionChanged="OnPrinterChanged" AutomationProperties.Name="Printer" />
+                    <ProgressRing x:Name="PrinterProgress" IsActive="False" Width="20" Height="20" HorizontalAlignment="Left" />
+                    <StackPanel x:Name="PrinterFeaturesPanel" Spacing="14" />
+                    <Button x:Name="PrinterPreferencesButton" Content="Printer preferences…" IsEnabled="False"
+                            Click="OnPrinterPreferences" AutomationProperties.Name="Open the printer's own preferences window" />
+                    <InfoBar x:Name="PrinterError" IsOpen="False" IsClosable="False" Severity="Warning" Title="Printer unavailable" />
+                    <TextBlock Text="Paper size and orientation come from the PDF; borderless is always off so cards print at actual size."
+                               TextWrapping="Wrap" Opacity="0.75" />
                 </StackPanel>
             </StackPanel>
         </ScrollViewer>
