@@ -2,10 +2,22 @@ using System.Text.Json;
 
 namespace MpcOrderManager.Services;
 
-/// <summary>Per-printer settings: the printer used last and each printer's full validated PrintTicket XML.</summary>
-public sealed record SavedPrintSettings(string? LastPrinter, Dictionary<string, string> Tickets)
+/// <summary>
+/// Per-printer settings: the printer used last, each printer's validated PrintTicket XML, its named color
+/// presets, and the last output mode and print flow.
+/// </summary>
+public sealed record SavedPrintSettings(
+    string? LastPrinter,
+    Dictionary<string, string> Tickets,
+    Dictionary<string, Dictionary<string, string>> Presets,   // printer -> preset name -> ticket XML
+    Dictionary<string, string> LastPresets,                   // printer -> preset name in use
+    bool PrintSelected = false,
+    PrintFlow LastFlow = PrintFlow.ManualTwoSided)            // defaults also cover files written before these fields existed
 {
-    public static SavedPrintSettings Empty => new(null, new(StringComparer.OrdinalIgnoreCase));
+    public static SavedPrintSettings Empty =>
+        new(null, NewMap(), new(StringComparer.OrdinalIgnoreCase), NewMap(), false, PrintFlow.ManualTwoSided);
+
+    private static Dictionary<string, string> NewMap() => new(StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>Persists print settings independently of any order or project file.</summary>
@@ -31,8 +43,12 @@ public sealed class PrintSettingsStore
             if (saved is null) return SavedPrintSettings.Empty;
             return saved with
             {
-                Tickets = new Dictionary<string, string>(
-                    saved.Tickets ?? new Dictionary<string, string>(), StringComparer.OrdinalIgnoreCase),
+                Tickets = Normalise(saved.Tickets),
+                Presets = new Dictionary<string, Dictionary<string, string>>(
+                    (saved.Presets ?? []).Select(p => KeyValuePair.Create(p.Key, Normalise(p.Value))),
+                    StringComparer.OrdinalIgnoreCase),
+                LastPresets = Normalise(saved.LastPresets),
+                LastFlow = Enum.IsDefined(saved.LastFlow) ? saved.LastFlow : PrintFlow.ManualTwoSided,
             };
         }
         catch (IOException)
@@ -48,6 +64,9 @@ public sealed class PrintSettingsStore
             return SavedPrintSettings.Empty;
         }
     }
+
+    private static Dictionary<string, string> Normalise(Dictionary<string, string>? map) =>
+        new(map ?? [], StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Atomically replaces the local cache. Storage failures never block printing.</summary>
     public void Save(SavedPrintSettings value)

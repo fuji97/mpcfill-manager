@@ -1,5 +1,6 @@
 using MpcOrderManager.Autofill;
 using MpcOrderManager.Models;
+using MpcOrderManager.Services;
 using PdfSharp.Pdf.IO;
 using Xunit;
 
@@ -50,6 +51,26 @@ public sealed class SilhouettePdfExporterTests : IDisposable
     [Fact]
     public void UndefinedBackLayoutIsRejected() =>
         Assert.Throws<ArgumentOutOfRangeException>(() => new PrintPdfOptions(BackLayout: (PdfBackLayout)99).Validate());
+
+    [Fact]
+    public void WithFlow_SetsBackSettingsPerFlow()
+    {
+        var manual = new PrintPdfOptions(PdfExportType.Normal).WithFlow(PrintFlow.ManualTwoSided);
+        Assert.Equal(
+            (PdfBackPlacement.AtEnd, PdfBackLayout.Mirrored, false, true),
+            (manual.Backs, manual.BackLayout, manual.BacksUpsideDown, manual.ReverseBackOrder));
+
+        var automatic = new PrintPdfOptions(PdfExportType.Silhouette).WithFlow(PrintFlow.AutomaticTwoSided);
+        Assert.Equal(
+            (PdfBackPlacement.Alternated, PdfBackLayout.Mirrored, true, false),
+            (automatic.Backs, automatic.BackLayout, automatic.BacksUpsideDown, automatic.ReverseBackOrder));
+
+        var fronts = new PrintPdfOptions(PdfExportType.Silhouette, SilhouettePaperSize.Letter,
+            SilhouetteRegistrationMarks.Four).WithFlow(PrintFlow.FrontsOnly);
+        Assert.Equal(
+            (PdfBackPlacement.None, SilhouettePaperSize.Letter, SilhouetteRegistrationMarks.Four),
+            (fronts.Backs, fronts.PaperSize, fronts.RegistrationMarks));
+    }
 
     [Theory]
     [InlineData(SilhouetteRegistrationMarks.Three)]

@@ -483,12 +483,12 @@ public sealed partial class MainWindow : Window
         var source = new CachedAutofillImageSource(ViewModel.ImageCache);
         var dialog = new ExportPdfDialog(order, source, Hwnd) { XamlRoot = Content.XamlRoot };
         var choice = await dialog.ShowAsync();
-        if (choice == ContentDialogResult.None)
+        if (choice != ContentDialogResult.Primary)
         {
             return;
         }
         var options = dialog.Options;
-        if (choice == ContentDialogResult.Secondary)
+        if (dialog.IsPrintSelected)
         {
             await PrintPdfAsync(order, source, options, dialog.PrinterName!, dialog.PrintTicket!);
             return;
@@ -583,9 +583,17 @@ public sealed partial class MainWindow : Window
                 var prompt = new ContentDialog
                 {
                     XamlRoot = Content.XamlRoot,
-                    Title = "Print the backs",
-                    Content = $"Fronts were sent to {printer}. When they finish, reload the printed sheets as your "
-                        + "printer's manual describes for two-sided printing, then print the backs.",
+                    Title = "Re-feed the sheets",
+                    Content = new TextBlock
+                    {
+                        TextWrapping = TextWrapping.Wrap,
+                        Text = $"{result.Sheets} front sheet(s) were sent to {printer}. Wait until they have all come out, then put them back in for the backs:\n\n"
+                            + "• Keep the stack in the order it came out. Don't shuffle it or turn the whole stack around.\n\n"
+                            + "• In a cassette or tray: put the stack in as it came out, printed side up, so the blank side faces down.\n\n"
+                            + "• In a rear feed slot: take the top sheet, turn it over so the blank side faces up, and feed it. Repeat with the next sheet.\n\n"
+                            + "• The edge that came out of the printer first goes in first.\n\n"
+                            + "First time with this printer or paper? Re-feed one sheet, print, and check the alignment before the rest.",
+                    },
                     PrimaryButtonText = "Print backs",
                     CloseButtonText = "Cancel",
                     DefaultButton = ContentDialogButton.Primary,

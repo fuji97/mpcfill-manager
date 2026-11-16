@@ -1,4 +1,5 @@
 using MpcOrderManager.Models;
+using MpcOrderManager.Services;
 using PdfSharp.Drawing;
 using PdfSharp.Pdf;
 
@@ -44,6 +45,30 @@ public sealed record PrintPdfOptions(
     PdfBackLayout BackLayout = PdfBackLayout.Mirrored)
 {
     public bool IncludeBacks => Backs != PdfBackPlacement.None;
+
+    /// <summary>The back settings a print flow needs; the sheet fields (type, paper, marks) are kept.</summary>
+    public PrintPdfOptions WithFlow(PrintFlow flow) => flow switch
+    {
+        PrintFlow.FrontsOnly => this with { Backs = PdfBackPlacement.None },
+        PrintFlow.AutomaticTwoSided => this with
+        {
+            Backs = PdfBackPlacement.Alternated,
+            BackLayout = PdfBackLayout.Mirrored,
+            BacksUpsideDown = Type == PdfExportType.Silhouette,
+            ReverseBackOrder = false,
+        },
+        // Both jobs share one driver ticket, so the driver's own reverse-order setting applies to both.
+        // If the user reloads the stack as it came out (top sheet first), the backs job sent in reverse
+        // order always meets its fronts, whether the driver reverses or not.
+        PrintFlow.ManualTwoSided => this with
+        {
+            Backs = PdfBackPlacement.AtEnd,
+            BackLayout = PdfBackLayout.Mirrored,
+            BacksUpsideDown = Type == PdfExportType.Silhouette,
+            ReverseBackOrder = true,
+        },
+        _ => throw new ArgumentOutOfRangeException(nameof(flow)),
+    };
 
     public void Validate()
     {

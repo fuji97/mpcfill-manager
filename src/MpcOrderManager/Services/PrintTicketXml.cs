@@ -12,6 +12,10 @@ public static class PrintTicketXml
     public static readonly XNamespace Psf = "http://schemas.microsoft.com/windows/2003/08/printing/printschemaframework";
     public static readonly XNamespace Psk = "http://schemas.microsoft.com/windows/2003/08/printing/printschemakeywords";
     public static readonly XName Duplex = Psk + "JobDuplexAllDocumentsContiguously";
+    public static readonly XName MediaType = Psk + "PageMediaType";
+    public static readonly XName InputBin = Psk + "PageInputBin";
+    public static readonly XName OutputColor = Psk + "PageOutputColor";
+    public static readonly XName TwoSidedLongEdge = Psk + "TwoSidedLongEdge";
 
     private static readonly XName PageMediaSize = Psk + "PageMediaSize";
     private static readonly XName PageOrientation = Psk + "PageOrientation";
@@ -125,6 +129,36 @@ public static class PrintTicketXml
             var supported = capabilities.FirstOrDefault(f => f.Name == feature);
             if (supported is not null && supported.Options.Any(o => o.Name == option))
                 result[feature] = option;
+        }
+
+        return result;
+    }
+
+    public static bool SupportsAutomaticTwoSided(IReadOnlyList<PrinterFeature> capabilities) =>
+        capabilities.Any(f => f.Name == Duplex && f.Options.Any(o => o.Name == TwoSidedLongEdge));
+
+    public static bool SupportsColor(IReadOnlyList<PrinterFeature> capabilities) =>
+        capabilities.Any(f => f.Name == OutputColor && f.Options.Any(o => o.Name == Psk + "Color"));
+
+    /// <summary>The driver selections a print flow needs, limited to what the printer offers.</summary>
+    public static IReadOnlyDictionary<XName, XName> FlowSelections(
+        PrintFlow flow, IReadOnlyList<PrinterFeature> capabilities)
+    {
+        var result = new Dictionary<XName, XName>();
+
+        void Select(XName feature, Func<PrinterOption, bool> match)
+        {
+            var option = capabilities.FirstOrDefault(f => f.Name == feature)?.Options.FirstOrDefault(match);
+            if (option is not null) result[feature] = option.Name;
+        }
+
+        var automatic = flow == PrintFlow.AutomaticTwoSided;
+        Select(Duplex, o => o.Name == (automatic ? TwoSidedLongEdge : Psk + "OneSided"));
+        if (automatic)
+        {
+            Select(MediaType, o => o.Name == Psk + "Plain");
+            // ET-8500: automatic duplex only feeds plain paper from the lower cassette.
+            Select(InputBin, o => o.Name.LocalName == "Cassette2");
         }
 
         return result;
