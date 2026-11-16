@@ -299,11 +299,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// Loads orders and merges them. When the files disagree on the global cardback the
-    /// caller is asked to choose via <paramref name="resolveCardback"/>.
+    /// caller is asked to choose via <paramref name="resolveCardback"/>. A path present in
+    /// <paramref name="groupNames"/> loads into that group instead of one named after the file.
     /// </summary>
     public async Task LoadFilesAsync(
         IReadOnlyList<string> paths,
-        Func<IReadOnlyList<CardbackOption>, Task<CardbackOption?>> resolveCardback)
+        Func<IReadOnlyList<CardbackOption>, Task<CardbackOption?>> resolveCardback,
+        IReadOnlyDictionary<string, string>? groupNames = null)
     {
         if (paths.Count == 0)
         {
@@ -321,6 +323,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 try
                 {
                     var loaded = await Task.Run(() => OrderXmlSerializer.LoadSkippingInvalidSlots(path)).ConfigureAwait(true);
+                    if (groupNames is not null && groupNames.TryGetValue(path, out var groupName))
+                    {
+                        foreach (var slot in loaded.Order.Slots) slot.SourceFile = groupName;
+                        loaded.Order.SourceFiles.Clear();
+                        loaded.Order.SourceFiles.Add(groupName);
+                    }
+
                     orders.Add(loaded.Order);
                     if (loaded.SkippedSlotReferences > 0)
                     {
@@ -383,7 +392,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
             // Newly opened paths, plus whatever was already tracked for cards carried over
             // from the current screen (BuildCurrentOrder above has no path of its own to add).
-            LoadedFilePaths.AddRange(paths.Select(path => Path.GetFileName(path) ?? path));
+            LoadedFilePaths.AddRange(paths.Select(path =>
+                groupNames is not null && groupNames.TryGetValue(path, out var groupName)
+                    ? groupName
+                    : Path.GetFileName(path) ?? path));
 
             Status = $"Loaded {merged.Quantity} cards from {merged.SourceFiles.Count} file(s)."
                      + (failures.Count > 0 ? " " + string.Join("; ", failures) : string.Empty);

@@ -325,7 +325,37 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        await ViewModel.LoadFilesAsync(paths, ResolveCardbackConflictAsync);
+        // Each dropped file becomes one group; the user names it (default: the file name).
+        var groupNames = new Dictionary<string, string>();
+        var accepted = new List<string>();
+        foreach (var path in paths)
+        {
+            var name = await PromptGroupNameAsync(Path.GetFileNameWithoutExtension(path));
+            if (name is null) continue;
+            accepted.Add(path);
+            groupNames[path] = name;
+        }
+
+        await ViewModel.LoadFilesAsync(accepted, ResolveCardbackConflictAsync, groupNames);
+    }
+
+    /// <summary>Asks for a group name; null when cancelled, the default when left blank.</summary>
+    private async Task<string?> PromptGroupNameAsync(string defaultName)
+    {
+        var nameBox = new TextBox { PlaceholderText = "Group name", Text = defaultName };
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Content.XamlRoot,
+            Title = $"Load \"{defaultName}\" as a group",
+            Content = nameBox,
+            PrimaryButtonText = "Load",
+            CloseButtonText = "Skip",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return null;
+        var name = nameBox.Text.Trim();
+        return name.Length == 0 ? defaultName : name;
     }
 
     private static bool IsXml(StorageFile file) =>
