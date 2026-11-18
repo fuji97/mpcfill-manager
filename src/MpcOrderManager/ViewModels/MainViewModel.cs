@@ -23,7 +23,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private int _validationVersion;
     private string _appliedQuickSearchText = string.Empty;
 
-    // Set while a project/session is applied or reset, so loading never marks it dirty.
+    // Set while a project/session is applied, so loading never marks it dirty.
     private bool _applyingProject;
     private int _changeCount;
 
@@ -569,8 +569,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// Resets the view model to the same state it has on startup — empty cards, no
-    /// group backs, default stock/foil, no explicit groups. Used by "New project" and
-    /// the close-cancel path so neither inherits a previous project's global settings.
+    /// group backs, default stock/foil, no explicit groups, not dirty. Used by "New project"
+    /// so it does not inherit a previous project's global settings.
     /// </summary>
     public void Reset()
     {
@@ -586,6 +586,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _groupsBySourceFile.Clear();
         _cardInfoById.Clear();
         _selectionObservedCards.Clear();
+        LoadedFiles.Clear();
+        LoadedFilePaths.Clear();
 
         _groupBacks.Clear();
         Stock = OrderDetails.DefaultStock;

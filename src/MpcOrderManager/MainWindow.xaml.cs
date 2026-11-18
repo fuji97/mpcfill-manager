@@ -27,7 +27,8 @@ public sealed partial class MainWindow : Window
     private readonly SessionStore _sessionStore = new();
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _sessionWriteTimer;
 
-    // Until the last session is restored, an autosave would overwrite or delete it.
+    // Set once this instance owns the session and has restored it: an earlier autosave would
+    // overwrite or delete it, and an instance that does not own it never writes it.
     private bool _sessionRestored;
 
     /// <summary>The last card explicitly clicked (not ctrl/shift), anchoring a shift-click range.</summary>
@@ -70,6 +71,7 @@ public sealed partial class MainWindow : Window
                 App.LogException("Session save on close", ex);
             }
 
+            _sessionStore.Dispose();
             ViewModel.Dispose();
         };
         Title = "MPC Order Manager";
@@ -115,21 +117,25 @@ public sealed partial class MainWindow : Window
     /// </summary>
     internal async Task RestoreSessionAsync(string? commandLineProjectPath)
     {
-        try
+        // Another running instance owns the session; this one neither restores nor autosaves it.
+        if (_sessionStore.TryAcquireOwnership())
         {
-            var session = await ViewModel.RestoreSessionAsync(_sessionStore, ex => App.LogException("Session restore", ex));
-            if (session is not null)
+            try
             {
-                SetProjectFilePath(session.ProjectPath);
+                var session = await ViewModel.RestoreSessionAsync(_sessionStore, ex => App.LogException("Session restore", ex));
+                if (session is not null)
+                {
+                    SetProjectFilePath(session.ProjectPath);
+                }
             }
-        }
-        catch (Exception ex)
-        {
-            App.LogException("Session restore", ex);
-        }
-        finally
-        {
-            _sessionRestored = true;
+            catch (Exception ex)
+            {
+                App.LogException("Session restore", ex);
+            }
+            finally
+            {
+                _sessionRestored = true;
+            }
         }
 
         if (commandLineProjectPath is not null)
@@ -178,7 +184,7 @@ public sealed partial class MainWindow : Window
 
     /// <summary>
     /// Writes the working set to the session store, or deletes the session when there is nothing
-    /// to restore. Does nothing until the previous session has been restored.
+    /// to restore. Does nothing until this instance owns the session and has restored it.
     /// </summary>
     private Task QueueSessionWrite()
     {
@@ -887,7 +893,10 @@ public sealed partial class MainWindow : Window
         {
             XamlRoot = Content.XamlRoot,
             Title = "Open project?",
-            Content = $"This replaces the {ViewModel.Quantity} cards currently loaded with the contents of the project.",
+            // A dirty restored session can hold only empty groups, so there may be no cards to count.
+            Content = ViewModel.HasCards
+                ? $"This replaces the {ViewModel.Quantity} cards currently loaded with the contents of the project."
+                : "This replaces the current project and its unsaved changes with the contents of the project.",
             PrimaryButtonText = "Open",
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Close,
@@ -1642,10 +1651,7 @@ public sealed partial class MainWindow : Window
 
         if (await dialog.ShowAsync() == ContentDialogResult.Primary)
         {
-            ViewModel.RemoveCards(ViewModel.Cards.ToList());
-            ViewModel.LoadedFiles.Clear();
-            ViewModel.LoadedFilePaths.Clear();
-            ViewModel.IsDirty = false;
+            ViewModel.Reset();
             // With nothing left and no path, this deletes the session files.
             SetProjectFilePath(null);
         }
