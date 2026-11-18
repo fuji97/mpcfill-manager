@@ -3,7 +3,10 @@ using System.Text.RegularExpressions;
 
 namespace MpcOrderManager.Services;
 
-/// <summary>One decklist-style line or CSV row awaiting search resolution.</summary>
+/// <summary>
+/// One decklist-style line or CSV row awaiting search resolution. <c>SetCode</c> and
+/// <c>CollectorNumber</c> come from a trailing " (SET) NUMBER" on a text line, as written.
+/// </summary>
 public sealed record PendingImportLine(
     int Quantity,
     string FrontQuery,
@@ -11,7 +14,9 @@ public sealed record PendingImportLine(
     string? BackQuery,
     string? BackId,
     string CardType,
-    int SourceLineNumber);
+    int SourceLineNumber,
+    string? SetCode = null,
+    string? CollectorNumber = null);
 
 public sealed record BatchParseResult(
     IReadOnlyList<PendingImportLine> Lines,
@@ -20,8 +25,9 @@ public sealed record BatchParseResult(
 /// <summary>
 /// Parses pasted text or CSV into <see cref="PendingImportLine"/>s, mirroring mpc-autofill's own
 /// "New Order" text syntax (quantity prefix, optional card-type prefix) and its 5-column CSV
-/// shape (Quantity, Front Query, Front Image ID, Back Query, Back Image ID). Pure and UI-free so
-/// it's testable without touching the network.
+/// shape (Quantity, Front Query, Front Image ID, Back Query, Back Image ID). Text mode also
+/// accepts Moxfield/MTGA-style deck exports: section headers, " (SET) NUMBER" and *F*/*E*
+/// markers never reach the search text. Pure and UI-free so it's testable without touching the network.
 /// </summary>
 public static class BatchImportParser
 {
@@ -30,14 +36,33 @@ public static class BatchImportParser
         @"^(?:([0-9]+)\s*[xX]?\s+)?(?:(card|token|cardback):\s*)?(.+)$",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
+    /// <summary>Deck-site/MTGA section headers, e.g. "Deck", "SIDEBOARD:", "Sideboard (15)".</summary>
+    private static readonly Regex SectionHeaderPattern = new(
+        @"^(commander|companion|deck|main|mainboard|sideboard|maybeboard|considering|tokens)\s*:?\s*(?:\([0-9]+\))?\s*:?$",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    /// <summary>Cards under these headers are not imported, matching Moxfield URL import.</summary>
+    private static readonly HashSet<string> SkippedSections =
+        new(["sideboard", "maybeboard", "considering", "tokens"], StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Moxfield's trailing foil / etched marker.</summary>
+    private static readonly Regex FinishMarkerPattern = new(
+        @"\s+\*[FE]\*$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    /// <summary>Trailing " (SET) NUMBER", e.g. "Sol Ring (C21) 263" or "(PLST) C21-263".</summary>
+    private static readonly Regex PrintingPattern = new(
+        @"\s+\(([A-Za-z0-9]{2,8})\)\s+(\S+)$", RegexOptions.Compiled);
+
     public static BatchParseResult ParseText(string text)
     {
         var lines = new List<PendingImportLine>();
         var warnings = new List<string>();
         var runningTotal = 0;
         var capped = false;
+        var skippingSection = false;
 
-        var rawLines = text.Split('\n');
+        // Trim() keeps U+FEFF (not whitespace), which would break the first line's quantity.
+        var rawLines = text.TrimStart('\uFEFF').Split('\n');
         for (var i = 0; i < rawLines.Length; i++)
         {
             var lineNumber = i + 1;
@@ -49,6 +74,18 @@ public static class BatchImportParser
             }
 
             if (capped)
+            {
+                continue;
+            }
+
+            var header = SectionHeaderPattern.Match(line);
+            if (header.Success)
+            {
+                skippingSection = SkippedSections.Contains(header.Groups[1].Value);
+                continue;
+            }
+
+            if (skippingSection)
             {
                 continue;
             }
@@ -77,7 +114,16 @@ public static class BatchImportParser
             }
 
             var cardType = match.Groups[2].Success ? match.Groups[2].Value.ToUpperInvariant() : "CARD";
-            var query = match.Groups[3].Value.Trim();
+            var query = FinishMarkerPattern.Replace(match.Groups[3].Value.Trim(), string.Empty);
+            string? setCode = null;
+            string? collectorNumber = null;
+            var printing = PrintingPattern.Match(query);
+            if (printing.Success)
+            {
+                setCode = printing.Groups[1].Value;
+                collectorNumber = printing.Groups[2].Value;
+                query = query[..printing.Index];
+            }
 
             if (query.Length == 0)
             {
@@ -95,7 +141,8 @@ public static class BatchImportParser
             }
 
             runningTotal += quantity;
-            lines.Add(new PendingImportLine(quantity, query, null, null, null, cardType, lineNumber));
+            lines.Add(new PendingImportLine(
+                quantity, query, null, null, null, cardType, lineNumber, setCode, collectorNumber));
         }
 
         return new BatchParseResult(lines, warnings);

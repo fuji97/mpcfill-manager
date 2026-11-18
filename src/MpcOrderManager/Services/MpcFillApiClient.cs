@@ -83,8 +83,15 @@ public sealed class MpcFillApiClient(HttpClient? httpClient = null) : IDisposabl
     /// <summary>100 ids resolve in roughly half a second; far larger batches time out.</summary>
     public const int BatchSize = 100;
 
+    /// <summary>Queries per <c>/2/editorSearch/</c> POST in <see cref="SearchManyAsync"/>; the
+    /// server rejects more than 300 (EDITOR_SEARCH_MAX_QUERIES), 50 keeps each response small.</summary>
+    public const int EditorSearchChunkSize = 50;
+
     private readonly HttpClient _http = httpClient
-        ?? new HttpClient(new RateLimitRetryHandler(new SocketsHttpHandler())) { Timeout = TimeSpan.FromSeconds(60) };
+        ?? new HttpClient(new RateLimitRetryHandler(new MpcFillRequestPacer(new SocketsHttpHandler())))
+        {
+            Timeout = TimeSpan.FromSeconds(60),
+        };
     private readonly bool _ownsHttp = httpClient is null;
 
     private IReadOnlyList<SourceOption>? _sourcesCache;
@@ -178,36 +185,93 @@ public sealed class MpcFillApiClient(HttpClient? httpClient = null) : IDisposabl
             return [];
 
         filters ??= SearchFilters.Default;
-        var sources = await GetSourcesAsync(cancellationToken).ConfigureAwait(false);
-
-        var request = new EditorSearchRequestDto
-        {
-            Queries = cardTypes
+        var results = await PostEditorSearchAsync(
+            cardTypes
                 .Distinct(StringComparer.Ordinal)
-                .Select(t => new SearchQueryDto { Query = query, CardType = t })
-                .ToList(),
-            SearchSettings = BuildSearchSettings(sources, filters),
-        };
-
-        using var response = await _http.PostAsJsonAsync(
-            $"{BaseUrl}/2/editorSearch/",
-            request,
+                .Select(t => new SearchQueryDto { Query = query, CardType = t }),
+            filters,
+            retryPolicy: null,
             cancellationToken).ConfigureAwait(false);
 
-        response.EnsureSuccessStatusCode();
-
-        var payload = await response.Content
-            .ReadFromJsonAsync<EditorSearchResponseDto>(cancellationToken)
-            .ConfigureAwait(false);
-
-        // Keyed by the literal query text, then by card type — not by any id we control.
-        if (payload?.Results is null || !payload.Results.TryGetValue(query, out var byType))
+        if (!results.TryGetValue(query, out var byType))
             return [];
 
         return cardTypes
             .SelectMany(t => byType.TryGetValue(t, out var ids) ? ids : [])
             .Distinct(StringComparer.Ordinal)
             .ToList();
+    }
+
+    /// <summary>
+    /// Searches many (query, card type) pairs with one <c>/2/editorSearch/</c> POST per
+    /// <see cref="EditorSearchChunkSize"/> distinct pairs, so a 100-card deck costs two requests,
+    /// not a hundred. Every requested pair is in the result; the ones without a match map to an
+    /// empty list. <paramref name="retryPolicy"/> rides on each POST for
+    /// <see cref="RateLimitRetryHandler"/>.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<(string Query, string CardType), IReadOnlyList<string>>> SearchManyAsync(
+        IEnumerable<(string Query, string CardType)> queries,
+        SearchFilters? filters = null,
+        RateLimitRetryPolicy? retryPolicy = null,
+        IProgress<(int Done, int Total)>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        filters ??= SearchFilters.Default;
+        var keys = queries.Distinct().ToList();
+        var found = new Dictionary<(string Query, string CardType), IReadOnlyList<string>>();
+
+        foreach (var chunk in keys.Chunk(EditorSearchChunkSize))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var results = await PostEditorSearchAsync(
+                chunk.Select(k => new SearchQueryDto { Query = k.Query, CardType = k.CardType }),
+                filters,
+                retryPolicy,
+                cancellationToken).ConfigureAwait(false);
+
+            foreach (var key in chunk)
+            {
+                found[key] = results.TryGetValue(key.Query, out var byType) && byType.TryGetValue(key.CardType, out var ids)
+                    ? ids
+                    : [];
+            }
+
+            progress?.Report((found.Count, keys.Count));
+        }
+
+        return found;
+    }
+
+    /// <summary>Returns the response's results, keyed by the literal query text, then by card
+    /// type — not by any id we control.</summary>
+    private async Task<Dictionary<string, Dictionary<string, List<string>>>> PostEditorSearchAsync(
+        IEnumerable<SearchQueryDto> queries,
+        SearchFilters filters,
+        RateLimitRetryPolicy? retryPolicy,
+        CancellationToken cancellationToken)
+    {
+        var sources = await GetSourcesAsync(cancellationToken).ConfigureAwait(false);
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{BaseUrl}/2/editorSearch/")
+        {
+            Content = JsonContent.Create(new EditorSearchRequestDto
+            {
+                Queries = queries.ToList(),
+                SearchSettings = BuildSearchSettings(sources, filters),
+            }),
+        };
+        if (retryPolicy is not null)
+            request.Options.Set(RateLimitRetryHandler.PolicyOption, retryPolicy);
+
+        using var response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+
+        var payload = await response.Content
+            .ReadFromJsonAsync<EditorSearchResponseDto>(cancellationToken)
+            .ConfigureAwait(false);
+
+        return payload?.Results ?? new();
     }
 
     /// <summary>

@@ -85,13 +85,25 @@ public sealed partial class MainWindow : Window
         titleBar.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
         AppWindow.Changed += (_, _) =>
             DispatcherQueue.TryEnqueue(UpdateTitleBarMetrics);
-        UpdateTitleBarMetrics();
+        // XamlRoot (and its scale) only exists once the content is loaded.
+        RootGrid.Loaded += (_, _) =>
+        {
+            UpdateTitleBarMetrics();
+            Content.XamlRoot.Changed += (_, _) => UpdateTitleBarMetrics();
+        };
     }
 
     private void UpdateTitleBarMetrics()
     {
-        CaptionButtonSpacer.Width = AppWindow.TitleBar.RightInset;
-        TopBar.MinHeight = Math.Max(48, AppWindow.TitleBar.Height);
+        if (Content.XamlRoot is not { } root)
+        {
+            return;
+        }
+
+        // AppWindow.TitleBar reports physical pixels; XAML layout is in DIPs.
+        var scale = root.RasterizationScale;
+        CaptionButtonSpacer.Width = AppWindow.TitleBar.RightInset / scale;
+        TopBar.MinHeight = Math.Max(48, AppWindow.TitleBar.Height / scale);
     }
 
     private static bool IsKeyDown(VirtualKey key) =>
@@ -1451,7 +1463,9 @@ public sealed partial class MainWindow : Window
         try
         {
             var result = await LinkImporter.ImportAsync(
-                ViewModel.Api, ViewModel.CurrentSearchFilters, links, groupName);
+                ViewModel.Api, ViewModel.CurrentSearchFilters, links, groupName,
+                rateLimitWait: new Progress<TimeSpan>(wait =>
+                    ViewModel.Status = $"Waiting for mpcfill rate limit… retrying in {Math.Ceiling(wait.TotalSeconds)} s."));
             if (result.Slots.Count > 0)
             {
                 ViewModel.ImportBatch(groupName, result.Slots);

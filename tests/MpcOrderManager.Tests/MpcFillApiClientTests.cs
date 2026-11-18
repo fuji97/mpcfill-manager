@@ -388,4 +388,85 @@ public class MpcFillApiClientTests
         Assert.Single(await client.GetTagsAsync());
         Assert.Equal(2, handler.Requests.Count(request => request.Path == "/2/tags/"));
     }
+
+    private sealed class RecordingProgress<T> : IProgress<T>
+    {
+        public List<T> Reports { get; } = [];
+
+        public void Report(T value) => Reports.Add(value);
+    }
+
+    /// <summary>Answers every query in the request body with one id, "{cardType}:{query}".</summary>
+    private static HttpResponseMessage EchoSearch(string body)
+    {
+        using var doc = JsonDocument.Parse(body);
+        var results = new Dictionary<string, Dictionary<string, List<string>>>();
+        foreach (var q in doc.RootElement.GetProperty("queries").EnumerateArray())
+        {
+            var query = q.GetProperty("query").GetString()!;
+            var cardType = q.GetProperty("cardType").GetString()!;
+            if (!results.TryGetValue(query, out var byType))
+                results[query] = byType = new();
+            byType[cardType] = [$"{cardType}:{query}"];
+        }
+
+        return Json(new { results });
+    }
+
+    private static int QueryCount(string body)
+    {
+        using var doc = JsonDocument.Parse(body);
+        return doc.RootElement.GetProperty("queries").GetArrayLength();
+    }
+
+    [Fact]
+    public async Task SearchManyAsync_SendsFiftyDistinctQueriesPerPost()
+    {
+        var handler = new FakeHandler();
+        handler.Respond = req => req.RequestUri!.AbsolutePath switch
+        {
+            "/2/sources/" => SourcesResponse(),
+            "/2/editorSearch/" => EchoSearch(handler.Requests[^1].Body!),
+            _ => throw new InvalidOperationException($"Unexpected request: {req.RequestUri}"),
+        };
+        using var client = MakeClient(handler);
+        var names = Enumerable.Range(0, 120).Select(i => ($"card {i}", "CARD")).ToList();
+        var progress = new RecordingProgress<(int Done, int Total)>();
+
+        var results = await client.SearchManyAsync([.. names, names[0]], progress: progress);
+
+        Assert.Equal(
+            [50, 50, 20],
+            handler.Requests.Where(r => r.Path == "/2/editorSearch/").Select(r => QueryCount(r.Body!)));
+        Assert.Equal(120, results.Count);
+        Assert.All(names, key => Assert.Equal(["CARD:" + key.Item1], results[key]));
+        Assert.Equal([(50, 120), (100, 120), (120, 120)], progress.Reports);
+    }
+
+    [Fact]
+    public async Task SearchManyAsync_KeysResultsByQueryTextThenCardType()
+    {
+        var handler = new FakeHandler();
+        handler.Respond = req => req.RequestUri!.AbsolutePath switch
+        {
+            "/2/sources/" => SourcesResponse(),
+            "/2/editorSearch/" => Json(new
+            {
+                results = new Dictionary<string, Dictionary<string, List<string>>>
+                {
+                    ["Island"] = new() { ["CARD"] = ["island-card"] },
+                    ["Goblin"] = new() { ["TOKEN"] = ["goblin-token"] },
+                },
+            }),
+            _ => throw new InvalidOperationException($"Unexpected request: {req.RequestUri}"),
+        };
+        using var client = MakeClient(handler);
+
+        var results = await client.SearchManyAsync([("Island", "CARD"), ("Island", "TOKEN"), ("Goblin", "TOKEN")]);
+
+        Assert.Equal(["island-card"], results[("Island", "CARD")]);
+        Assert.Empty(results[("Island", "TOKEN")]);
+        Assert.Equal(["goblin-token"], results[("Goblin", "TOKEN")]);
+        Assert.Single(handler.Requests, r => r.Path == "/2/editorSearch/");
+    }
 }

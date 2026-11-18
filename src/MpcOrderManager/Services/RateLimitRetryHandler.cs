@@ -3,16 +3,34 @@ using System.Net;
 namespace MpcOrderManager.Services;
 
 /// <summary>
+/// How hard <see cref="RateLimitRetryHandler"/> tries before handing a 429 back. Attach a
+/// non-default policy to a request with <see cref="RateLimitRetryHandler.PolicyOption"/>.
+/// </summary>
+public sealed record RateLimitRetryPolicy(int MaxRetries, TimeSpan MaxRetryDelay, IProgress<TimeSpan>? Waiting = null)
+{
+    /// <summary>Interactive requests: give the error back rather than freeze a dialog.</summary>
+    public static readonly RateLimitRetryPolicy Default = new(3, TimeSpan.FromSeconds(30));
+
+    /// <summary>Batch import: a long list should finish slowly rather than fail.
+    /// <paramref name="waiting"/> hears every wait so the UI can say why it paused.</summary>
+    public static RateLimitRetryPolicy Import(IProgress<TimeSpan>? waiting = null) =>
+        new(8, TimeSpan.FromSeconds(60), waiting);
+}
+
+/// <summary>
 /// mpcfill.com sits behind a Cloudflare rate limit that answers bursts with 429
 /// ("error code: 1015") and a Retry-After of about 10 s. Waits that long and resends, so a
 /// burst of searches is slowed down instead of failing.
 /// </summary>
-public sealed class RateLimitRetryHandler(HttpMessageHandler innerHandler, TimeSpan? minimumDelay = null)
+public sealed class RateLimitRetryHandler(
+    HttpMessageHandler innerHandler,
+    TimeSpan? minimumDelay = null,
+    Func<TimeSpan, CancellationToken, Task>? delay = null)
     : DelegatingHandler(innerHandler)
 {
-    public const int MaxRetries = 3;
+    public static readonly HttpRequestOptionsKey<RateLimitRetryPolicy> PolicyOption = new(nameof(RateLimitRetryPolicy));
+
     public static readonly TimeSpan DefaultRetryDelay = TimeSpan.FromSeconds(10);
-    public static readonly TimeSpan MaxRetryDelay = TimeSpan.FromSeconds(30);
 
     /// <summary>
     /// Cloudflare reports "Retry-After: 0" for a request that lands right on the edge of the
@@ -22,25 +40,29 @@ public sealed class RateLimitRetryHandler(HttpMessageHandler innerHandler, TimeS
     public static readonly TimeSpan DefaultMinimumDelay = TimeSpan.FromSeconds(1);
 
     private readonly TimeSpan _minimumDelay = minimumDelay ?? DefaultMinimumDelay;
+    private readonly Func<TimeSpan, CancellationToken, Task> _delay = delay ?? ((wait, ct) => Task.Delay(wait, ct));
 
     protected override async Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request, CancellationToken cancellationToken)
     {
+        var policy = request.Options.TryGetValue(PolicyOption, out var requested) ? requested : RateLimitRetryPolicy.Default;
+
         for (var attempt = 0; ; attempt++)
         {
             var response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
-            if (response.StatusCode != HttpStatusCode.TooManyRequests || attempt == MaxRetries)
+            if (response.StatusCode != HttpStatusCode.TooManyRequests || attempt == policy.MaxRetries)
                 return response;
 
-            var delay = RetryDelay(response);
-            if (delay > MaxRetryDelay)
+            var wait = RetryDelay(response);
+            if (wait > policy.MaxRetryDelay)
                 return response;
 
-            if (delay < _minimumDelay)
-                delay = _minimumDelay;
+            if (wait < _minimumDelay)
+                wait = _minimumDelay;
 
             response.Dispose();
-            await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+            policy.Waiting?.Report(wait);
+            await _delay(wait, cancellationToken).ConfigureAwait(false);
         }
     }
 
