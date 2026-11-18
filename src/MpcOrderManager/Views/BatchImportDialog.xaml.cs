@@ -161,10 +161,7 @@ public sealed partial class BatchImportDialog : ContentDialog
         ShowStatus(InfoBarSeverity.Informational, "Finding card images", $"Searched {p.Done} of {p.Total} card name(s)."));
 
     private Progress<TimeSpan> RateLimitWait() => new(wait =>
-        ShowStatus(
-            InfoBarSeverity.Informational,
-            "Waiting for mpcfill rate limit…",
-            $"mpcfill.com asked to slow down; retrying in {Math.Ceiling(wait.TotalSeconds)} s."));
+        ShowStatus(InfoBarSeverity.Informational, "Finding card images", RateLimitRetryPolicy.WaitingMessage(wait)));
 
     private async Task ResolveTextOrCsvAsync(int mode, string groupName, List<string> warnings)
     {
