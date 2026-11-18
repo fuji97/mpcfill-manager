@@ -118,6 +118,43 @@ public sealed class SessionStoreTests : IDisposable
         Assert.Equal(@"C:\Projects\new.mpcproj", restored.ProjectPath);
     }
 
+    [Fact]
+    public void Ownership_IsExclusiveUntilTheOwnerIsDisposed()
+    {
+        var first = new SessionStore(_directory);
+        using var second = new SessionStore(_directory);
+
+        Assert.True(first.TryAcquireOwnership());
+        Assert.False(second.TryAcquireOwnership());
+
+        first.Dispose();
+        Assert.True(second.TryAcquireOwnership());
+    }
+
+    [Fact]
+    public async Task Load_DeletesEarlierRestoresImagesAndKeepsTheRestoredOnes()
+    {
+        Directory.CreateDirectory(_directory);
+        var source = Path.Combine(_directory, "alter.png");
+        using (var image = new TestImage(1, 1, Rgba.Red))
+        {
+            image.SaveAsPng(source);
+        }
+
+        var project = Project(("A", "Deck"));
+        project.Order.Slots[0].CustomFrontImagePath = source;
+        var store = new SessionStore(_directory);
+        await store.SaveAsync(project, projectPath: null, isDirty: true);
+
+        // Each launch restores once; the first launch's extracted images are stale at the second.
+        var earlierImage = Assert.Single(store.Load()!.Project.Order.Slots).CustomFrontImagePath;
+        var restoredImage = Assert.Single(store.Load()!.Project.Order.Slots).CustomFrontImagePath;
+
+        Assert.False(File.Exists(earlierImage));
+        Assert.True(File.Exists(restoredImage));
+        Assert.Single(Directory.GetDirectories(Path.Combine(_directory, "images")));
+    }
+
     public void Dispose()
     {
         try

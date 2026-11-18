@@ -9,29 +9,63 @@ public sealed record RestoredSession(MpcProject Project, string? ProjectPath, bo
 /// <summary>
 /// Autosaves the working project to <c>%LocalAppData%/MpcOrderManager/session/</c> so the next
 /// launch restores it, saved or not: <c>session.mpcproj</c> holds the project itself and
-/// <c>session.json</c> its file path and unsaved-changes flag.
+/// <c>session.json</c> its file path and unsaved-changes flag. Only the instance holding
+/// <see cref="TryAcquireOwnership"/> may restore or write it.
 /// </summary>
-public sealed class SessionStore
+public sealed class SessionStore : IDisposable
 {
     public const string ProjectFileName = "session.mpcproj";
     public const string InfoFileName = "session.json";
+    public const string LockFileName = "session.lock";
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private Task _pendingWrite = Task.CompletedTask;
+    private FileStream? _ownership;
 
     public SessionStore(string? directory = null)
     {
-        Directory = directory ?? Path.Combine(
+        DirectoryPath = directory ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "MpcOrderManager",
             "session");
     }
 
-    public string Directory { get; }
+    public string DirectoryPath { get; }
 
-    private string ProjectPath => Path.Combine(Directory, ProjectFileName);
+    private string ProjectPath => Path.Combine(DirectoryPath, ProjectFileName);
 
-    private string InfoPath => Path.Combine(Directory, InfoFileName);
+    private string InfoPath => Path.Combine(DirectoryPath, InfoFileName);
+
+    private string ImagesPath => Path.Combine(DirectoryPath, "images");
+
+    /// <summary>
+    /// Claims the session for this process until <see cref="Dispose"/> by holding
+    /// <c>session.lock</c> open exclusively, so a second running instance can neither restore
+    /// nor overwrite it. Returns false when another instance holds it (or the folder is unusable).
+    /// </summary>
+    public bool TryAcquireOwnership()
+    {
+        if (_ownership is not null) return true;
+
+        try
+        {
+            Directory.CreateDirectory(DirectoryPath);
+            _ownership = new FileStream(
+                Path.Combine(DirectoryPath, LockFileName), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Releases ownership; the lock file itself stays, it is only ever held open.</summary>
+    public void Dispose()
+    {
+        _ownership?.Dispose();
+        _ownership = null;
+    }
 
     /// <summary>
     /// Writes the session on the thread pool, behind any earlier write, so writes land in call
@@ -39,7 +73,7 @@ public sealed class SessionStore
     /// </summary>
     public Task SaveAsync(MpcProject project, string? projectPath, bool isDirty) => Enqueue(() =>
     {
-        System.IO.Directory.CreateDirectory(Directory);
+        Directory.CreateDirectory(DirectoryPath);
         ProjectSerializer.Save(project, ProjectPath);
         var json = JsonSerializer.Serialize(new SessionInfo(projectPath, isDirty), JsonOptions);
         AtomicFile.Replace(InfoPath, temporaryPath => File.WriteAllText(temporaryPath, json));
@@ -49,7 +83,7 @@ public sealed class SessionStore
     public Task ClearAsync() => Enqueue(() =>
     {
         // File.Delete ignores a missing file but throws for a missing directory.
-        if (!System.IO.Directory.Exists(Directory)) return;
+        if (!Directory.Exists(DirectoryPath)) return;
         File.Delete(ProjectPath);
         File.Delete(InfoPath);
     });
@@ -58,10 +92,12 @@ public sealed class SessionStore
     /// Loads the last session, or returns null when there is none. A session that cannot be
     /// loaded is reported to <paramref name="onCorrupt"/> and renamed to
     /// <c>session-&lt;yyyyMMdd-HHmmss&gt;.corrupt.mpcproj</c>, so its data is kept but the
-    /// app starts empty instead of failing on every launch.
+    /// app starts empty instead of failing on every launch. First deletes the custom images
+    /// extracted by earlier restores, so call it once at startup and only as the owner.
     /// </summary>
     public RestoredSession? Load(Action<Exception>? onCorrupt = null)
     {
+        DeletePreviousImages();
         if (!File.Exists(ProjectPath))
         {
             return null;
@@ -69,8 +105,7 @@ public sealed class SessionStore
 
         try
         {
-            // shortcut: every restore extracts custom images to a new images/<guid> folder and old ones are never pruned, like ProjectSerializer's projects/ cache; prune once a single-instance guard exists.
-            var project = ProjectSerializer.Load(ProjectPath, Path.Combine(Directory, "images"));
+            var project = ProjectSerializer.Load(ProjectPath, ImagesPath);
             var info = ReadInfo();
             return new RestoredSession(project, info.ProjectPath, info.IsDirty);
         }
@@ -80,7 +115,7 @@ public sealed class SessionStore
             onCorrupt?.Invoke(ex);
             try
             {
-                File.Move(ProjectPath, Path.Combine(Directory, $"session-{DateTime.Now:yyyyMMdd-HHmmss}.corrupt.mpcproj"));
+                File.Move(ProjectPath, Path.Combine(DirectoryPath, $"session-{DateTime.Now:yyyyMMdd-HHmmss}.corrupt.mpcproj"));
             }
             catch (Exception renameEx) when (renameEx is IOException or UnauthorizedAccessException)
             {
@@ -88,6 +123,25 @@ public sealed class SessionStore
             }
 
             return null;
+        }
+    }
+
+    // Each restore extracts into a new images/<guid> folder. Nothing in this process references
+    // the earlier ones yet, and session.mpcproj embeds its own copies of every image.
+    private void DeletePreviousImages()
+    {
+        if (!Directory.Exists(ImagesPath)) return;
+
+        foreach (var folder in Directory.GetDirectories(ImagesPath))
+        {
+            try
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A folder still in use is retried at the next launch.
+            }
         }
     }
 
