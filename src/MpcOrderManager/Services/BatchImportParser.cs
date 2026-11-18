@@ -5,7 +5,8 @@ namespace MpcOrderManager.Services;
 
 /// <summary>
 /// One decklist-style line or CSV row awaiting search resolution. <c>SetCode</c> and
-/// <c>CollectorNumber</c> come from a trailing " (SET) NUMBER" on a text line, as written.
+/// <c>CollectorNumber</c> come from a trailing " (SET) NUMBER" on a text line, as written, or from
+/// a deck site; <c>ScryfallId</c> is a Scryfall printing id a deck site supplied directly.
 /// </summary>
 public sealed record PendingImportLine(
     int Quantity,
@@ -16,7 +17,8 @@ public sealed record PendingImportLine(
     string CardType,
     int SourceLineNumber,
     string? SetCode = null,
-    string? CollectorNumber = null);
+    string? CollectorNumber = null,
+    string? ScryfallId = null);
 
 public sealed record BatchParseResult(
     IReadOnlyList<PendingImportLine> Lines,

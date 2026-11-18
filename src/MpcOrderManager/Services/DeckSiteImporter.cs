@@ -16,14 +16,17 @@ public enum DeckSite
 
 public sealed record DeckSiteMatch(DeckSite Site, string DeckId);
 
-public sealed record DeckImportResult(string SiteName, string DeckText);
+/// <summary>A fetched deck as import lines, plus any warnings from parsing a text export.</summary>
+public sealed record DeckImportResult(string SiteName, IReadOnlyList<PendingImportLine> Lines, IReadOnlyList<string> Warnings);
 
 /// <summary>
-/// Fetches a public decklist from a supported deck-building site and normalizes it to the same
-/// "quantity name" plain-text format <see cref="BatchImportParser.ParseText"/> already accepts —
-/// mirroring how mpc-autofill's own upstream URL import works (site → text list → normal per-line
-/// search), just implemented directly against each site's own public export/API endpoint instead
-/// of a backend scraping service, since mpcfill.com's live API has no equivalent endpoint.
+/// Fetches a public decklist from a supported deck-building site and turns it into the same
+/// <see cref="PendingImportLine"/>s text import produces — mirroring how mpc-autofill's own
+/// upstream URL import works (site → card list → normal per-line search), just implemented
+/// directly against each site's own public export/API endpoint instead of a backend scraping
+/// service, since mpcfill.com's live API has no equivalent endpoint. Text exports go through
+/// <see cref="BatchImportParser.ParseText"/>; JSON APIs also carry each card's Scryfall printing
+/// (id, or set + collector number) for the Scryfall binding.
 ///
 /// Moxfield's public v3 endpoint returns its card lists under `boards`; commanders and mainboard
 /// cards are imported, while sideboard and maybeboard cards are deliberately ignored.
@@ -100,23 +103,42 @@ public static partial class DeckSiteImporter
     };
 
     /// <summary>
-    /// Fetches and normalizes a deck to plain "quantity name" lines.
+    /// Fetches a deck and normalizes it to import lines.
     /// </summary>
     public static async Task<DeckImportResult> FetchAsync(
         HttpClient http, DeckSiteMatch match, CancellationToken cancellationToken = default)
     {
         return match.Site switch
         {
-            DeckSite.Archidekt => new DeckImportResult("Archidekt", await FetchArchidektAsync(http, match.DeckId, cancellationToken).ConfigureAwait(false)),
-            DeckSite.Scryfall => new DeckImportResult("Scryfall", await FetchScryfallAsync(http, match.DeckId, cancellationToken).ConfigureAwait(false)),
-            DeckSite.CubeCobra => new DeckImportResult("CubeCobra", await FetchCubeCobraAsync(http, match.DeckId, cancellationToken).ConfigureAwait(false)),
-            DeckSite.TappedOut => new DeckImportResult("TappedOut", await FetchTappedOutAsync(http, match.DeckId, cancellationToken).ConfigureAwait(false)),
-            DeckSite.Moxfield => new DeckImportResult("Moxfield", await FetchMoxfieldAsync(http, match.DeckId, cancellationToken).ConfigureAwait(false)),
+            DeckSite.Archidekt => new DeckImportResult("Archidekt", await FetchArchidektAsync(http, match.DeckId, cancellationToken).ConfigureAwait(false), []),
+            DeckSite.Scryfall => FromText("Scryfall", await FetchScryfallAsync(http, match.DeckId, cancellationToken).ConfigureAwait(false)),
+            DeckSite.CubeCobra => FromText("CubeCobra", await FetchCubeCobraAsync(http, match.DeckId, cancellationToken).ConfigureAwait(false)),
+            DeckSite.TappedOut => FromText("TappedOut", await FetchTappedOutAsync(http, match.DeckId, cancellationToken).ConfigureAwait(false)),
+            DeckSite.Moxfield => new DeckImportResult("Moxfield", await FetchMoxfieldAsync(http, match.DeckId, cancellationToken).ConfigureAwait(false), []),
             _ => throw new NotSupportedException($"Unsupported deck site: {match.Site}"),
         };
     }
 
-    private static async Task<string> FetchMoxfieldAsync(HttpClient http, string deckId, CancellationToken ct)
+    private static DeckImportResult FromText(string siteName, string text)
+    {
+        var parsed = BatchImportParser.ParseText(text);
+        return new DeckImportResult(siteName, parsed.Lines, parsed.Warnings);
+    }
+
+    private static PendingImportLine DeckLine(
+        List<PendingImportLine> lines, int quantity, string name, string? scryfallId, string? setCode, string? collectorNumber) =>
+        new(quantity, name.Trim(), null, null, null, "CARD", lines.Count + 1, setCode, collectorNumber, scryfallId);
+
+    /// <summary>A non-empty string property of a JSON object, or null.</summary>
+    private static string? StringProperty(JsonElement element, string name) =>
+        element.ValueKind == JsonValueKind.Object
+        && element.TryGetProperty(name, out var value)
+        && value.ValueKind == JsonValueKind.String
+        && value.GetString() is { Length: > 0 } text
+            ? text
+            : null;
+
+    private static async Task<List<PendingImportLine>> FetchMoxfieldAsync(HttpClient http, string deckId, CancellationToken ct)
     {
         using var response = await SendMoxfieldRequestWithRetryAsync(http, deckId, ct).ConfigureAwait(false);
         if (response.StatusCode == HttpStatusCode.TooManyRequests)
@@ -136,7 +158,7 @@ public static partial class DeckSiteImporter
         using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);
 
-        var lines = new List<string>();
+        var lines = new List<PendingImportLine>();
         if (doc.RootElement.TryGetProperty("boards", out var boards))
         {
             AddMoxfieldBoard(boards, "commanders", lines);
@@ -150,7 +172,7 @@ public static partial class DeckSiteImporter
             AddMoxfieldCards(doc.RootElement, "mainboard", lines);
         }
 
-        return string.Join('\n', lines);
+        return lines;
     }
 
     /// <summary>
@@ -218,7 +240,7 @@ public static partial class DeckSiteImporter
         ? $"{Math.Ceiling(delay.TotalHours)} hour(s)"
         : $"{Math.Ceiling(delay.TotalMinutes)} minute(s)";
 
-    private static void AddMoxfieldBoard(JsonElement boards, string boardName, List<string> lines)
+    private static void AddMoxfieldBoard(JsonElement boards, string boardName, List<PendingImportLine> lines)
     {
         if (boards.TryGetProperty(boardName, out var board)
             && board.TryGetProperty("cards", out var cards))
@@ -227,7 +249,7 @@ public static partial class DeckSiteImporter
         }
     }
 
-    private static void AddMoxfieldCards(JsonElement root, string boardName, List<string> lines)
+    private static void AddMoxfieldCards(JsonElement root, string boardName, List<PendingImportLine> lines)
     {
         if (root.TryGetProperty(boardName, out var cards))
         {
@@ -235,7 +257,12 @@ public static partial class DeckSiteImporter
         }
     }
 
-    private static void AddMoxfieldCardEntries(JsonElement cards, List<string> lines)
+    /// <summary>
+    /// Moxfield's Scryfall-id field is unverified (its API refuses non-browser probes), so the
+    /// printing is read defensively: <c>scryfall_id</c>/<c>scryfallId</c>, else <c>set</c> +
+    /// <c>cn</c>/<c>collector_number</c>; with neither, binding falls back to the card name.
+    /// </summary>
+    private static void AddMoxfieldCardEntries(JsonElement cards, List<PendingImportLine> lines)
     {
         if (cards.ValueKind != JsonValueKind.Object)
         {
@@ -244,22 +271,32 @@ public static partial class DeckSiteImporter
 
         foreach (var entry in cards.EnumerateObject())
         {
+            if (entry.Value.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
             var quantity = entry.Value.TryGetProperty("quantity", out var q) && q.TryGetInt32(out var parsedQuantity)
                 ? parsedQuantity
                 : 1;
-            var name = entry.Value.TryGetProperty("card", out var card)
-                && card.TryGetProperty("name", out var n)
-                ? n.GetString()
-                : entry.Name;
+            var card = entry.Value.TryGetProperty("card", out var c) ? c : default;
+            var name = StringProperty(card, "name") ?? entry.Name;
 
             if (quantity > 0 && !string.IsNullOrWhiteSpace(name))
             {
-                lines.Add($"{quantity}x {name}");
+                lines.Add(DeckLine(
+                    lines,
+                    quantity,
+                    name,
+                    StringProperty(card, "scryfall_id") ?? StringProperty(card, "scryfallId"),
+                    StringProperty(card, "set"),
+                    StringProperty(card, "cn") ?? StringProperty(card, "collector_number")));
             }
         }
     }
 
-    private static async Task<string> FetchArchidektAsync(HttpClient http, string deckId, CancellationToken ct)
+    /// <summary>Archidekt's <c>card.uid</c> is the Scryfall printing id (verified, R2).</summary>
+    private static async Task<List<PendingImportLine>> FetchArchidektAsync(HttpClient http, string deckId, CancellationToken ct)
     {
         using var response = await http.GetAsync($"https://archidekt.com/api/decks/{deckId}/", ct).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
@@ -267,26 +304,33 @@ public static partial class DeckSiteImporter
         using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);
 
-        var lines = new List<string>();
+        var lines = new List<PendingImportLine>();
         if (doc.RootElement.TryGetProperty("cards", out var cards))
         {
-            foreach (var card in cards.EnumerateArray())
+            foreach (var entry in cards.EnumerateArray())
             {
-                var quantity = card.TryGetProperty("quantity", out var q) ? q.GetInt32() : 1;
-                var name = card.TryGetProperty("card", out var c)
-                    && c.TryGetProperty("oracleCard", out var oracle)
-                    && oracle.TryGetProperty("name", out var n)
-                    ? n.GetString()
+                var quantity = entry.TryGetProperty("quantity", out var q) ? q.GetInt32() : 1;
+                var card = entry.TryGetProperty("card", out var c) ? c : default;
+                var name = card.ValueKind == JsonValueKind.Object
+                    && card.TryGetProperty("oracleCard", out var oracle)
+                    ? StringProperty(oracle, "name")
                     : null;
+                var edition = card.ValueKind == JsonValueKind.Object && card.TryGetProperty("edition", out var e) ? e : default;
 
-                if (!string.IsNullOrWhiteSpace(name))
+                if (quantity > 0 && !string.IsNullOrWhiteSpace(name))
                 {
-                    lines.Add($"{quantity}x {name}");
+                    lines.Add(DeckLine(
+                        lines,
+                        quantity,
+                        name,
+                        StringProperty(card, "uid"),
+                        StringProperty(edition, "editioncode"),
+                        StringProperty(card, "collectorNumber")));
                 }
             }
         }
 
-        return string.Join('\n', lines);
+        return lines;
     }
 
     private static async Task<string> FetchScryfallAsync(HttpClient http, string deckId, CancellationToken ct)

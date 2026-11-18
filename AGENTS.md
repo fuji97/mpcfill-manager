@@ -191,7 +191,7 @@ sends 50 distinct (query, type) pairs per POST, so a 100-card deck costs two sea
 headers (`Commander`/`Companion`/`Deck`/`Main`/`Mainboard` imported; `Sideboard`/`Maybeboard`/
 `Considering`/`Tokens` skipped, like Moxfield URL import), `*F*`/`*E*` markers and a trailing
 ` (SET) NUMBER` are stripped from the search text. Set code and collector number are kept on
-`PendingImportLine.SetCode`/`CollectorNumber` for a later Scryfall binding.
+`PendingImportLine.SetCode`/`CollectorNumber` for the Scryfall binding (see below).
 
 A Drive image picked in `ImageSearchDialog` (Add card, Update image) is named from
 `MpcCardInfo.OrderName` (`"{name}.{extension}"`, as order XML stores it) and `SearchQ` via
@@ -216,6 +216,32 @@ for grid tiles) and `full/` (`GetFullImageAsync`, print resolution). **Package e
 Downloads are deduplicated per cache kind and Drive id. A caller cancellation token cancels only
 that caller's wait, never the shared transfer used by other tiles; the cache itself limits transfers
 to eight concurrent requests.
+
+### Scryfall integration
+
+`ScryfallClient` talks to `api.scryfall.com`, which requires an accurate `User-Agent`
+(`MpcOrderManager/<assembly version>`) and `Accept: application/json` on every request, and allows
+2 requests/s for `/cards/search|named|collection` and 10/s for everything else; a 429 blocks the
+client for 30 s and repeated overload gets it banned. The client therefore spaces requests itself
+(one per 500 ms / 100 ms via `RequestRateLimiter`, the rolling-window logic `MpcFillRequestPacer`
+also uses) and waits out a 429 through `RateLimitRetryHandler` with a 30 s fallback when there is
+no `Retry-After`. Images on `*.scryfall.io` are not limited. `/cards/search` answers 404 for "no
+results" (an empty page here) and `/cards/named?fuzzy=` 404s when ambiguous (null). Double-faced
+cards have no top-level `image_uris`: use `ScryfallCard.FrontImageUris`/`FrontFaceName`.
+`/cards/collection` (max 75 identifiers) omits unmatched identifiers from `data`, so
+`GetCollectionAsync` matches results to requests by identity, never by position.
+
+A card's **Scryfall binding** is `CardSlot.ScryfallId` (lower-case GUID). It lives only in
+`.mpcproj` (`<scryfallBindings>` sidecar) — order XML never carries it — and is copied by
+`CardSlot.Clone()`. Deck import binds every created card through `ScryfallImportBinder`: a Scryfall
+id supplied by the deck site binds directly (Archidekt `card.uid`; Moxfield `scryfall_id`/
+`scryfallId`, unverified, read defensively), else the line's set + collector number, else its exact
+name, via one batched `/cards/collection` lookup. Binding is best-effort: Scryfall failures leave
+cards unbound and never fail the import. `DeckSiteImporter` therefore returns
+`PendingImportLine`s (JSON sites build them directly with the printing; text exports go through
+`BatchImportParser.ParseText`), and `LinkImporter` applies the 612-card cap once over all URLs.
+`ScryfallClient.LookupName` turns an MPC image name into a fuzzy-lookup name (drops the image
+extension and trailing `(…)`/`[…]` groups).
 
 ### Search filters (`ImageSearchDialog`) and the mpcfill.com filter API
 
@@ -390,6 +416,15 @@ caller; cancelling before a placeholder is chosen means nothing is applied. `Mai
 `OnSetCustomImage` pre-supplies the file via `ImageSearchDialog`'s `initialLocalFilePath`
 constructor parameter so the dialog opens already in placeholder mode for that entry point, while
 `OnUpdateImage`'s dialog can switch into it mid-search via the in-dialog button.
+
+The one exception (ADR 0002) is a front using a downloaded **Scryfall image**:
+`CardSlot.ApplyScryfallImage` sets it with **no placeholder** (`FrontId` empty,
+`FrontName`/`CustomFrontName` = `"<card name>.png"`); its identity is the Scryfall binding. Export
+is unaffected (a Local File front never writes the Drive id), but anything that assumes a Drive id —
+thumbnails, `ImageCache` Drive fetches, metadata lookup, dead-link validation, `GetCardInfo` — must
+skip slots where `CardSlot.HasFrontDriveId` is false. `ProjectSerializer.Load` recognises such a
+front as a Local File entry with a binding but no `<frontPlaceholders>` entry and clears the
+`cards/<file>` path `Parse` left in `FrontId`.
 
 A per-slot **back** override (`CardSlot.BackId`, set while flipped to a card's back face) stays
 Drive-id-only — only the *global* back supports a custom local image. Picking a local file while

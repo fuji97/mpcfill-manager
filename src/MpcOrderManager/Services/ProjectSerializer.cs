@@ -16,7 +16,8 @@ namespace MpcOrderManager.Services;
 ///                         no cards in them), &lt;frontPlaceholders&gt;/&lt;backPlaceholders&gt;
 ///                         (per-slot Drive id/name/query that local custom faces overwrite
 ///                         in plain &lt;fronts&gt;/&lt;backs&gt; text), and &lt;cardbackPlaceholder&gt;
-///                         (the name/query the custom global back "pretends to be", when set)
+///                         (the name/query the custom global back "pretends to be", when set),
+///                         and &lt;scryfallBindings&gt; (per-slot Scryfall printing id)
 /// images/
 ///     My Custom Alter.png   &lt;- copies of every custom front image used by any slot, plus the
 ///                              order's custom global back image, if set
@@ -228,6 +229,7 @@ public static class ProjectSerializer
         // <id>/<name>/<query> in <fronts>/<backs> is the local filename after a Save round-trip
         // (OrderXmlSerializer.Build overwrites them), so the original Drive identity is
         // recovered from the <frontPlaceholders>/<backPlaceholders> sidecar elements.
+        var restoredFrontPlaceholders = new HashSet<int>();
         foreach (var placeholder in root.Element("frontPlaceholders")?.Elements("slot") ?? [])
         {
             if (!int.TryParse(placeholder.Attribute("index")?.Value, out var index)
@@ -240,6 +242,7 @@ public static class ProjectSerializer
             slot.FrontId = placeholder.Attribute("id")?.Value ?? slot.FrontId;
             slot.FrontName = placeholder.Attribute("name")?.Value ?? slot.FrontName;
             slot.FrontQuery = placeholder.Attribute("query")?.Value;
+            restoredFrontPlaceholders.Add(index);
         }
         foreach (var placeholder in root.Element("backPlaceholders")?.Elements("slot") ?? [])
         {
@@ -253,6 +256,28 @@ public static class ProjectSerializer
             slot.BackId = placeholder.Attribute("id")?.Value ?? slot.BackId;
             slot.BackName = placeholder.Attribute("name")?.Value ?? slot.BackName;
             slot.BackQuery = placeholder.Attribute("query")?.Value;
+        }
+
+        foreach (var binding in root.Element("scryfallBindings")?.Elements("slot") ?? [])
+        {
+            if (int.TryParse(binding.Attribute("index")?.Value, out var index)
+                && index >= 0 && index < order.Slots.Count
+                && Guid.TryParse(binding.Attribute("id")?.Value, out var scryfallId))
+            {
+                order.Slots[index].ScryfallId = scryfallId.ToString("D");
+            }
+        }
+
+        // A placeholder-free front (ADR 0002) has no placeholder sidecar, so Parse left the Local
+        // File path "cards/<file>" in FrontId; its identity is the binding, not a Drive id.
+        foreach (var slotIndex in localFrontImageSlots.Keys)
+        {
+            if (slotIndex < order.Slots.Count
+                && order.Slots[slotIndex] is { HasCustomFrontImage: true, ScryfallId: not null } slot
+                && !restoredFrontPlaceholders.Contains(slotIndex))
+            {
+                slot.FrontId = string.Empty;
+            }
         }
 
         // Unlike a Local-File front, plain <cardback>text</cardback> carries no sourceType
@@ -345,6 +370,17 @@ public static class ProjectSerializer
         {
             root.Add(new XElement("emptyExplicitGroups",
                 project.EmptyExplicitGroups.Select(name => new XElement("group", name))));
+        }
+
+        // The Scryfall binding is project-only: order XML has no place for it and never needs it.
+        var scryfallBindings = project.Order.Slots
+            .Select((slot, index) => (slot, index))
+            .Where(x => x.slot.ScryfallId is not null)
+            .Select(x => new XElement("slot", new XAttribute("index", x.index), new XAttribute("id", x.slot.ScryfallId!)))
+            .ToList();
+        if (scryfallBindings.Count > 0)
+        {
+            root.Add(new XElement("scryfallBindings", scryfallBindings));
         }
 
         // Custom-front and custom-back placeholder identity never round-trips through plain
