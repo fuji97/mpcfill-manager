@@ -31,16 +31,20 @@ public sealed partial class CardSlotViewModel : ObservableObject
 
     private CancellationTokenSource? _loadCts;
 
-    public CardSlotViewModel(CardSlot slot, int slotIndex, ImageCache cache, DispatcherQueue dispatcher)
+    public CardSlotViewModel(CardSlot slot, int slotIndex, ImageCache cache, DispatcherQueue dispatcher, CardLayoutViewModel layout)
     {
         Slot = slot;
         SlotIndex = slotIndex;
         _cache = cache;
         _dispatcher = dispatcher;
+        Layout = layout;
         DisplayName = PrettyName(slot.FrontName);
     }
 
     public CardSlot Slot { get; }
+
+    /// <summary>Shared tile sizes, so the item template can bind them without a converter.</summary>
+    public CardLayoutViewModel Layout { get; }
 
     public int SlotIndex { get; private set; }
 

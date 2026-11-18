@@ -13,6 +13,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly ImageCache _imageCache = new();
     private readonly MpcFillApiClient _api = new();
     private readonly SearchFiltersStore _searchFiltersStore;
+    private readonly AppSettingsStore _appSettingsStore;
+    private AppSettings _appSettings;
     private readonly DispatcherQueue _dispatcher;
     private readonly DispatcherQueueTimer _quickSearchDebounceTimer;
     private readonly Dictionary<string, MpcCardInfo> _cardInfoById = new(StringComparer.Ordinal);
@@ -55,13 +57,22 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    public MainViewModel(DispatcherQueue dispatcher, SearchFiltersStore? searchFiltersStore = null)
+    public MainViewModel(DispatcherQueue dispatcher, SearchFiltersStore? searchFiltersStore = null, AppSettingsStore? appSettingsStore = null)
     {
         _dispatcher = dispatcher;
         _quickSearchDebounceTimer = _dispatcher.CreateTimer();
         _quickSearchDebounceTimer.Interval = TimeSpan.FromMilliseconds(250);
         _quickSearchDebounceTimer.Tick += OnQuickSearchDebounceTimerTick;
         _searchFiltersStore = searchFiltersStore ?? new SearchFiltersStore();
+        _appSettingsStore = appSettingsStore ?? new AppSettingsStore();
+        _appSettings = _appSettingsStore.Load();
+        CardLayout = new CardLayoutViewModel(_appSettings.CardSizeStep);
+        CardLayout.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName != nameof(CardLayoutViewModel.SizeStep)) return;
+            _appSettings = _appSettings with { CardSizeStep = CardLayout.SizeStep };
+            _appSettingsStore.Save(_appSettings);
+        };
         Cards.CollectionChanged += (_, _) =>
         {
             SynchronizeSelectionObservers();
@@ -80,6 +91,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     public ObservableCollection<CardSlotViewModel> Cards { get; } = [];
+
+    /// <summary>Card size and group width shared by every tile and group template.</summary>
+    public CardLayoutViewModel CardLayout { get; }
+
+    /// <summary>Every group that currently exists (has cards or was created explicitly), in group order.</summary>
+    public IEnumerable<string> GroupNames =>
+        _groupOrder.Where(group => _explicitGroups.Contains(group) || Cards.Any(card => card.SourceFile == group));
 
     /// <summary>
     /// What the grid actually shows: every card, or (when <see cref="ShowOnlyCustomBacks"/> is
@@ -646,36 +664,91 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         return true;
     }
 
-    /// <summary>Appends one new slot to the given group, picking a Drive image via <paramref name="driveId"/>.</summary>
-    public void AddCardToGroup(string sourceFile, string driveId, string? name, string? query)
-    {
-        var slot = new CardSlot { FrontId = driveId, FrontName = name ?? driveId, FrontQuery = query, SourceFile = sourceFile };
-        Cards.Add(new CardSlotViewModel(slot, Cards.Count, _imageCache, _dispatcher));
-        EnsureGroupIsOrdered(sourceFile);
+    /// <summary>
+    /// Adds one new slot with a Drive image to the given group: appended, or inserted directly
+    /// after <paramref name="after"/> (a card in that group).
+    /// </summary>
+    public void AddCardToGroup(string sourceFile, string driveId, string? name, string? query, CardSlotViewModel? after = null) =>
+        AddCard(new CardSlot { FrontId = driveId, FrontName = name ?? driveId, FrontQuery = query, SourceFile = sourceFile }, after);
 
-        Reindex();
-        Status = $"Added a card to \"{sourceFile}\".";
-        _ = ValidateAgainstApiAsync();
-    }
-
-    /// <summary>Appends one new slot with a local front image and optional search/export name.</summary>
-    public void AddCardToGroup(string sourceFile, string customImagePath, string? customName)
-    {
-        var slot = new CardSlot
+    /// <summary>Adds one new slot with a local front image and optional search/export name; placed as the Drive overload.</summary>
+    public void AddCardToGroup(string sourceFile, string customImagePath, string? customName, CardSlotViewModel? after = null) =>
+        AddCard(new CardSlot
         {
             FrontId = string.Empty,
             FrontName = customName ?? Path.GetFileName(customImagePath),
             CustomFrontImagePath = customImagePath,
             CustomFrontName = customName,
             SourceFile = sourceFile,
-        };
-        Cards.Add(new CardSlotViewModel(slot, Cards.Count, _imageCache, _dispatcher));
-        EnsureGroupIsOrdered(sourceFile);
+        }, after);
+
+    private void AddCard(CardSlot slot, CardSlotViewModel? after)
+    {
+        var card = NewCard(slot);
+        if (after is null)
+        {
+            Cards.Add(card);
+        }
+        else
+        {
+            ApplyCardOrder(CardOrdering.InsertAfter(Cards, new Dictionary<CardSlotViewModel, CardSlotViewModel> { [after] = card }));
+        }
+
+        EnsureGroupIsOrdered(slot.SourceFile);
 
         Reindex();
-        Status = $"Added a card to \"{sourceFile}\".";
+        Status = $"Added a card to \"{slot.SourceFile}\".";
         _ = ValidateAgainstApiAsync();
     }
+
+    /// <summary>Adds a copy of every given card, carrying all its slot fields, directly after its original.</summary>
+    public void DuplicateCards(IEnumerable<CardSlotViewModel> originals)
+    {
+        var copies = originals.Distinct().ToDictionary(card => card, card => NewCard(card.Slot.Clone()));
+        if (copies.Count == 0)
+        {
+            return;
+        }
+
+        ApplyCardOrder(CardOrdering.InsertAfter(Cards, copies));
+
+        Reindex();
+        Status = $"Added {copies.Count} copy(ies).";
+        _ = ValidateAgainstApiAsync();
+    }
+
+    /// <summary>
+    /// Moves the given cards to the end of <paramref name="targetGroup"/>, keeping their relative
+    /// order; cards already in that group stay where they are. A group left empty disappears
+    /// unless it was created explicitly, the same as removing its cards.
+    /// </summary>
+    public void MoveCardsToGroup(IEnumerable<CardSlotViewModel> cards, string targetGroup)
+    {
+        var toMove = cards.Where(card => card.SourceFile != targetGroup).Distinct().ToList();
+        if (toMove.Count == 0)
+        {
+            return;
+        }
+
+        // Ordered before rewriting SourceFile: the helper finds the target group by the old keys.
+        var desired = CardOrdering.MoveToGroupEnd(Cards, toMove, card => card.SourceFile, targetGroup);
+        foreach (var card in toMove)
+        {
+            card.Slot.SourceFile = targetGroup;
+        }
+
+        EnsureGroupIsOrdered(targetGroup);
+        ApplyCardOrder(desired);
+
+        Reindex();
+        PruneProvenance();
+        // ApplyCardOrder raises no change when the flat order is already right, yet groups changed.
+        RefreshDisplayedCards();
+        IsDirty = true;
+        Status = $"Moved {toMove.Count} card(s) to \"{targetGroup}\".";
+    }
+
+    private CardSlotViewModel NewCard(CardSlot slot) => new(slot, Cards.Count, _imageCache, _dispatcher, CardLayout);
 
     /// <summary>
     /// Appends every resolved slot from a batch import to one group in a single pass — unlike
@@ -692,7 +765,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         foreach (var slot in resolvedSlots)
         {
             slot.SourceFile = sourceFile;
-            Cards.Add(new CardSlotViewModel(slot, Cards.Count, _imageCache, _dispatcher));
+            Cards.Add(NewCard(slot));
         }
 
         Reindex();
@@ -849,10 +922,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         Cards.Clear();
 
-        var index = 0;
         foreach (var slot in slots)
         {
-            Cards.Add(new CardSlotViewModel(slot, index++, _imageCache, _dispatcher));
+            Cards.Add(NewCard(slot));
         }
     }
 
@@ -961,7 +1033,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (!_groupsBySourceFile.TryGetValue(sourceFile, out var groupVm))
         {
-            groupVm = new CardGroupViewModel(sourceFile);
+            groupVm = new CardGroupViewModel(sourceFile, CardLayout);
             _groupsBySourceFile[sourceFile] = groupVm;
         }
 
@@ -1053,12 +1125,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>Reorders <see cref="Cards"/> to <paramref name="desired"/>, inserting any card it doesn't hold yet.</summary>
     private void ApplyCardOrder(IReadOnlyList<CardSlotViewModel> desired)
     {
         for (var target = 0; target < desired.Count; target++)
         {
             var current = Cards.IndexOf(desired[target]);
-            if (current != target)
+            if (current < 0)
+            {
+                Cards.Insert(target, desired[target]);
+            }
+            else if (current != target)
             {
                 Cards.Move(current, target);
             }

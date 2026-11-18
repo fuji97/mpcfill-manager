@@ -42,6 +42,41 @@
             <KeyboardAccelerator Key="Delete" Invoked="OnRemoveSelectedKeyboardAcceleratorInvoked" />
         </Grid.KeyboardAccelerators>
 
+        <Grid.Resources>
+            <!-- One header for both each group's Expander and the sticky overlay above the list, so
+                 the two cannot drift apart. The Expander adds its drag handle in front of it; the
+                 overlay omits it. Button handlers resolve the group from their DataContext. -->
+            <DataTemplate x:Key="GroupHeaderTemplate" x:DataType="vm:CardGroupViewModel">
+                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind SourceFile}" FontWeight="SemiBold" FontSize="14"
+                               VerticalAlignment="Center" />
+                    <TextBlock Text="{x:Bind CountText, Mode=OneWay}" Opacity="0.6" FontSize="12"
+                               VerticalAlignment="Center" />
+                    <!-- Tapped (not Click) so the tap doesn't bubble into the Expander's
+                         own header toggle and flip IsExpanded at the same time. -->
+                    <Button Width="28" Height="28" Padding="0" CornerRadius="14"
+                            Background="Transparent" BorderThickness="0"
+                            Tapped="OnAddCardToGroupTapped"
+                            ToolTipService.ToolTip="Add a card to this group">
+                        <FontIcon Glyph="&#xE710;" FontSize="13" />
+                    </Button>
+                    <Button Width="28" Height="28" Padding="0" CornerRadius="14"
+                            Background="Transparent" BorderThickness="0"
+                            Tapped="OnRenameGroupTapped"
+                            ToolTipService.ToolTip="Rename this group">
+                        <FontIcon Glyph="&#xE70F;" FontSize="13" />
+                    </Button>
+                    <Button Width="28" Height="28" Padding="0" CornerRadius="14"
+                            Background="Transparent" BorderThickness="0"
+                            Tapped="OnDeleteGroupTapped"
+                            ToolTipService.ToolTip="Delete this group and all its cards">
+                        <FontIcon Glyph="&#xE74D;" FontSize="13"
+                                  Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+                    </Button>
+                </StackPanel>
+            </DataTemplate>
+        </Grid.Resources>
+
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -183,6 +218,25 @@
                             IsEnabled="{x:Bind ViewModel.HasCards, Mode=OneWay}" VerticalAlignment="Center" />
                     <Button Content="Collapse all" Click="OnCollapseAllGroups"
                             IsEnabled="{x:Bind ViewModel.HasCards, Mode=OneWay}" VerticalAlignment="Center" />
+                    <!-- Card size: five global steps, persisted in app-settings.json. -->
+                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                        <Button Width="32" Height="32" Padding="0" Click="OnShrinkCards"
+                                AutomationProperties.Name="Smaller cards"
+                                ToolTipService.ToolTip="Smaller cards">
+                            <FontIcon Glyph="&#xE738;" FontSize="12" />
+                        </Button>
+                        <Slider x:Name="CardSizeSlider" Width="96" VerticalAlignment="Center"
+                                Minimum="0" Maximum="4" StepFrequency="1" TickFrequency="1"
+                                SnapsTo="Ticks" TickPlacement="Outside" IsThumbToolTipEnabled="False"
+                                ValueChanged="OnCardSizeSliderValueChanged"
+                                AutomationProperties.Name="Card size"
+                                ToolTipService.ToolTip="Card size" />
+                        <Button Width="32" Height="32" Padding="0" Click="OnGrowCards"
+                                AutomationProperties.Name="Larger cards"
+                                ToolTipService.ToolTip="Larger cards">
+                            <FontIcon Glyph="&#xE710;" FontSize="12" />
+                        </Button>
+                    </StackPanel>
                     <Button Click="OnRemoveSelected"
                             IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
                             Visibility="{x:Bind ViewModel.SelectedCardsVisibility, Mode=OneWay}"
@@ -263,7 +317,9 @@
                   ItemsSource="{x:Bind ViewModel.GroupedCards, Mode=OneWay}"
                   SelectionMode="None"
                   AllowDrop="True"
-                  IsItemClickEnabled="False">
+                  IsItemClickEnabled="False"
+                  Loaded="OnGroupListLoaded"
+                  SizeChanged="OnGroupListSizeChanged">
             <ListView.ItemContainerStyle>
                 <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
                     <Setter Property="Padding" Value="0" />
@@ -274,17 +330,16 @@
             <ListView.ItemTemplate>
                 <DataTemplate x:DataType="vm:CardGroupViewModel">
                     <!--
-                        The Expander has a fixed Width (matching the inner GridView's MaxWidth) so
-                        every group's header renders at identical width regardless of card count or
-                        expanded/collapsed state; HorizontalContentAlignment="Center" on the
-                        ListViewItem style above then centres that fixed-width block within the
-                        leftover window space. The 1060px GridView leaves room for 5 tiles per row
-                        (204px each, including the item container's 4px right margin) plus padding
-                        and the vertical scrollbar, and is centered inside the wider Expander.
+                        Every group shares one width (CardLayoutViewModel.GroupWidth) so headers
+                        align regardless of card count or expanded state; HorizontalContentAlignment
+                        ="Center" on the ListViewItem style above centres it in the leftover window
+                        space. The GridView inside is exactly a whole number of tile columns wide
+                        (GroupGridWidth), recomputed on window resize and card-size change, so it
+                        never overflows horizontally and leaves no partial-column gap.
                     -->
                     <Expander HorizontalAlignment="Left" HorizontalContentAlignment="Stretch"
                               VerticalContentAlignment="Center"
-                              Width="1132"
+                              Width="{x:Bind Layout.GroupWidth, Mode=OneWay}"
                               AllowDrop="True"
                               DragOver="OnGroupDragOver"
                               Drop="OnGroupDrop"
@@ -297,38 +352,15 @@
                                           CanDrag="True"
                                           DragStarting="OnGroupHandleDragStarting"
                                           ToolTipService.ToolTip="Drag to reorder category" />
-                                <TextBlock Text="{x:Bind SourceFile}" FontWeight="SemiBold" FontSize="14"
-                                           VerticalAlignment="Center" />
-                                <TextBlock Text="{x:Bind CountText, Mode=OneWay}" Opacity="0.6" FontSize="12"
-                                           VerticalAlignment="Center" />
-                                <!-- Tapped (not Click) so the tap doesn't bubble into the Expander's
-                                     own header toggle and flip IsExpanded at the same time. -->
-                                <Button Width="28" Height="28" Padding="0" CornerRadius="14"
-                                        Background="Transparent" BorderThickness="0"
-                                        Tapped="OnAddCardToGroupTapped"
-                                        ToolTipService.ToolTip="Add a card to this group">
-                                    <FontIcon Glyph="&#xE710;" FontSize="13" />
-                                </Button>
-                                <Button Width="28" Height="28" Padding="0" CornerRadius="14"
-                                        Background="Transparent" BorderThickness="0"
-                                        Tapped="OnRenameGroupTapped"
-                                        ToolTipService.ToolTip="Rename this group">
-                                    <FontIcon Glyph="&#xE70F;" FontSize="13" />
-                                </Button>
-                                <Button Width="28" Height="28" Padding="0" CornerRadius="14"
-                                        Background="Transparent" BorderThickness="0"
-                                        Tapped="OnDeleteGroupTapped"
-                                        ToolTipService.ToolTip="Delete this group and all its cards">
-                                    <FontIcon Glyph="&#xE74D;" FontSize="13"
-                                              Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
-                                </Button>
+                                <ContentPresenter Content="{x:Bind}" VerticalAlignment="Center"
+                                                  ContentTemplate="{StaticResource GroupHeaderTemplate}" />
                             </StackPanel>
                         </Expander.Header>
 
                         <!-- GridView virtualises by default, which is what keeps 850+ tiles smooth. -->
-                        <GridView Padding="12,12,0,0"
+                        <GridView Padding="8,12,4,0"
                                   Background="Transparent"
-                                  Width="1060"
+                                  Width="{x:Bind Layout.GroupGridWidth, Mode=OneWay}"
                                   HorizontalAlignment="Center"
                                   ItemsSource="{x:Bind Cards, Mode=OneWay}"
                                   SelectionMode="None"
@@ -351,7 +383,7 @@
                             </GridView.ItemContainerStyle>
                             <GridView.ItemTemplate>
                                 <DataTemplate x:DataType="vm:CardSlotViewModel">
-                                    <Grid Width="200" Padding="2" CornerRadius="6"
+                                    <Grid Width="{x:Bind Layout.TileWidth, Mode=OneWay}" Padding="2" CornerRadius="6"
                                           RightTapped="OnCardRightTapped"
                                           Tapped="OnCardTapped"
                                           DoubleTapped="OnCardDoubleTapped">
@@ -360,15 +392,9 @@
                                              it from the sender. -->
                                         <FlyoutBase.AttachedFlyout>
                                             <MenuFlyout>
-                                                <MenuFlyoutItem Text="Details" Click="OnShowCardDetails">
+                                                <MenuFlyoutItem Text="Show details" Click="OnShowCardDetails">
                                                     <MenuFlyoutItem.Icon>
                                                         <FontIcon Glyph="&#xE946;" />
-                                                    </MenuFlyoutItem.Icon>
-                                                </MenuFlyoutItem>
-                                                <MenuFlyoutSeparator />
-                                                <MenuFlyoutItem Text="Custom image…" Click="OnSetCustomImage">
-                                                    <MenuFlyoutItem.Icon>
-                                                        <FontIcon Glyph="&#xEB9F;" />
                                                     </MenuFlyoutItem.Icon>
                                                 </MenuFlyoutItem>
                                                 <!-- Updates the front when the tile shows its front, or the
@@ -376,6 +402,11 @@
                                                 <MenuFlyoutItem Text="Update image…" Click="OnUpdateImage">
                                                     <MenuFlyoutItem.Icon>
                                                         <FontIcon Glyph="&#xE721;" />
+                                                    </MenuFlyoutItem.Icon>
+                                                </MenuFlyoutItem>
+                                                <MenuFlyoutItem Text="Custom image…" Click="OnSetCustomImage">
+                                                    <MenuFlyoutItem.Icon>
+                                                        <FontIcon Glyph="&#xEB9F;" />
                                                     </MenuFlyoutItem.Icon>
                                                 </MenuFlyoutItem>
                                                 <!-- Shown only when the card actually has a custom
@@ -391,6 +422,24 @@
                                                     </MenuFlyoutItem.Icon>
                                                 </MenuFlyoutItem>
                                                 <MenuFlyoutSeparator />
+                                                <MenuFlyoutItem Text="Add copy" Click="OnAddCardCopy">
+                                                    <MenuFlyoutItem.Icon>
+                                                        <FontIcon Glyph="&#xE8C8;" />
+                                                    </MenuFlyoutItem.Icon>
+                                                </MenuFlyoutItem>
+                                                <MenuFlyoutItem Text="Add new card…" Click="OnAddNewCardAfter">
+                                                    <MenuFlyoutItem.Icon>
+                                                        <FontIcon Glyph="&#xE710;" />
+                                                    </MenuFlyoutItem.Icon>
+                                                </MenuFlyoutItem>
+                                                <!-- Filled with the current group names each time the
+                                                     flyout opens (OnCardRightTapped). -->
+                                                <MenuFlyoutSubItem x:Name="MoveToGroupItem" Text="Move to group">
+                                                    <MenuFlyoutSubItem.Icon>
+                                                        <FontIcon Glyph="&#xE8DE;" />
+                                                    </MenuFlyoutSubItem.Icon>
+                                                </MenuFlyoutSubItem>
+                                                <MenuFlyoutSeparator />
                                                 <MenuFlyoutItem Text="Delete" Click="OnDeleteCard"
                                                                 KeyboardAcceleratorTextOverride="Delete">
                                                     <MenuFlyoutItem.Icon>
@@ -404,13 +453,17 @@
                                             <RowDefinition Height="Auto" />
                                         </Grid.RowDefinitions>
 
-                                        <!-- Image area uses MPC's 744x1038 trim ratio.
-                                             (1:1.3968) at the 196px width left over after the
-                                             tile's 2px padding. CardImage is the shared control for
+                                        <!-- Image area keeps the original 196x274 box ratio (MPC's
+                                             744x1038 trim, 1:1.3968) at the tile width minus its 2px
+                                             padding; CardLayoutViewModel derives every size from the
+                                             chosen size step. CardImage is the shared control for
                                              every card face rendered anywhere in the app — see
                                              Views/CardImage.xaml for the crop/clip logic. -->
-                                        <Grid Grid.Row="0" Width="196" Height="274">
-                                            <views:CardImage CardWidth="196" CardHeight="273.5" CardCornerRadius="9"
+                                        <Grid Grid.Row="0" Width="{x:Bind Layout.ImageWidth, Mode=OneWay}"
+                                              Height="{x:Bind Layout.ImageHeight, Mode=OneWay}">
+                                            <views:CardImage CardWidth="{x:Bind Layout.ImageWidth, Mode=OneWay}"
+                                                              CardHeight="{x:Bind Layout.CardHeight, Mode=OneWay}"
+                                                              CardCornerRadius="9"
                                                               ImageSource="{x:Bind Image, Mode=OneWay}"
                                                               IsLoading="{x:Bind IsLoading, Mode=OneWay}"
                                                               IsFailed="{x:Bind ImageFailed, Mode=OneWay}" />
@@ -439,7 +492,7 @@
                                             <!-- Flip to the other face. Only present on double-faced cards.
                                                  Tapped is marked handled so the gesture doesn't bubble to the
                                                  tile's own Tapped handler (OnCardTapped), which would otherwise
-                                                 also open the card details dialog on every flip. -->
+                                                 also open Update image on every flip of a selected card. -->
                                             <Button HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,74,6,0"
                                                     Width="72" Height="72" CornerRadius="36" Padding="0"
                                                     Background="#CC1A1A1A" BorderBrush="White" BorderThickness="2"
@@ -473,6 +526,27 @@
                 </DataTemplate>
             </ListView.ItemTemplate>
         </ListView>
+
+        <!--
+            Sticky group header: while a group's own header has scrolled above the list but some of
+            its cards are still visible, this overlay shows that group's header (same shared
+            template, minus the drag handle) so its buttons stay reachable. Tapping it outside the
+            buttons toggles the group and scrolls its real header back into view.
+        -->
+        <Border x:Name="StickyGroupHeader"
+                Grid.Row="2"
+                VerticalAlignment="Top" HorizontalAlignment="Center"
+                Width="{x:Bind ViewModel.CardLayout.GroupWidth, Mode=OneWay}"
+                MinHeight="48" Padding="16,0"
+                CornerRadius="{ThemeResource ControlCornerRadius}"
+                Background="{ThemeResource SolidBackgroundFillColorTertiaryBrush}"
+                BorderThickness="1"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                Visibility="Collapsed"
+                Tapped="OnStickyGroupHeaderTapped">
+            <ContentPresenter x:Name="StickyGroupHeaderContent" VerticalAlignment="Center"
+                              ContentTemplate="{StaticResource GroupHeaderTemplate}" />
+        </Border>
 
         <!-- Empty state -->
         <StackPanel Grid.Row="2" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8"
