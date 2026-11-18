@@ -152,6 +152,35 @@ public class OrderPackageExporterTests : IDisposable
         Assert.Equal("BACK-CONTENT", File.ReadAllText(Path.Combine(destination, "cards", "Alternate Back.png")));
     }
 
+    /// <summary>
+    /// Custom group backs: the most-used one becomes &lt;cardback&gt; (placeholder id, like a
+    /// custom global back) and every other group's custom back is a per-card Local File entry.
+    /// </summary>
+    [Fact]
+    public async Task ExportWritesCustomGroupBacks_WinnerAsCardbackAndOthersAsLocalFiles()
+    {
+        var winner = NewFile("winner.png", "WINNER");
+        var loser = NewFile("loser.png", "LOSER");
+        var order = new MpcOrder();
+        order.GroupBacks["A"] = new CardBack("WINDRIVE", "Winner Back", null, winner);
+        order.GroupBacks["B"] = new CardBack("LOSEDRIVE", "Loser Back", null, loser);
+        order.Slots.Add(new CardSlot { FrontId = "F1", FrontName = "F1.png", SourceFile = "A" });
+        order.Slots.Add(new CardSlot { FrontId = "F2", FrontName = "F2.png", SourceFile = "A" });
+        order.Slots.Add(new CardSlot { FrontId = "F3", FrontName = "F3.png", SourceFile = "B" });
+
+        var destination = Path.Combine(_root, "package-group-backs");
+        await new OrderPackageExporter().ExportAsync(order, destination);
+
+        var doc = XDocument.Load(Path.Combine(destination, OrderPackageExporter.OrderFileName));
+        Assert.Equal("WINDRIVE", doc.Root!.Element("cardback")!.Value);
+        var back = Assert.Single(doc.Root.Element("backs")!.Elements("card"));
+        Assert.Equal("2", back.Element("slots")!.Value);
+        Assert.Equal(OrderXmlSerializer.LocalFileSourceType, back.Element("sourceType")!.Value);
+        Assert.Equal("LOSER", File.ReadAllText(Path.Combine(destination, back.Element("id")!.Value)));
+        Assert.Equal("WINNER", File.ReadAllText(
+            Path.Combine(destination, OrderPackageExporter.CardsFolderName, "Winner Back (WINDRIVE).png")));
+    }
+
     /// <summary>A missing custom image prevents an incomplete printable package.</summary>
     [Fact]
     public async Task MissingCustomImageFailsBeforeWriting()

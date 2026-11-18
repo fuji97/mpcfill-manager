@@ -329,9 +329,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        await ViewModel.LoadFilesAsync(
-            files.Select(f => f.Path).ToList(),
-            ResolveCardbackConflictAsync);
+        await ViewModel.LoadFilesAsync(files.Select(f => f.Path).ToList());
     }
 
     private const string DroppedCardsGroup = "Dropped cards";
@@ -453,7 +451,7 @@ public sealed partial class MainWindow : Window
             groupNames[path] = name;
         }
 
-        await ViewModel.LoadFilesAsync(accepted, ResolveCardbackConflictAsync, groupNames);
+        await ViewModel.LoadFilesAsync(accepted, groupNames);
     }
 
     /// <summary>Asks for a group name; null when cancelled, the default when left blank.</summary>
@@ -1027,12 +1025,64 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private async void OnGroupBackTapped(object sender, TappedRoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (GroupFor(sender) is not { } group || await PickCardBackAsync() is not { } back)
+        {
+            return;
+        }
+
+        ViewModel.SetGroupBack(group.SourceFile, back);
+        ViewModel.Status = $"Card back of \"{group.SourceFile}\" updated.";
+    }
+
+    /// <summary>Edits only the app-wide default card back, then offers it to groups still using the previous one.</summary>
     private async void OnDefaultCardback(object sender, RoutedEventArgs e)
     {
         var dialog = new CardbackPreviewDialog(ViewModel) { XamlRoot = Content.XamlRoot };
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary || await PickCardBackAsync() is not { } back)
         {
-            await ChangeCardbackAsync();
+            return;
+        }
+
+        CardBack previous;
+        try
+        {
+            previous = ViewModel.SetDefaultCardBack(back);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            await ShowMessageAsync("Default card back not changed", ex.Message);
+            return;
+        }
+
+        var newDefault = ViewModel.DefaultCardBack;
+        ViewModel.Status = "Default card back updated.";
+
+        var groups = ViewModel.GroupsUsing(previous);
+        if (groups.Count == 0 || previous.IsSameAs(newDefault))
+        {
+            return;
+        }
+
+        var apply = new ContentDialog
+        {
+            XamlRoot = Content.XamlRoot,
+            Title = "Apply the new default?",
+            Content = $"Apply the new default to {groups.Count} group(s) that use the previous default?",
+            PrimaryButtonText = "Apply",
+            CloseButtonText = "Keep",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        if (await apply.ShowAsync() != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        foreach (var group in groups)
+        {
+            ViewModel.SetGroupBack(group, newDefault);
         }
     }
 
@@ -1314,40 +1364,33 @@ public sealed partial class MainWindow : Window
         _ = ViewModel.ValidateAgainstApiAsync();
     }
 
-    private async Task ChangeCardbackAsync()
+    /// <summary>
+    /// Picks a card back for a group or the default: a Drive back, or a local file plus its
+    /// placeholder. Null when cancelled.
+    /// </summary>
+    private async Task<CardBack?> PickCardBackAsync()
     {
         var dialog = new CardbackSearchDialog(ViewModel, Hwnd) { XamlRoot = Content.XamlRoot };
-        var result = await dialog.ShowAsync();
-
-        if (result != ContentDialogResult.Primary || dialog.SelectedId is not { } selectedId)
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary || dialog.SelectedId is not { } selectedId)
         {
-            return;
+            return null;
         }
 
-        if (dialog.PendingCustomImagePath is { } localPath)
+        // A plain Drive pick replaces any previous custom back, like SetFrontImageId does for fronts.
+        if (dialog.PendingCustomImagePath is not { } localPath)
         {
-            var placeholderName = (await ViewModel.LookupCardInfoAsync(selectedId))?.Name;
-            if (string.IsNullOrWhiteSpace(placeholderName))
-            {
-                var name = await AskCustomImageNameAsync(localPath, suggestedName: null);
-                if (!name.Accepted) return;
-                placeholderName = name.Name;
-            }
-
-            ViewModel.SetCustomCardback(localPath, selectedId, placeholderName, placeholderQuery: null);
-        }
-        else
-        {
-            // A plain Drive pick must override any previously-set custom back, mirroring how
-            // SetFrontImageId clears a slot's custom front image.
-            ViewModel.CustomCardbackImagePath = null;
-            ViewModel.CardbackName = null;
-            ViewModel.CardbackQuery = null;
-            ViewModel.CardbackId = selectedId;
+            return new CardBack(selectedId);
         }
 
-        ViewModel.Status = "Card back updated.";
-        _ = ViewModel.ValidateAgainstApiAsync();
+        var placeholderName = (await ViewModel.LookupCardInfoAsync(selectedId))?.Name;
+        if (string.IsNullOrWhiteSpace(placeholderName))
+        {
+            var name = await AskCustomImageNameAsync(localPath, suggestedName: null);
+            if (!name.Accepted) return null;
+            placeholderName = name.Name;
+        }
+
+        return new CardBack(selectedId, string.IsNullOrWhiteSpace(placeholderName) ? selectedId : placeholderName, null, localPath);
     }
 
     private async void OnSetCustomImage(object sender, RoutedEventArgs e)
@@ -1775,14 +1818,6 @@ public sealed partial class MainWindow : Window
         {
             ViewModel.ReorderCards(group.SourceFile, group.Cards.ToList());
         }
-    }
-
-    private async Task<CardbackOption?> ResolveCardbackConflictAsync(IReadOnlyList<CardbackOption> options)
-    {
-        var dialog = new CardbackConflictDialog(options) { XamlRoot = Content.XamlRoot };
-        return await dialog.ShowAsync() == ContentDialogResult.Primary
-            ? dialog.SelectedCardback
-            : null;
     }
 
     private async Task ShowMessageAsync(string title, string message)

@@ -31,7 +31,7 @@ public sealed class SessionStoreTests : IDisposable
         Assert.Equal(["A", "B", "C"], restored.Project.Order.Slots.Select(s => s.FrontId));
         Assert.Equal(["Deck", "Tokens", "Deck"], restored.Project.Order.Slots.Select(s => s.SourceFile));
         Assert.Equal(["Empty group"], restored.Project.EmptyExplicitGroups);
-        Assert.Equal("BACK1", restored.Project.Order.CardbackId);
+        Assert.Equal("BACK1", restored.Project.Order.GroupBack("Tokens").Id);
         Assert.True(restored.Project.Order.Details.Foil);
         Assert.Equal(@"C:\Projects\deck.mpcproj", restored.ProjectPath);
         Assert.True(restored.IsDirty);

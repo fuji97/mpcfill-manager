@@ -11,8 +11,8 @@ using Windows.Storage.Pickers;
 namespace MpcOrderManager.Views;
 
 /// <summary>
-/// Browses mpcfill.com's full cardback catalogue and lets the user pick one to become the
-/// order's global default back. There is no search box — the cardbacks endpoint has no query
+/// Browses mpcfill.com's full cardback catalogue and lets the user pick a group back or the
+/// app-wide default card back. There is no search box — the cardbacks endpoint has no query
 /// parameter, it always returns the full catalogue.
 ///
 /// Also doubles as the required placeholder picker for a custom local back image: "Use a local

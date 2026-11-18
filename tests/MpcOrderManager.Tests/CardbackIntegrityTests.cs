@@ -5,8 +5,9 @@ using Xunit;
 namespace MpcOrderManager.Tests;
 
 /// <summary>
-/// The safety property that matters most when merging: no card may silently change
-/// which back it prints with just because the merged order picked a different global back.
+/// The safety property that matters most when merging: no card may silently change which back
+/// it prints with. Each opened order becomes a group with its own back, and cards opened into a
+/// same-named group that already has another back keep theirs as card back overrides.
 /// </summary>
 public class CardbackIntegrityTests
 {
@@ -16,24 +17,19 @@ public class CardbackIntegrityTests
         Skip.IfNot(RealOrderFiles.Available);
 
         var orders = RealOrderFiles.All().Select(OrderXmlSerializer.Load).ToList();
-        var options = OrderMerger.FindCardbackOptions(orders);
+        var defaultBack = orders.Select(o => o.GlobalBack).First(b => !b.IsEmpty);
 
-        // The corpus genuinely disagrees, so this exercises the real conflict path.
-        Assert.True(options.Count > 1, "expected the sample orders to disagree on cardback");
-
-        // Effective back of every card before merging.
+        // Effective back of every card before merging; an order without <cardback> takes the default.
         var expected = orders
-            .SelectMany(o => o.Slots.Select(s => s.BackId ?? o.CardbackId))
+            .SelectMany(o => o.Slots.Select(s => (s.BackOverride ?? (o.GlobalBack.IsEmpty ? defaultBack : o.GlobalBack)).Key))
             .ToList();
 
-        var chosen = options.OrderByDescending(o => o.FileCount).First().CardbackId;
-        var merged = OrderMerger.Merge(orders, chosen);
+        var merged = OrderMerger.Merge(orders, defaultBack);
 
-        // ...and after a full save/load cycle.
+        // ...and after export (most-used back as <cardback>, <backs> for the rest) and reload.
         var reloaded = OrderXmlSerializer.Parse(OrderXmlSerializer.Build(merged), "merged");
-        var actual = reloaded.Slots.Select(s => s.BackId ?? reloaded.CardbackId).ToList();
+        var actual = reloaded.Slots.Select(s => reloaded.EffectiveBack(s).Key).ToList();
 
-        Assert.Equal(expected.Count, actual.Count);
         Assert.Equal(expected, actual);
     }
 
@@ -49,90 +45,137 @@ public class CardbackIntegrityTests
         Assert.Equal(BracketCalculator.ProjectMaxSize, BracketCalculator.ForQuantity(total));
     }
 
-    private static CardSlot Slot(string id, string name) => new() { FrontId = id, FrontName = name };
-
-    /// <summary>
-    /// When the order carrying a custom local cardback wins the merge, its custom image and
-    /// placeholder identity carry over onto the merged order untouched, and none of its own
-    /// cards get a spurious per-slot override (they already agree with the chosen back).
-    /// </summary>
     [Fact]
-    public void MergingWithCustomCardbackWinner_CarriesCustomImageThrough()
+    public void OpeningIntoSameNamedGroupWithOtherBack_PinsIncomingCardsBack()
     {
-        var custom = new MpcOrder { SourceFiles = { "custom.xml" } };
-        custom.ApplyCustomCardback(@"C:\temp\back.png", "BACKDRIVE", "Placeholder Back", "query");
-        custom.Slots.Add(Slot("A", "Card A.png"));
+        var existing = Group("Deck", new CardBack("BACK1"), "F1");
+        var incoming = XmlOrder("Deck", "BACK2", "F2");
 
-        var plain = new MpcOrder { CardbackId = "PLAINBACK", SourceFiles = { "plain.xml" } };
-        plain.Slots.Add(Slot("B", "Card B.png"));
+        var merged = OrderMerger.Merge([existing, incoming], CardBack.None);
 
-        var merged = OrderMerger.Merge([custom, plain], chosenCardbackId: "BACKDRIVE");
+        Assert.Equal("BACK1", merged.GroupBack("Deck").Id);
+        Assert.False(merged.Slots[0].HasBackOverride);
+        Assert.Equal("BACK2", merged.Slots[1].BackId);
+        Assert.Equal(["BACK1", "BACK2"], merged.Slots.Select(s => merged.EffectiveBack(s).Id));
 
-        Assert.True(merged.HasCustomCardback);
-        Assert.Equal(@"C:\temp\back.png", merged.CustomCardbackImagePath);
-        Assert.Equal("Placeholder Back", merged.CardbackName);
-        Assert.Equal("query", merged.CardbackQuery);
-
-        // custom.xml's own card already agreed with the chosen back — no override needed.
-        Assert.False(merged.Slots[0].HasCustomBack);
-        // plain.xml's card relied on a different back and must get an explicit override.
-        Assert.True(merged.Slots[1].HasCustomBack);
-        Assert.Equal("PLAINBACK", merged.Slots[1].BackId);
-    }
-
-    /// <summary>
-    /// An order with a custom local cardback has no lossless way to express "this card's back
-    /// is a custom local image" as a per-slot override if it loses the merge — CardSlot.BackId
-    /// is Drive-id-only. The merge must refuse rather than silently print the wrong art.
-    /// </summary>
-    [Fact]
-    public void MergingWithCustomCardbackLoser_ThrowsRatherThanCorrupting()
-    {
-        var custom = new MpcOrder { SourceFiles = { "custom.xml" } };
-        custom.ApplyCustomCardback(@"C:\temp\back.png", "BACKDRIVE", "Placeholder Back", null);
-        custom.Slots.Add(Slot("A", "Card A.png"));
-
-        var plain = new MpcOrder { CardbackId = "PLAINBACK", SourceFiles = { "plain.xml" } };
-        plain.Slots.Add(Slot("B", "Card B.png"));
-
-        var ex = Assert.Throws<UnsupportedCardbackMergeException>(
-            () => OrderMerger.Merge([custom, plain], chosenCardbackId: "PLAINBACK"));
-
-        Assert.Contains("custom.xml", ex.Message);
-    }
-
-    /// <summary>
-    /// Two orders with different custom-local backs that happen to share a placeholder id must
-    /// still be treated as distinct options — otherwise one custom image would silently be
-    /// discarded as "the same" as the other during conflict resolution.
-    /// </summary>
-    [Fact]
-    public void FindCardbackOptions_DistinguishesCustomBacksSharingAPlaceholderId()
-    {
-        var first = new MpcOrder { SourceFiles = { "one.xml" } };
-        first.ApplyCustomCardback(@"C:\temp\back1.png", "SHAREDID", "Placeholder", null);
-        first.Slots.Add(Slot("A", "Card A.png"));
-
-        var second = new MpcOrder { SourceFiles = { "two.xml" } };
-        second.ApplyCustomCardback(@"C:\temp\back2.png", "SHAREDID", "Placeholder", null);
-        second.Slots.Add(Slot("B", "Card B.png"));
-
-        var options = OrderMerger.FindCardbackOptions([first, second]);
-
-        Assert.Equal(2, options.Count);
+        var reloaded = OrderXmlSerializer.Parse(OrderXmlSerializer.Build(merged), "m");
+        Assert.Equal(["BACK1", "BACK2"], reloaded.Slots.Select(s => reloaded.EffectiveBack(s).Id));
     }
 
     [Fact]
-    public void Merge_CustomBacksWithSharedPlaceholder_PreservesOnlySelectedImage()
+    public void OpeningCustomBackIntoSameNamedGroup_PinsCustomImageAsOverride()
     {
-        var first = new MpcOrder { SourceFiles = { "one.xml" } };
-        first.ApplyCustomCardback(@"C:\temp\back1.png", "SHAREDID", "One", null);
-        first.Slots.Add(Slot("A", "Card A.png"));
-        var second = new MpcOrder { SourceFiles = { "two.xml" } };
-        second.ApplyCustomCardback(@"C:\temp\back2.png", "SHAREDID", "Two", null);
-        second.Slots.Add(Slot("B", "Card B.png"));
+        var existing = Group("Deck", new CardBack("BACK1"), "F1");
+        var incoming = XmlOrder("Deck", "PLACEHOLDER", "F2");
+        incoming.CardbackName = "Placeholder Back";
+        incoming.CustomCardbackImagePath = @"C:\backs\mine.png";
 
-        var option = Assert.Single(OrderMerger.FindCardbackOptions([first, second]), o => o.CustomCardbackImagePath == first.CustomCardbackImagePath);
-        Assert.Throws<UnsupportedCardbackMergeException>(() => OrderMerger.Merge([first, second], option));
+        var merged = OrderMerger.Merge([existing, incoming], CardBack.None);
+
+        Assert.Equal(@"C:\backs\mine.png", merged.Slots[1].CustomBackImagePath);
+        Assert.Equal("PLACEHOLDER", merged.Slots[1].BackId);
+
+        var built = OrderXmlSerializer.Build(merged);
+        Assert.Equal("BACK1", built.Root!.Element("cardback")!.Value);
+        var back = Assert.Single(built.Root.Element("backs")!.Elements("card"));
+        Assert.Equal("1", back.Element("slots")!.Value);
+        Assert.Equal(OrderXmlSerializer.LocalFileSourceType, back.Element("sourceType")!.Value);
+    }
+
+    [Fact]
+    public void OpeningIntoEmptyExplicitGroup_KeepsThatGroupsBack()
+    {
+        var existing = new MpcOrder();
+        existing.GroupBacks["Deck"] = new CardBack("BACK1");
+        var incoming = XmlOrder("Deck", "BACK2", "F1");
+
+        var merged = OrderMerger.Merge([existing, incoming], CardBack.None);
+
+        Assert.Equal("BACK1", merged.GroupBack("Deck").Id);
+        Assert.Equal("BACK2", merged.EffectiveBack(merged.Slots[0]).Id);
+    }
+
+    [Fact]
+    public void OpeningXmlWithoutCardback_TakesTheDefaultCardBack()
+    {
+        var merged = OrderMerger.Merge([XmlOrder("a.xml", null, "F1")], new CardBack("DEFAULT"));
+
+        Assert.Equal("DEFAULT", merged.GroupBack("a.xml").Id);
+        Assert.False(merged.Slots[0].HasBackOverride);
+    }
+
+    [Fact]
+    public void OpeningXml_KeepsItsSparseBacksAsOverrides()
+    {
+        var incoming = XmlOrder("a.xml", "BACK1", "F1", "F2");
+        incoming.Slots[1].BackId = "BACK2";
+
+        var merged = OrderMerger.Merge([incoming], CardBack.None);
+
+        Assert.Equal("BACK1", merged.GroupBack("a.xml").Id);
+        Assert.Null(merged.Slots[0].BackOverride);
+        Assert.Equal("BACK2", merged.Slots[1].BackOverride!.Id);
+    }
+
+    [Fact]
+    public void Export_MostUsedBackBecomesCardback()
+    {
+        var order = Group("A", new CardBack("BACK1"), "F1");
+        order.GroupBacks["B"] = new CardBack("BACK2");
+        order.Slots.Add(Slot("F2", "B"));
+        order.Slots.Add(Slot("F3", "B"));
+
+        var root = OrderXmlSerializer.Build(order).Root!;
+
+        Assert.Equal("BACK2", root.Element("cardback")!.Value);
+        var back = Assert.Single(root.Element("backs")!.Elements("card"));
+        Assert.Equal("BACK1", back.Element("id")!.Value);
+        Assert.Equal("0", back.Element("slots")!.Value);
+    }
+
+    [Fact]
+    public void Export_TiedBacks_EarliestGroupWins()
+    {
+        var order = Group("A", new CardBack("BACK1"), "F1");
+        order.GroupBacks["B"] = new CardBack("BACK2");
+        order.Slots.Add(Slot("F2", "B"));
+
+        var root = OrderXmlSerializer.Build(order).Root!;
+
+        Assert.Equal("BACK1", root.Element("cardback")!.Value);
+        Assert.Equal("1", Assert.Single(root.Element("backs")!.Elements("card")).Element("slots")!.Value);
+    }
+
+    [Fact]
+    public void Export_CardBackOverrideEqualToWinner_WritesNoBacksEntry()
+    {
+        var order = Group("A", new CardBack("BACK1"), "F1", "F2");
+        order.Slots[1].SetBackOverride(new CardBack("BACK1"));
+
+        var root = OrderXmlSerializer.Build(order).Root!;
+
+        Assert.Null(root.Element("backs"));
+        // Resolving for export never mutates the working set's override.
+        Assert.True(order.Slots[1].HasBackOverride);
+    }
+
+    private static CardSlot Slot(string id, string group) =>
+        new() { FrontId = id, FrontName = id + ".png", SourceFile = group };
+
+    private static MpcOrder Group(string group, CardBack back, params string[] frontIds)
+    {
+        var order = new MpcOrder();
+        order.GroupBacks[group] = back;
+        foreach (var id in frontIds) order.Slots.Add(Slot(id, group));
+        return order;
+    }
+
+    /// <summary>An order as <see cref="OrderXmlSerializer.Parse"/> returns it: one global back, no group backs.</summary>
+    private static MpcOrder XmlOrder(string group, string? cardbackId, params string[] frontIds)
+    {
+        var order = new MpcOrder { CardbackId = cardbackId };
+        order.SourceFiles.Add(group);
+        foreach (var id in frontIds) order.Slots.Add(Slot(id, group));
+        return order;
     }
 }

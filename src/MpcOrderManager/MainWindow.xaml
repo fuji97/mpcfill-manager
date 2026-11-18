@@ -52,6 +52,17 @@
                                VerticalAlignment="Center" />
                     <TextBlock Text="{x:Bind CountText, Mode=OneWay}" Opacity="0.6" FontSize="12"
                                VerticalAlignment="Center" />
+                    <!-- The group back: its thumbnail over a placeholder icon shown while none
+                         is set or loading. Opens the card back picker for this group. -->
+                    <Button Width="28" Height="32" Padding="0" CornerRadius="3"
+                            Background="Transparent" BorderThickness="0"
+                            Tapped="OnGroupBackTapped"
+                            ToolTipService.ToolTip="{x:Bind BackTooltip, Mode=OneWay}">
+                        <Grid Width="20" Height="28">
+                            <FontIcon Glyph="&#xE8B9;" FontSize="13" Opacity="0.6" />
+                            <Image Source="{x:Bind BackImage, Mode=OneWay}" Stretch="UniformToFill" />
+                        </Grid>
+                    </Button>
                     <!-- Tapped (not Click) so the tap doesn't bubble into the Expander's
                          own header toggle and flip IsExpanded at the same time. -->
                     <Button Width="28" Height="28" Padding="0" CornerRadius="14"

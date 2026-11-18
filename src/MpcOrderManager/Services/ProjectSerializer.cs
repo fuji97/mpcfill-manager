@@ -15,11 +15,12 @@ namespace MpcOrderManager.Services;
 ///                         membership), &lt;emptyExplicitGroups&gt; (user-created groups with
 ///                         no cards in them), &lt;frontPlaceholders&gt;/&lt;backPlaceholders&gt;
 ///                         (per-slot Drive id/name/query that local custom faces overwrite
-///                         in plain &lt;fronts&gt;/&lt;backs&gt; text), and &lt;cardbackPlaceholder&gt;
-///                         (the name/query the custom global back "pretends to be", when set)
+///                         in plain &lt;fronts&gt;/&lt;backs&gt; text), and &lt;groupBacks&gt;
+///                         (each group's back: Drive id/name/query plus an embedded image file
+///                         for a custom back)
 /// images/
-///     My Custom Alter.png   &lt;- copies of every custom front image used by any slot, plus the
-///                              order's custom global back image, if set
+///     My Custom Alter.png   &lt;- copies of every custom front/back image used by any slot,
+///                              plus every custom group back image
 /// </code>
 ///
 /// Unlike <see cref="OrderPackageExporter"/> (which leaves Drive images to be re-downloaded by
@@ -34,12 +35,10 @@ namespace MpcOrderManager.Services;
 /// empty explicit groups) is therefore recorded and restored separately by this class, in
 /// &lt;groups&gt;/&lt;emptyExplicitGroups&gt;.
 ///
-/// A custom local &lt;cardback&gt; stays plain text (just the sanitized filename) even in a
-/// project, unlike a Local-File front which carries an explicit &lt;sourceType&gt; marker — so
-/// <see cref="Load"/> distinguishes "local filename" from "real Drive id" by checking whether
-/// that exact text matches an entry actually embedded under images/, and the placeholder
-/// identity (name/query) that never fits in plain &lt;cardback&gt; text is carried separately in
-/// &lt;cardbackPlaceholder&gt;.
+/// The &lt;order&gt; element has no &lt;cardback&gt;: its &lt;backs&gt; holds exactly the card back
+/// overrides, and group backs live in &lt;groupBacks&gt;. A project without &lt;groupBacks&gt; is
+/// legacy: its global &lt;cardback&gt; (a custom one recognised by matching an entry embedded under
+/// images/, its placeholder identity in &lt;cardbackPlaceholder&gt;) becomes every group's back.
 /// </summary>
 public static class ProjectSerializer
 {
@@ -281,12 +280,54 @@ public static class ProjectSerializer
             order.CardbackQuery = placeholder?.Attribute("query")?.Value;
         }
 
+        var groupBacks = root.Element("groupBacks");
+        if (groupBacks is null)
+        {
+            // Legacy project: its one global back becomes every group's back.
+            var legacyBack = order.GlobalBack;
+            foreach (var group in order.Slots.Select(s => s.SourceFile).Concat(emptyExplicitGroups))
+            {
+                order.GroupBacks[group] = legacyBack;
+            }
+        }
+        else
+        {
+            foreach (var element in groupBacks.Elements("group"))
+            {
+                var file = element.Attribute("file")?.Value;
+                order.GroupBacks[element.Attribute("name")?.Value ?? string.Empty] = new CardBack(
+                    element.Attribute("id")?.Value,
+                    element.Attribute("backName")?.Value,
+                    element.Attribute("query")?.Value,
+                    // A missing image leaves the placeholder id, like a custom front.
+                    string.IsNullOrWhiteSpace(file) ? null : ExtractEmbedded(file));
+            }
+        }
+
+        order.CardbackId = null;
+        order.CardbackName = null;
+        order.CardbackQuery = null;
+        order.CustomCardbackImagePath = null;
+
         return new MpcProject
         {
             Order = order,
             SourceFilePaths = sourceFilePaths,
             EmptyExplicitGroups = emptyExplicitGroups,
         };
+
+        string? ExtractEmbedded(string fileName)
+        {
+            var archiveFileName = Path.GetFileName(fileName);
+            if (extractedByFileName.TryGetValue(archiveFileName, out var extracted)) return extracted;
+            if (archive.GetEntry($"{ImagesFolderName}/{archiveFileName}") is not { } entry) return null;
+
+            Directory.CreateDirectory(extractDirectory);
+            extracted = Path.Combine(extractDirectory, archiveFileName);
+            ExtractImage(entry, extracted);
+            extractedByFileName[archiveFileName] = extracted;
+            return extracted;
+        }
     }
 
     /// <summary>Maps each slot index carrying a "Local File" face to its images/ file name.</summary>
@@ -323,7 +364,10 @@ public static class ProjectSerializer
 
     private static void SaveProjectXml(MpcProject project, string path, CustomImageExportPlan imagePlan)
     {
-        var orderDoc = OrderXmlSerializer.Build(project.Order, imagePlan);
+        // No global back: <backs> then holds exactly the card back overrides, and group backs
+        // go in the <groupBacks> sidecar below.
+        var orderDoc = OrderXmlSerializer.Build(
+            new MpcOrder { Slots = project.Order.Slots, Details = project.Order.Details }, imagePlan);
 
         var root = new XElement("project", orderDoc.Root);
 
@@ -382,15 +426,13 @@ public static class ProjectSerializer
             root.Add(new XElement("backPlaceholders", backPlaceholders));
         }
 
-        // The placeholder identity for a custom cardback never appears in plain <cardback>text
-        // (see Load's matching comment) — it's a .mpcproj-only sidecar, same as <groups>.
-        if (project.Order.HasCustomCardback)
-        {
-            root.Add(new XElement("cardbackPlaceholder",
-                new XAttribute("id", project.Order.CardbackId ?? string.Empty),
-                new XAttribute("name", project.Order.CardbackName ?? string.Empty),
-                new XAttribute("query", project.Order.CardbackQuery ?? string.Empty)));
-        }
+        // Group backs are .mpcproj-only, like <groups>. Every group is written, so a project
+        // without this element is a legacy one whose global <cardback> applied to every group.
+        root.Add(new XElement("groupBacks",
+            project.Order.Slots.Select(s => s.SourceFile)
+                .Concat(project.EmptyExplicitGroups)
+                .Distinct(StringComparer.Ordinal)
+                .Select(group => GroupBackElement(group, project.Order.GroupBack(group), imagePlan))));
 
         var settings = new XmlWriterSettings
         {
@@ -401,6 +443,16 @@ public static class ProjectSerializer
 
         using var writer = XmlWriter.Create(path, settings);
         new XDocument(root).Save(writer);
+    }
+
+    private static XElement GroupBackElement(string group, CardBack back, CustomImageExportPlan imagePlan)
+    {
+        var element = new XElement("group", new XAttribute("name", group));
+        if (!string.IsNullOrWhiteSpace(back.Id)) element.Add(new XAttribute("id", back.Id));
+        if (!string.IsNullOrWhiteSpace(back.Name)) element.Add(new XAttribute("backName", back.Name));
+        if (!string.IsNullOrWhiteSpace(back.Query)) element.Add(new XAttribute("query", back.Query));
+        if (back.HasCustomImage) element.Add(new XAttribute("file", imagePlan.FileNameFor(back)));
+        return element;
     }
 
     private static void ValidateArchive(ZipArchive archive)

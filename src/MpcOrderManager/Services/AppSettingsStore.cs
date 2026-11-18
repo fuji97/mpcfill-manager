@@ -3,8 +3,11 @@ using MpcOrderManager.Models;
 
 namespace MpcOrderManager.Services;
 
-/// <summary>App-wide preferences shared by every project.</summary>
-public sealed record AppSettings(int CardSizeStep = CardTileLayout.DefaultSizeStep)
+/// <summary>
+/// App-wide preferences shared by every project. <c>DefaultCardBack</c> is the back every newly
+/// created group starts with (null: none).
+/// </summary>
+public sealed record AppSettings(int CardSizeStep = CardTileLayout.DefaultSizeStep, CardBack? DefaultCardBack = null)
 {
     public static AppSettings Default { get; } = new();
 }
@@ -22,6 +25,20 @@ public sealed class AppSettingsStore
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "MpcOrderManager",
             FileName);
+    }
+
+    /// <summary>
+    /// Copies a custom default card back image to <c>cardbacks/&lt;guid&gt;&lt;ext&gt;</c> next to the
+    /// settings file, so the default survives the original file moving. Copies are never deleted:
+    /// groups snapshot the path when they are created.
+    /// </summary>
+    public string CopyCardbackImage(string sourcePath)
+    {
+        var directory = Path.Combine(Path.GetDirectoryName(_path)!, "cardbacks");
+        Directory.CreateDirectory(directory);
+        var destination = Path.Combine(directory, Guid.NewGuid().ToString("N") + Path.GetExtension(sourcePath));
+        File.Copy(sourcePath, destination);
+        return destination;
     }
 
     /// <summary>Returns saved settings, or defaults when no valid local file exists.</summary>

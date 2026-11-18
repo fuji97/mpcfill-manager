@@ -9,8 +9,8 @@
 
     <!--
         Shared rendering for every place in the app that shows a card face: the main grid, the
-        image/cardback picker dialogs, the card details dialog, the cardback preview dialog and
-        the cardback conflict dialog. All of them need the exact same MPC
+        image/cardback picker dialogs, the card details dialog and the cardback preview
+        dialog. All of them need the exact same MPC
         print-bleed crop, so this exists to keep that logic in one place
         instead of duplicated across six near-identical XAML blocks.
 

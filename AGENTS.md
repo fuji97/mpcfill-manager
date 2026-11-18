@@ -67,29 +67,35 @@ implicitly correct.
 - Input is validated, not repaired: duplicate, sparse, negative, orphaned-back, or quantity-mismatched
   slot declarations must fail load rather than being overwritten or compacted.
 - `<backs>` is **sparse** — only slots overriding the global `<cardback>` appear.
+  In the app, backs belong to groups (see below); `MpcOrder.WithResolvedBacks()` turns group backs
+  back into this one-global-plus-overrides shape for every exporter.
 - `<bracket>` is the smallest value in MPC's ladder that fits the quantity. **Always recomputed on
   export, never carried over from input.** Ladder in `BracketCalculator` matches mpc-autofill's own
   frontend constants; max project size is 612.
 
-### The cardback safety property
+### Card backs belong to groups (ADR 0001)
 
-When merging orders that disagree on `<cardback>`, the user picks one global back. Cards from the
-*other* orders then get their original back written as an **explicit `<backs>` override**, so no card
-silently changes which back it prints with. `CardbackIntegrityTests` asserts this across the whole
-sample corpus — treat it as a load-bearing invariant, not an incidental test.
+Every group has a **group back** (`MpcOrder.GroupBacks` / `MainViewModel._groupBacks`, keyed like
+`CardSlot.SourceFile`, a `CardBack` record). It is never copied into `CardSlot.BackId`: that field
+holds only **card back overrides**, which take precedence (`MpcOrder.EffectiveBack`). A card moved
+to another group therefore adopts that group's back while its own override stays. A group back is
+a snapshot: a user-created group copies the app-wide **default card back** (`AppSettings.DefaultCardBack`
+in `app-settings.json`; a custom image is copied to `%LocalAppData%/MpcOrderManager/cardbacks/`
+and never deleted, because groups snapshot the path), and a group created by opening an order XML
+takes that file's `<cardback>`, or the default if it has none. "Default card back…" edits only
+the default, then offers to apply it to groups that still use the previous one; the back thumbnail
+button in each group header (`OnGroupBackTapped`) sets that group's back.
+
+**The safety property:** no card may silently change which back it prints with. Opening an XML
+into a same-named group whose back differs pins each incoming card's own back as a card back
+override (`OrderMerger.Merge`); there is no conflict dialog any more. On export,
+`WithResolvedBacks()` makes the back used by the most cards `<cardback>` (tie: the back whose first
+card comes first) and gives every other card an explicit `<backs>` entry (`Local File` for a custom
+image). `CardbackIntegrityTests` asserts this across the whole sample corpus — treat it as a
+load-bearing invariant, not an incidental test. Known limit: an *empty* back cannot be an override,
+so such cards print the winning back, as backless orders always did.
 
 Merging **keeps duplicates**: two 100-card orders always merge to 200 cards.
-
-An order using a **custom local cardback** (`MpcOrder.HasCustomCardback`) has no lossless way to
-express "this card's back is a custom local image" as a per-slot override — `CardSlot.BackId` is
-Drive-id-only, and stays that way (per-slot local backs are out of scope). So if such an order loses
-the merge's cardback conflict, `OrderMerger.Merge` **throws `UnsupportedCardbackMergeException`**
-instead of falling back to `copy.BackId = order.CardbackId`, which would silently point the card at
-whatever Drive id the custom back's *placeholder* happened to be — printing the wrong art. This is
-the same safety property extended to the one case it can't otherwise preserve.
-`FindCardbackOptions` groups by `(CardbackId, CustomCardbackImagePath)`, not `CardbackId` alone, so
-two orders whose custom backs happen to share a placeholder id are never collapsed into "the same
-option."
 
 ### The two top bars
 
@@ -373,11 +379,11 @@ name can differ from its input while rendering identically.
 
 ### Custom local images require an explicit placeholder
 
-A slot's front (`CardSlot.CustomFrontImagePath`) or the order's global back
-(`MpcOrder.CustomCardbackImagePath`) can point at a user-supplied local file instead of a Drive
+A slot's front (`CardSlot.CustomFrontImagePath`) or back, or a group back
+(`CardBack.CustomImagePath`) can point at a user-supplied local file instead of a Drive
 image. Setting one is **never a bare file pick** — it's always paired with a placeholder identity
 (a Drive id/name/query the local image "pretends to be"), via `CardSlot.ApplyCustomImage`/
-`MpcOrder.ApplyCustomCardback`. This placeholder is not cosmetic: it's what `CardDetailsDialog`/
+`CardSlot.SetBackOverride`/a `CardBack` placeholder id. This placeholder is not cosmetic: it's what `CardDetailsDialog`/
 `GetCardInfo` show as the card's identity, what `OrderXmlSerializer.LocalFileName` derives the
 exported filename from, and what the slot/order reverts to if the custom image is later cleared.
 Before this existed, `SetCustomImage` silently kept whatever front id a slot happened to have —
@@ -385,7 +391,7 @@ deliberately closed off so two different custom images can never end up sharing 
 accidental identity.
 
 The UI enforces this by making the picker dialogs (`ImageSearchDialog` for fronts,
-`CardbackSearchDialog` for the global back) double as the placeholder picker: a "Use a local file
+`CardbackSearchDialog` for group backs and the default card back) double as the placeholder picker: a "Use a local file
 instead…" button opens a `FileOpenPicker`, then the **same dialog** switches into local-file mode
 and repurposes its existing search/catalogue grid to choose the placeholder — there is no separate
 dialog class for this. `PendingCustomImagePath` on the dialog signals local-file mode to the
@@ -394,27 +400,21 @@ caller; cancelling before a placeholder is chosen means nothing is applied. `Mai
 constructor parameter so the dialog opens already in placeholder mode for that entry point, while
 `OnUpdateImage`'s dialog can switch into it mid-search via the in-dialog button.
 
-A per-slot **back** override (`CardSlot.BackId`, set while flipped to a card's back face) stays
-Drive-id-only — only the *global* back supports a custom local image. Picking a local file while
-flipped to a back face in `OnUpdateImage` is therefore not honored; only the front branch checks
-`dialog.PendingCustomImagePath`.
-
-The global back's custom image is exported the same simple way as a custom front: `<cardback>`
-stays plain text (just the sanitized local filename, run through `LocalFileName(MpcOrder)`), with
-no `sourceType`/`name`/`query` children added — unlike `<fronts><card>`, which does carry
-`<sourceType>Local File</sourceType>` for the same case. This was a deliberate simplicity choice:
-the desktop tool resolves *any* Local-File entry (front or back) from `cards/` by filename alone
-and never needs the placeholder itself, so there was no reason to add unverified new XML structure
-just for symmetry with fronts. The placeholder's name/query still needs *somewhere* to round-trip
-for in-app use, though — that's `.mpcproj`-only, via `ProjectSerializer`'s `<cardbackPlaceholder>`
-sidecar (see below), since plain `order.xml` has no room for it and doesn't need it.
+A custom back (a group back, or a card back override from it after `WithResolvedBacks()`) exports
+as a per-card `<backs>` entry with `<sourceType>Local File</sourceType>`, except when it wins
+`<cardback>`: then `<cardback>` stays plain text (the placeholder id in packages, the sanitized
+local filename otherwise), with no `sourceType`/`name`/`query` children. The desktop tool resolves
+*any* Local-File entry from `cards/` by filename alone and never needs the placeholder itself.
+Autofill resolves custom backs the same way: `AutofillPreflight.BuildImageRequests` keys a custom
+per-card back by its path and `AutofillPreflight.LocalImagePath` maps every request back to its
+local file, so the placeholder's Drive art is never uploaded instead.
 
 ### Save/load project (`.mpcproj`)
 
 `ProjectSerializer` reads/writes a self-contained project file — a zip containing `project.xml`
 (the same `<order>` element `OrderXmlSerializer.Build` produces, wrapped in `<project>` plus a
-`<sourceFiles>` provenance list) and an `images/` folder holding **copies of every custom front
-image** in use, plus the order's custom global back image, if set. This is deliberately *not* just
+`<sourceFiles>` provenance list) and an `images/` folder holding **copies of every custom front/back
+image** in use, plus every custom group back image. This is deliberately *not* just
 `order.xml` with paths: the whole point is that reopening a project never depends on the original
 source XMLs or custom image files still existing at their original locations —
 `ProjectSerializerTests` pins this by deleting the source image after save and asserting load
@@ -423,8 +423,8 @@ still succeeds.
 Drive-backed images are **not** embedded — they stay addressed by id and re-fetch through
 `ImageCache` on load, same as opening plain XML. Embedding is custom-images-only, via the shared
 `CustomImageExportPlan`: it assigns collision-safe names once, preflights every source before any
-destination change, and is passed to both XML generation and image copying. It includes the global
-custom cardback as well as custom fronts.
+destination change, and is passed to both XML generation and image copying. It includes custom
+group backs as well as custom fronts and card backs.
 
 Package export builds and validates a sibling staging directory, then replaces the destination with
 backup-and-rollback handling; it never incrementally updates old output. Project save writes the
@@ -444,13 +444,13 @@ plain `order.xml`). `ProjectSerializer.Load` instead reads `<sourceType>`/`<id>`
 raw XML itself to find which slots need an image extracted from `images/`, leaving the shared
 serializer's behavior untouched for everyone else.
 
-A custom global back has no `<sourceType>` marker to key off (see above — `<cardback>` deliberately
-stays plain text even for a local image), so `ProjectSerializer.Load` distinguishes "local
-filename" from "real Drive id" differently than it does for fronts: it checks whether `<cardback>`'s
-exact text matches an entry actually present under `images/` in *this* archive. The placeholder's
-name/query — which never fits in plain `<cardback>` text — round-trips separately via a
-`<cardbackPlaceholder name="..." query="..."/>` sidecar element, written only when
-`HasCustomCardback` is true, alongside `<groups>`/`<emptyExplicitGroups>`.
+The project's `<order>` has no `<cardback>`: its `<backs>` holds exactly the card back overrides,
+and each group's back (id, `backName`, `query`, embedded image `file`) is in a project-only
+`<groupBacks><group name="..."/></groupBacks>` sidecar alongside `<groups>`/`<emptyExplicitGroups>`.
+A project without `<groupBacks>` is **legacy**: its global `<cardback>` becomes every group's back.
+A legacy custom global back is recognised by its `<cardback>` text matching an entry under
+`images/` in *this* archive, with its placeholder name/query read from `<cardbackPlaceholder>`
+(still read, no longer written).
 
 Opening a project **replaces** the current working set (unlike Open XML, which merges into
 whatever is already loaded) — confirmed via a dialog in `MainWindow.xaml.cs` when there are
@@ -474,7 +474,7 @@ A session that fails to load is logged through `App.LogException`, renamed to
 `session-<yyyyMMdd-HHmmss>.corrupt.mpcproj`, and the app starts empty.
 
 `IsDirty` is set only through `MainViewModel.MarkDirty()`: card collection changes, stock/foil,
-global back, group create/rename/delete/reorder, and `CardSlotViewModel` edits, which raise
+group backs (`SetGroupBack`), group create/rename/delete/reorder, and `CardSlotViewModel` edits, which raise
 `PropertyChanged(nameof(Slot))` for this purpose. A new way to change saved content must call
 `MarkDirty()` or raise that notification. `ApplyProject` (Open Project, session restore)
 suppresses it so loading never leaves the project dirty; a successful save clears it, autosave
@@ -484,7 +484,7 @@ never does. The window command title bar shows it as `ProjectNameText` = file na
 ### Card face rendering (`Views/CardImage.xaml`)
 
 Every place that shows a card face — the main grid, the image/cardback picker dialogs, the card
-details dialog, the cardback preview dialog, the cardback conflict dialog — uses the shared
+details dialog, the cardback preview dialog — uses the shared
 `CardImage` `UserControl` instead of duplicating an `Image`. It exists because getting this right
 took several rounds of visual debugging that would otherwise have to be repeated per call site:
 

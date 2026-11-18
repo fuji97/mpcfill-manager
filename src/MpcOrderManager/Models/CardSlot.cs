@@ -11,7 +11,10 @@ public sealed class CardSlot
     public required string FrontName { get; set; }
     public string? FrontQuery { get; set; }
 
-    /// <summary>Custom back image, or null when this slot uses the order's global cardback.</summary>
+    /// <summary>
+    /// Card back override (Drive id, or the placeholder id of <see cref="CustomBackImagePath"/>),
+    /// or null when this slot prints its group's back. A group back is never copied in here.
+    /// </summary>
     public string? BackId { get; set; }
     public string? BackName { get; set; }
     public string? BackQuery { get; set; }
@@ -48,6 +51,23 @@ public sealed class CardSlot
     public bool HasBackOverride => HasCustomBack || HasCustomBackImage;
 
     public bool HasCustomFrontImage => !string.IsNullOrWhiteSpace(CustomFrontImagePath);
+
+    /// <summary>The card back override as a <see cref="CardBack"/>, or null when the slot has none.</summary>
+    public CardBack? BackOverride => HasBackOverride
+        ? new CardBack(BackId, BackName, BackQuery, CustomBackImagePath)
+        : null;
+
+    /// <summary>Overrides this slot's back. An empty <paramref name="back"/> clears the override.</summary>
+    public void SetBackOverride(CardBack back)
+    {
+        BackId = string.IsNullOrWhiteSpace(back.Id) ? null : back.Id;
+        BackName = back.Name ?? BackId;
+        BackQuery = back.Query;
+        CustomBackImagePath = back.CustomImagePath;
+        CustomBackName = null;
+    }
+
+    public void ClearBackOverride() => SetBackOverride(CardBack.None);
 
     /// <summary>
     /// Points the front at a local file and, together, the placeholder identity it "pretends to

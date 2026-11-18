@@ -226,6 +226,9 @@ public static class OrderXmlSerializer
         CustomImageExportPlan? imagePlan = null,
         bool useCustomCardbackPlaceholderId = false)
     {
+        // Group backs become the most-used back as <cardback> plus <backs> for every other card.
+        order = order.WithResolvedBacks();
+
         // Slots carrying a custom image are grouped by that image's path rather than by the
         // Drive id, so two slots that replaced the same card with different pictures stay
         // separate entries — grouping them by FrontId would collapse them into one image.
@@ -328,6 +331,10 @@ public static class OrderXmlSerializer
 
     public static string LocalBackFileName(CardSlot slot) =>
         LocalFileNameFor(slot.CustomBackImagePath, slot.CustomBackName ?? slot.BackName);
+
+    /// <summary>File name embedding a custom group back in a project's <c>images/</c> folder.</summary>
+    public static string LocalFileName(CardBack back) =>
+        LocalFileNameFor(back.CustomImagePath, back.Name);
 
     private static string LocalFilePath(string fileName) => $"cards/{fileName}";
 
