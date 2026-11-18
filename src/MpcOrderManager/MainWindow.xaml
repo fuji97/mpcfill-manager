@@ -188,7 +188,8 @@
                 </MenuBarItem>
             </MenuBar>
 
-            <TextBlock x:Name="ProjectNameText" Grid.Column="2"
+            <!-- "Untitled" until the project has a file; " •" marks unsaved changes (MainWindow.UpdateProjectNameText). -->
+            <TextBlock x:Name="ProjectNameText" Grid.Column="2" Text="Untitled"
                        HorizontalAlignment="Center" VerticalAlignment="Center"
                        Opacity="0.7" Margin="12,0" TextTrimming="CharacterEllipsis" />
 
