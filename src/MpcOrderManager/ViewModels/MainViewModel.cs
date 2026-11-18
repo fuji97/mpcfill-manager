@@ -21,6 +21,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private int _validationVersion;
     private string _appliedQuickSearchText = string.Empty;
 
+    // Set while a project/session is applied or reset, so loading never marks it dirty.
+    private bool _applyingProject;
+    private int _changeCount;
+
+    /// <summary>Raised after every change to saved project content; drives the session autosave.</summary>
+    public event EventHandler? ProjectChanged;
+
     // Partial properties (not fields) so the CsWinRT generators emit correct WinRT marshalling.
     [ObservableProperty] public partial string Status { get; set; } = "Open one or more MPC Autofill order XML files to begin.";
     [ObservableProperty] public partial bool IsBusy { get; set; }
@@ -67,7 +74,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             SynchronizeSelectionObservers();
             unchecked { _validationVersion++; }
             HasCards = Cards.Count > 0;
-            IsDirty = true;
+            MarkDirty();
             OnPropertyChanged(nameof(Bracket));
             OnPropertyChanged(nameof(Quantity));
             OnPropertyChanged(nameof(SummaryText));
@@ -277,7 +284,22 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             NotifySelectionChanged();
         }
+        else if (e.PropertyName == nameof(CardSlotViewModel.Slot))
+        {
+            MarkDirty();
+        }
     }
+
+    private void MarkDirty()
+    {
+        if (_applyingProject) return;
+        unchecked { _changeCount++; }
+        IsDirty = true;
+        ProjectChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>True when there are no cards and no user-created groups: nothing worth restoring.</summary>
+    public bool IsEmpty => Cards.Count == 0 && _explicitGroups.Count == 0;
 
     private void NotifySelectionChanged()
     {
@@ -577,6 +599,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _explicitGroups.Add(name);
         _groupOrder.Add(name);
         RebuildGroups();
+        MarkDirty();
         Status = $"Created group \"{name}\".";
         return true;
     }
@@ -598,6 +621,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         Reindex();
         RebuildGroups();
+        MarkDirty();
         Status = $"Removed group \"{sourceFile}\" ({toRemove.Count} card(s)).";
     }
 
@@ -642,6 +666,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         RebuildGroups();
+        MarkDirty();
         Status = $"Renamed group \"{oldName}\" to \"{newName}\".";
         return true;
     }
@@ -707,15 +732,33 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     public async Task SaveProjectAsync(string path)
     {
-        var project = new MpcProject
-        {
-            Order = BuildCurrentOrder(),
-            SourceFilePaths = LoadedFilePaths,
-            EmptyExplicitGroups = _explicitGroups.Where(g => !Cards.Any(c => c.SourceFile == g)).ToList(),
-        };
+        var project = BuildProject();
+        var changeCount = _changeCount;
 
         await Task.Run(() => ProjectSerializer.Save(project, path)).ConfigureAwait(true);
+        // An edit made while the file was being written is not in it, so it stays unsaved.
+        if (changeCount == _changeCount) IsDirty = false;
         Status = $"Saved project with {project.Order.Quantity} cards to {Path.GetFileName(path)}.";
+    }
+
+    /// <summary>
+    /// Snapshot of the working set as a project. Slots are cloned so a background write never
+    /// observes an edit made after the snapshot.
+    /// </summary>
+    public MpcProject BuildProject()
+    {
+        var order = BuildCurrentOrder();
+        for (var i = 0; i < order.Slots.Count; i++)
+        {
+            order.Slots[i] = order.Slots[i].Clone();
+        }
+
+        return new MpcProject
+        {
+            Order = order,
+            SourceFilePaths = [.. LoadedFilePaths],
+            EmptyExplicitGroups = _explicitGroups.Where(g => !Cards.Any(c => c.SourceFile == g)).ToList(),
+        };
     }
 
     /// <summary>Opens a <c>.mpcproj</c>, replacing whatever is currently on screen.</summary>
@@ -725,8 +768,45 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         try
         {
             var project = await Task.Run(() => ProjectSerializer.Load(path)).ConfigureAwait(true);
-            var order = project.Order;
+            ApplyProject(project, isDirty: false);
+            Status = $"Loaded project with {project.Order.Quantity} cards from {Path.GetFileName(path)}.";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
 
+    /// <summary>
+    /// Restores the autosaved session, if any, replacing the (empty) startup working set. A
+    /// session that cannot be read is reported to <paramref name="logFailure"/> and set aside.
+    /// </summary>
+    public async Task<RestoredSession?> RestoreSessionAsync(SessionStore store, Action<Exception> logFailure)
+    {
+        IsBusy = true;
+        try
+        {
+            var session = await Task.Run(() => store.Load(logFailure)).ConfigureAwait(true);
+            if (session is not null)
+            {
+                ApplyProject(session.Project, session.IsDirty);
+                Status = $"Restored the last session with {session.Project.Order.Quantity} cards.";
+            }
+
+            return session;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private void ApplyProject(MpcProject project, bool isDirty)
+    {
+        var order = project.Order;
+        _applyingProject = true;
+        try
+        {
             CardbackId = order.CardbackId;
             CustomCardbackImagePath = order.CustomCardbackImagePath;
             CardbackName = order.CardbackName;
@@ -752,15 +832,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             LoadedFiles.AddRange(order.Slots.Select(s => s.SourceFile).Distinct(StringComparer.Ordinal));
             LoadedFilePaths.Clear();
             LoadedFilePaths.AddRange(project.SourceFilePaths);
-
-            Status = $"Loaded project with {order.Quantity} cards from {Path.GetFileName(path)}.";
-
-            _ = ValidateAgainstApiAsync();
         }
         finally
         {
-            IsBusy = false;
+            _applyingProject = false;
         }
+
+        IsDirty = isDirty;
+        _ = ValidateAgainstApiAsync();
     }
 
     public void ExportTo(string path)
@@ -1014,6 +1093,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ApplyCardOrder(desired);
 
         RebuildGroups();
+        MarkDirty();
     }
 
     /// <summary>
@@ -1132,20 +1212,20 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
     partial void OnStockChanged(string value)
     {
-        IsDirty = true;
+        MarkDirty();
         OnPropertyChanged(nameof(SummaryText));
     }
-    partial void OnFoilChanged(bool value) => IsDirty = true;
+    partial void OnFoilChanged(bool value) => MarkDirty();
     partial void OnCardbackIdChanged(string? value)
     {
-        IsDirty = true;
+        MarkDirty();
         OnPropertyChanged(nameof(HasCardback));
         unchecked { _validationVersion++; }
         _ = ValidateAgainstApiAsync();
     }
     partial void OnCustomCardbackImagePathChanged(string? value)
     {
-        IsDirty = true;
+        MarkDirty();
         OnPropertyChanged(nameof(HasCustomCardback));
         unchecked { _validationVersion++; }
         _ = ValidateAgainstApiAsync();
