@@ -8,6 +8,10 @@ Desktop tool for assembling MPC Autofill orders and printing card sheets.
 How back cards on a back page are positioned relative to their fronts: Mirrored (positioned for automatic long-edge duplex) or Linear (same cell as the front).
 _Avoid_: duplex mode, flip mode
 
+**Card back override**:
+A back chosen for one card that takes precedence over its group back.
+_Avoid_: custom back, per-slot back
+
 **Card link**:
 A URL identifying a single card on a card-database or deck-building site (Scryfall, EDHREC, Moxfield, Archidekt), as opposed to a deck URL or a Drive file link.
 _Avoid_: card URL, card page
@@ -20,6 +24,22 @@ _Avoid_: color profile, color management
 A named, per-printer snapshot of the color correction mode, its in-app values, and the printer driver's settings.
 _Avoid_: color profile (that is an ICC file)
 
+**Default card back**:
+The back given to every newly created group; one per installation, shared by all projects.
+_Avoid_: global cardback, project cardback
+
+**Group**:
+A named, ordered set of cards in a project, created by opening an order file or by the user; it owns a group back.
+_Avoid_: source file, section
+
+**Group back**:
+The back every card in a group prints with unless the card has a card back override.
+_Avoid_: group cardback setting
+
+**Placeholder**:
+The MPC Autofill card whose identity a custom local image borrows.
+_Avoid_: dummy card, stand-in
+
 **Print flow**:
 How a print job handles card backs: Fronts only, Automatic two-sided (the printer turns the sheet), or Manual two-sided (the user re-feeds the sheets).
 _Avoid_: print mode, duplex mode
@@ -27,3 +47,11 @@ _Avoid_: print mode, duplex mode
 **Re-feed**:
 Putting sheets already printed with fronts back into the printer so their backs print.
 _Avoid_: reload, reinsert
+
+**Scryfall binding**:
+The link from a card to one Scryfall printing, used to show the card's game details and, for a Scryfall image, as its identity in place of a placeholder.
+_Avoid_: Scryfall link (clashes with card link), Scryfall match
+
+**Session**:
+The working project as the user last left it, saved or not, restored at the next launch.
+_Avoid_: autosave, recent project
