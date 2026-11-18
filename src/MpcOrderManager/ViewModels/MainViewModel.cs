@@ -700,37 +700,43 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         return true;
     }
 
-    /// <summary>
-    /// Adds one new slot with a Drive image to the given group: appended, or inserted directly
-    /// after <paramref name="after"/> (a card in that group).
-    /// </summary>
-    public void AddCardToGroup(string sourceFile, string driveId, string? name, string? query, CardSlotViewModel? after = null) =>
-        AddCard(new CardSlot { FrontId = driveId, FrontName = name ?? driveId, FrontQuery = query, SourceFile = sourceFile }, after);
+    /// <summary>A new slot showing a Drive image; place it with <see cref="AddCardToGroup"/> or <see cref="AddCardAfter"/>.</summary>
+    public static CardSlot NewDriveSlot(string driveId, string? name, string? query) =>
+        new() { FrontId = driveId, FrontName = name ?? driveId, FrontQuery = query };
 
-    /// <summary>Adds one new slot with a local front image and optional search/export name; placed as the Drive overload.</summary>
-    public void AddCardToGroup(string sourceFile, string customImagePath, string? customName, CardSlotViewModel? after = null) =>
-        AddCard(new CardSlot
-        {
-            FrontId = string.Empty,
-            FrontName = customName ?? Path.GetFileName(customImagePath),
-            CustomFrontImagePath = customImagePath,
-            CustomFrontName = customName,
-            SourceFile = sourceFile,
-        }, after);
+    /// <summary>A new slot showing a local front image with an optional search/export name.</summary>
+    public static CardSlot NewLocalSlot(string customImagePath, string? customName) => new()
+    {
+        FrontId = string.Empty,
+        FrontName = customName ?? Path.GetFileName(customImagePath),
+        CustomFrontImagePath = customImagePath,
+        CustomFrontName = customName,
+    };
+
+    /// <summary>Adds <paramref name="slot"/> at the end of <paramref name="sourceFile"/>.</summary>
+    public void AddCardToGroup(string sourceFile, CardSlot slot)
+    {
+        slot.SourceFile = sourceFile;
+        AddCard(slot, after: null);
+    }
+
+    /// <summary>
+    /// Inserts <paramref name="slot"/> directly after <paramref name="after"/> in its group; at the
+    /// group end when <paramref name="after"/> was removed while the image was being picked.
+    /// </summary>
+    public void AddCardAfter(CardSlotViewModel after, CardSlot slot)
+    {
+        slot.SourceFile = after.SourceFile;
+        AddCard(slot, Cards.Contains(after) ? after : null);
+    }
 
     private void AddCard(CardSlot slot, CardSlotViewModel? after)
     {
         var card = NewCard(slot);
-        if (after is null)
-        {
-            Cards.Add(card);
-        }
-        else
-        {
-            ApplyCardOrder(CardOrdering.InsertAfter(Cards, new Dictionary<CardSlotViewModel, CardSlotViewModel> { [after] = card }));
-        }
-
         EnsureGroupIsOrdered(slot.SourceFile);
+        ApplyCardOrder(after is null
+            ? CardOrdering.InsertAtGroupEnd(Cards, [card], c => c.SourceFile, slot.SourceFile, _groupOrder)
+            : CardOrdering.InsertAfter(Cards, new Dictionary<CardSlotViewModel, CardSlotViewModel> { [after] = card }));
 
         Reindex();
         Status = $"Added a card to \"{slot.SourceFile}\".";
@@ -767,7 +773,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         // Ordered before rewriting SourceFile: the helper finds the target group by the old keys.
-        var desired = CardOrdering.MoveToGroupEnd(Cards, toMove, card => card.SourceFile, targetGroup);
+        var desired = CardOrdering.MoveToGroupEnd(Cards, toMove, card => card.SourceFile, targetGroup, _groupOrder);
         foreach (var card in toMove)
         {
             card.Slot.SourceFile = targetGroup;

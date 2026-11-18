@@ -18,8 +18,11 @@ public sealed partial class CardLayoutViewModel : ObservableObject
 
     [ObservableProperty] public partial int SizeStep { get; set; }
 
-    /// <summary>Width the group list offers each group, after its own padding and scrollbar.</summary>
-    [ObservableProperty] public partial double AvailableWidth { get; set; } = 1132;
+    /// <summary>
+    /// Width the group list offers each group, after its own padding and scrollbar. Zero until the
+    /// list's first SizeChanged; <see cref="Columns"/> stays at least 1 meanwhile.
+    /// </summary>
+    [ObservableProperty] public partial double AvailableWidth { get; set; }
 
     public CardLayoutViewModel(int sizeStep)
     {
