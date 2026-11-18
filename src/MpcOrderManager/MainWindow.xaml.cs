@@ -46,9 +46,37 @@ public sealed partial class MainWindow : Window
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"));
         ConfigureTitleBar();
         CardSizeSlider.Value = ViewModel.CardLayout.SizeStep;
-        ViewModel.GroupedCards.CollectionChanged += (_, _) =>
-            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, UpdateStickyGroupHeader);
+        ViewModel.CardLayout.PropertyChanged += (_, _) => QueueStickyGroupHeaderUpdate();
+        ViewModel.GroupedCards.CollectionChanged += (_, _) => WatchGroupsForStickyHeader();
+        WatchGroupsForStickyHeader();
     }
+
+    private readonly HashSet<CardGroupViewModel> _stickyWatchedGroups = [];
+
+    /// <summary>Keeps the sticky header in step with group expansion and card count changes, not only scrolling.</summary>
+    private void WatchGroupsForStickyHeader()
+    {
+        foreach (var group in _stickyWatchedGroups.Except(ViewModel.GroupedCards).ToList())
+        {
+            group.PropertyChanged -= OnStickyGroupChanged;
+            group.Cards.CollectionChanged -= OnStickyGroupChanged;
+            _stickyWatchedGroups.Remove(group);
+        }
+
+        foreach (var group in ViewModel.GroupedCards.Where(_stickyWatchedGroups.Add))
+        {
+            group.PropertyChanged += OnStickyGroupChanged;
+            group.Cards.CollectionChanged += OnStickyGroupChanged;
+        }
+
+        QueueStickyGroupHeaderUpdate();
+    }
+
+    private void OnStickyGroupChanged(object? sender, EventArgs e) => QueueStickyGroupHeaderUpdate();
+
+    // Low priority so containers have been laid out before their positions are read.
+    private void QueueStickyGroupHeaderUpdate() =>
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, UpdateStickyGroupHeader);
 
     public MainViewModel ViewModel { get; }
 
@@ -817,15 +845,15 @@ public sealed partial class MainWindow : Window
         e.Handled = true;
         if (GroupFor(sender) is { } group)
         {
-            _ = AddCardToGroupAsync(group.SourceFile);
+            _ = AddNewCardAsync(slot => ViewModel.AddCardToGroup(group.SourceFile, slot));
         }
     }
 
     /// <summary>
-    /// Picks an image for a new card in <paramref name="sourceFile"/>: appended to the group, or
-    /// inserted directly after <paramref name="after"/> ("Add new card…" in the tile menu).
+    /// Picks an image for a new card and hands its slot to <paramref name="add"/>, which places it
+    /// (group "+" appends; "Add new card…" in the tile menu inserts after the tile).
     /// </summary>
-    private async Task AddCardToGroupAsync(string sourceFile, CardSlotViewModel? after = null)
+    private async Task AddNewCardAsync(Action<CardSlot> add)
     {
         var dialog = new ImageSearchDialog(ViewModel, seedQuery: null, Hwnd) { XamlRoot = Content.XamlRoot };
         var result = await dialog.ShowAsync();
@@ -839,12 +867,12 @@ public sealed partial class MainWindow : Window
         {
             var name = await AskCustomImageNameAsync(localPath, suggestedName: null);
             if (!name.Accepted) return;
-            ViewModel.AddCardToGroup(sourceFile, localPath, name.Name, after);
+            add(MainViewModel.NewLocalSlot(localPath, name.Name));
         }
         else if (dialog.SelectedId is { } selectedId)
         {
             var (name, query) = await PickedImageNameAsync(selectedId, dialog.LastSearchQuery);
-            ViewModel.AddCardToGroup(sourceFile, selectedId, name, query, after);
+            add(MainViewModel.NewDriveSlot(selectedId, name, query));
         }
     }
 
@@ -1119,7 +1147,7 @@ public sealed partial class MainWindow : Window
     {
         if (CardFor(sender) is { } card)
         {
-            _ = AddCardToGroupAsync(card.SourceFile, after: card);
+            _ = AddNewCardAsync(slot => ViewModel.AddCardAfter(card, slot));
         }
     }
 
@@ -1131,24 +1159,11 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async Task ShowCardDetailsAsync(CardSlotViewModel card)
+    private Task ShowCardDetailsAsync(CardSlotViewModel card) => RunCardDialogAsync(async () =>
     {
-        if (_isShowingCardDialog)
-        {
-            return;
-        }
-
-        _isShowingCardDialog = true;
-        try
-        {
-            var dialog = new CardDetailsDialog(ViewModel, card) { XamlRoot = Content.XamlRoot };
-            await dialog.ShowAsync();
-        }
-        finally
-        {
-            _isShowingCardDialog = false;
-        }
-    }
+        var dialog = new CardDetailsDialog(ViewModel, card) { XamlRoot = Content.XamlRoot };
+        await dialog.ShowAsync();
+    });
 
     private async void OnUpdateImage(object sender, RoutedEventArgs e)
     {
@@ -1158,7 +1173,10 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async Task UpdateImageAsync(CardSlotViewModel card)
+    private Task UpdateImageAsync(CardSlotViewModel card) => RunCardDialogAsync(() => PickUpdatedImageAsync(card));
+
+    /// <summary>Runs one card dialog at a time; a second tap while one is open is ignored.</summary>
+    private async Task RunCardDialogAsync(Func<Task> show)
     {
         if (_isShowingCardDialog)
         {
@@ -1168,7 +1186,7 @@ public sealed partial class MainWindow : Window
         _isShowingCardDialog = true;
         try
         {
-            await PickUpdatedImageAsync(card);
+            await show();
         }
         finally
         {
@@ -1456,7 +1474,7 @@ public sealed partial class MainWindow : Window
 
         group.IsExpanded = !group.IsExpanded;
         GroupList.ScrollIntoView(group, ScrollIntoViewAlignment.Leading);
-        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, UpdateStickyGroupHeader);
+        QueueStickyGroupHeaderUpdate();
     }
 
     private async void OnNewProject(object sender, RoutedEventArgs e) => await NewProjectAsync();
