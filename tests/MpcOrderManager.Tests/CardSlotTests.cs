@@ -18,4 +18,23 @@ public class CardSlotTests
 
         Assert.Equal(expected, slot.ScryfallId);
     }
+
+    [Fact]
+    public void CloneAndCopyFrom_CarryEveryField()
+    {
+        var src = new CardSlot
+        {
+            FrontId = "f", FrontName = "fn", FrontQuery = "fq", BackId = "b", BackName = "bn", BackQuery = "bq",
+            CustomBackImagePath = "cb", CustomBackName = "cbn", SourceFile = "g", CustomFrontImagePath = "cf",
+            CustomFrontName = "cfn", ScryfallId = "0afa0e33-4804-4b00-b625-c2d6b61090fc",
+        };
+        var clone = src.Clone();
+        Assert.True(clone.HasSameContent(src));
+
+        clone.ScryfallId = "1afa0e33-4804-4b00-b625-c2d6b61090fc";
+        Assert.False(clone.HasSameContent(src));
+
+        clone.CopyFrom(src);
+        Assert.True(clone.HasSameContent(src));
+    }
 }

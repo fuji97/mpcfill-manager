@@ -40,6 +40,8 @@
             <KeyboardAccelerator Key="I" Modifiers="Control,Shift" Invoked="OnBatchImportKeyboardAcceleratorInvoked" />
             <KeyboardAccelerator Key="G" Modifiers="Control" Invoked="OnCreateGroupKeyboardAcceleratorInvoked" />
             <KeyboardAccelerator Key="F" Modifiers="Control" Invoked="OnQuickSearchKeyboardAcceleratorInvoked" />
+            <KeyboardAccelerator Key="Z" Modifiers="Control" Invoked="OnUndoKeyboardAcceleratorInvoked" />
+            <KeyboardAccelerator Key="Z" Modifiers="Control,Shift" Invoked="OnRedoKeyboardAcceleratorInvoked" />
             <KeyboardAccelerator Key="Delete" Invoked="OnRemoveSelectedKeyboardAcceleratorInvoked" />
         </Grid.KeyboardAccelerators>
 
@@ -187,6 +189,19 @@
                     <MenuFlyoutItem Text="Project settings…" Click="OnProjectSettings"
                                     ToolTipService.ToolTip="Choose the card stock and foil finish for this project">
                         <MenuFlyoutItem.Icon><SymbolIcon Symbol="Setting" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                </MenuBarItem>
+
+                <MenuBarItem Title="Edit">
+                    <MenuFlyoutItem Text="Undo" Click="OnUndo"
+                                    IsEnabled="{x:Bind ViewModel.CanUndo, Mode=OneWay}"
+                                    KeyboardAcceleratorTextOverride="Ctrl+Z">
+                        <MenuFlyoutItem.Icon><SymbolIcon Symbol="Undo" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="Redo" Click="OnRedo"
+                                    IsEnabled="{x:Bind ViewModel.CanRedo, Mode=OneWay}"
+                                    KeyboardAcceleratorTextOverride="Ctrl+Shift+Z">
+                        <MenuFlyoutItem.Icon><SymbolIcon Symbol="Redo" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
                 </MenuBarItem>
 

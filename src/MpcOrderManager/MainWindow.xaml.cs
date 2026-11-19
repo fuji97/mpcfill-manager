@@ -264,6 +264,28 @@ public sealed partial class MainWindow : Window
 
     private bool CanRunEditShortcut() => ViewModel.CanEdit && !IsEditableTextControlFocused();
 
+    // A text box keeps its own Ctrl+Z; an open dialog must not have the project change underneath it.
+    private bool CanRunHistoryShortcut() =>
+        CanRunEditShortcut() && !VisualTreeHelper.GetOpenPopupsForXamlRoot(Content.XamlRoot).Any(p => p.Child is ContentDialog);
+
+    private void OnUndoKeyboardAcceleratorInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        if (!CanRunHistoryShortcut()) return;
+        args.Handled = true;
+        ViewModel.Undo();
+    }
+
+    private void OnRedoKeyboardAcceleratorInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        if (!CanRunHistoryShortcut()) return;
+        args.Handled = true;
+        ViewModel.Redo();
+    }
+
+    private void OnUndo(object sender, RoutedEventArgs e) => ViewModel.Undo();
+
+    private void OnRedo(object sender, RoutedEventArgs e) => ViewModel.Redo();
+
     private async void OnNewProjectKeyboardAcceleratorInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         if (!CanRunEditShortcut()) return;
