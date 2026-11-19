@@ -44,6 +44,17 @@ public sealed class CardSlot
     /// <summary>Optional user-facing/exported name for <see cref="CustomFrontImagePath"/>.</summary>
     public string? CustomFrontName { get; set; }
 
+    /// <summary>
+    /// Scryfall binding: the Scryfall printing id (lower-case GUID) this card is, or null when
+    /// unbound. Persisted only in <c>.mpcproj</c>, never in order XML. The setter normalises any
+    /// GUID form to lower-case "D" and stores null for anything that is not a GUID.
+    /// </summary>
+    public string? ScryfallId
+    {
+        get;
+        set => field = Guid.TryParse(value, out var id) ? id.ToString("D") : null;
+    }
+
     public bool HasCustomBack => !string.IsNullOrWhiteSpace(BackId);
 
     public bool HasCustomBackImage => !string.IsNullOrWhiteSpace(CustomBackImagePath);
@@ -70,6 +81,12 @@ public sealed class CardSlot
     public void ClearBackOverride() => SetBackOverride(CardBack.None);
 
     /// <summary>
+    /// False for a placeholder-free custom front (ADR 0002): its identity is its Scryfall binding,
+    /// so Drive-id paths (thumbnails, metadata lookup, dead-link checks) must skip it.
+    /// </summary>
+    public bool HasFrontDriveId => !string.IsNullOrWhiteSpace(FrontId);
+
+    /// <summary>
     /// Points the front at a local file and, together, the placeholder identity it "pretends to
     /// be" — the id/name/query shown elsewhere in the app (search metadata, exported file name,
     /// what the slot reverts to if the custom image is later cleared). Kept UI-free so it can be
@@ -91,6 +108,19 @@ public sealed class CardSlot
         FrontQuery = placeholder.Query;
     }
 
+    /// <summary>
+    /// Points the front at a downloaded Scryfall image with no placeholder: the Scryfall binding
+    /// is its identity (ADR 0002). Exports as a Local File named "&lt;card name&gt;.png".
+    /// </summary>
+    public void ApplyScryfallImage(string path, string scryfallId, string cardName)
+    {
+        CustomFrontImagePath = path;
+        FrontId = string.Empty;
+        FrontName = CustomFrontName = cardName + ".png";
+        FrontQuery = null;
+        ScryfallId = scryfallId;
+    }
+
     public CardSlot Clone() => new()
     {
         FrontId = FrontId,
@@ -104,5 +134,6 @@ public sealed class CardSlot
         SourceFile = SourceFile,
         CustomFrontImagePath = CustomFrontImagePath,
         CustomFrontName = CustomFrontName,
+        ScryfallId = ScryfallId,
     };
 }

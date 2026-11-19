@@ -59,7 +59,59 @@ public class DeckSiteImporterTests
 
         Assert.Equal("https://api2.moxfield.com/v3/decks/all/abc123", handler.RequestUri?.ToString());
         Assert.Equal("Moxfield", result.SiteName);
-        Assert.Equal("1x Atraxa, Praetors' Voice\n1x Sol Ring\n3x Island", result.DeckText);
+        Assert.Equal(["Atraxa, Praetors' Voice", "Sol Ring", "Island"], result.Lines.Select(l => l.FrontQuery));
+        Assert.Equal([1, 1, 3], result.Lines.Select(l => l.Quantity));
+    }
+
+    [Fact]
+    public async Task FetchAsync_Moxfield_ReadsScryfallPrintingDefensively()
+    {
+        // Moxfield's field names are unverified (#34): accept scryfall_id, scryfallId, or set + cn.
+        const string json = """
+            { "boards": { "mainboard": { "cards": {
+              "a": { "quantity": 1, "card": { "name": "Sol Ring", "scryfall_id": "0afa0e33-4804-4b00-b625-c2d6b61090fc", "set": "c21", "cn": "263" } },
+              "b": { "quantity": 1, "card": { "name": "Arcane Signet", "scryfallId": "f9c4dbb3-07ee-4a2c-8d5a-0c3a4b9a2b11" } },
+              "c": { "quantity": 2, "card": { "name": "Command Tower", "set": "cmr", "collector_number": "350" } },
+              "d": { "quantity": 1, "card": { "name": "Island", "set": "znr" } }
+            } } } }
+            """;
+        using var http = new HttpClient(new StubHttpHandler(json));
+
+        var lines = (await DeckSiteImporter.FetchAsync(http, new DeckSiteMatch(DeckSite.Moxfield, "abc123"))).Lines;
+
+        Assert.Equal(4, lines.Count);
+        Assert.Equal(("0afa0e33-4804-4b00-b625-c2d6b61090fc", "c21", "263"), (lines[0].ScryfallId, lines[0].SetCode, lines[0].CollectorNumber));
+        Assert.Equal("f9c4dbb3-07ee-4a2c-8d5a-0c3a4b9a2b11", lines[1].ScryfallId);
+        Assert.Null(lines[2].ScryfallId);
+        Assert.Equal(("cmr", "350", 2), (lines[2].SetCode, lines[2].CollectorNumber, lines[2].Quantity));
+        Assert.Equal("Island", lines[3].FrontQuery);
+        Assert.Null(lines[3].ScryfallId);
+        Assert.Null(lines[3].CollectorNumber);
+    }
+
+    [Fact]
+    public async Task FetchAsync_Archidekt_CarriesUidSetAndCollectorNumber()
+    {
+        const string json = """
+            { "id": 1234567, "name": "Test", "cards": [
+              { "quantity": 1, "categories": ["Ramp"], "card": {
+                  "id": 98765, "uid": "0afa0e33-4804-4b00-b625-c2d6b61090fc", "collectorNumber": "263",
+                  "edition": { "editioncode": "c21", "editionname": "Commander 2021" },
+                  "oracleCard": { "name": "Sol Ring" } } },
+              { "quantity": 3, "card": { "oracleCard": { "name": "Island" } } }
+            ] }
+            """;
+        var handler = new StubHttpHandler(json);
+        using var http = new HttpClient(handler);
+
+        var result = await DeckSiteImporter.FetchAsync(http, new DeckSiteMatch(DeckSite.Archidekt, "1234567"));
+
+        Assert.Equal("https://archidekt.com/api/decks/1234567/", handler.RequestUri?.ToString());
+        var solRing = result.Lines[0];
+        Assert.Equal(("Sol Ring", 1), (solRing.FrontQuery, solRing.Quantity));
+        Assert.Equal(("0afa0e33-4804-4b00-b625-c2d6b61090fc", "c21", "263"), (solRing.ScryfallId, solRing.SetCode, solRing.CollectorNumber));
+        Assert.Equal(("Island", 3), (result.Lines[1].FrontQuery, result.Lines[1].Quantity));
+        Assert.Null(result.Lines[1].ScryfallId);
     }
 
     [Fact]
@@ -83,7 +135,7 @@ public class DeckSiteImporterTests
         Assert.Equal(2, handler.RequestCount);
         Assert.Equal(System.Net.HttpVersion.Version11, handler.RequestVersion);
         Assert.Equal(HttpVersionPolicy.RequestVersionExact, handler.RequestVersionPolicy);
-        Assert.Equal("1x Sol Ring", result.DeckText);
+        Assert.Equal("Sol Ring", Assert.Single(result.Lines).FrontQuery);
     }
 
     [Fact]

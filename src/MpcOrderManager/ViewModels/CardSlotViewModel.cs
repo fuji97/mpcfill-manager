@@ -171,6 +171,22 @@ public sealed partial class CardSlotViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Sets or clears the Scryfall binding. Every binding change goes through here so
+    /// MainViewModel marks the project dirty; the card's images are untouched.
+    /// </summary>
+    public void SetScryfallBinding(string? scryfallId)
+    {
+        var previous = Slot.ScryfallId;
+        Slot.ScryfallId = scryfallId;
+        if (Slot.ScryfallId == previous)
+        {
+            return;
+        }
+
+        OnPropertyChanged(nameof(Slot));
+    }
+
     public void UpdateIndex(int index)
     {
         SlotIndex = index;
@@ -246,6 +262,12 @@ public sealed partial class CardSlotViewModel : ObservableObject
             }
 
             IsLoading = false;
+            return;
+        }
+
+        // A front with no Drive id and no custom image has nothing to fetch (ADR 0002).
+        if (!ShowingBack && !Slot.HasFrontDriveId)
+        {
             return;
         }
 

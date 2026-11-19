@@ -25,12 +25,15 @@ public sealed record RateLimitRetryPolicy(int MaxRetries, TimeSpan MaxRetryDelay
 /// mpcfill.com sits behind a Cloudflare rate limit that answers bursts with 429
 /// ("error code: 1015") and a Retry-After of about 10 s. Waits that long and resends, so a
 /// burst of searches is slowed down instead of failing.
+/// <paramref name="fallbackDelay"/> is the wait when a 429 carries no Retry-After
+/// (default <see cref="DefaultRetryDelay"/>).
 /// </summary>
 public sealed class RateLimitRetryHandler(
     HttpMessageHandler innerHandler,
     TimeSpan? minimumDelay = null,
     Func<TimeSpan, CancellationToken, Task>? delay = null,
-    TimeSpan? attemptTimeout = null)
+    TimeSpan? attemptTimeout = null,
+    TimeSpan? fallbackDelay = null)
     : DelegatingHandler(innerHandler)
 {
     public static readonly HttpRequestOptionsKey<RateLimitRetryPolicy> PolicyOption = new(nameof(RateLimitRetryPolicy));
@@ -53,6 +56,7 @@ public sealed class RateLimitRetryHandler(
     private readonly TimeSpan _attemptTimeout = attemptTimeout ?? DefaultAttemptTimeout;
     private readonly TimeSpan _minimumDelay = minimumDelay ?? DefaultMinimumDelay;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay = delay ?? ((wait, ct) => Task.Delay(wait, ct));
+    private readonly TimeSpan _fallbackDelay = fallbackDelay ?? DefaultRetryDelay;
 
     protected override async Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request, CancellationToken cancellationToken)
@@ -65,7 +69,7 @@ public sealed class RateLimitRetryHandler(
             if (response.StatusCode != HttpStatusCode.TooManyRequests || attempt == policy.MaxRetries)
                 return response;
 
-            var wait = RetryDelay(response);
+            var wait = RetryDelay(response, _fallbackDelay);
             if (wait > policy.MaxRetryDelay)
                 return response;
 
@@ -107,13 +111,13 @@ public sealed class RateLimitRetryHandler(
         }
     }
 
-    internal static TimeSpan RetryDelay(HttpResponseMessage response)
+    internal static TimeSpan RetryDelay(HttpResponseMessage response, TimeSpan fallback)
     {
         var delay = response.Headers.RetryAfter switch
         {
             { Delta: { } delta } => delta,
             { Date: { } date } => date - DateTimeOffset.UtcNow,
-            _ => DefaultRetryDelay,
+            _ => fallback,
         };
         return delay < TimeSpan.Zero ? TimeSpan.Zero : delay;
     }

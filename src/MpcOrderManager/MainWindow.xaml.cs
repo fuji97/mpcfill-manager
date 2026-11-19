@@ -974,13 +974,64 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    /// <summary>Where "Use Scryfall image" keeps downloaded fronts, one PNG per printing id.</summary>
+    private static readonly string ScryfallImageDirectory = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MpcOrderManager", "scryfall");
+
+    private void OnAddFromScryfallTapped(object sender, TappedRoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (GroupFor(sender) is { } group)
+        {
+            _ = AddFromScryfallAsync(group.SourceFile);
+        }
+    }
+
+    /// <summary>
+    /// Picks a Scryfall printing, then adds a card bound to it at the end of the group: with MPC art
+    /// found through ImageSearchDialog, or with Scryfall's own image and no placeholder (ADR 0002).
+    /// </summary>
+    private async Task AddFromScryfallAsync(string group)
+    {
+        var picker = new ScryfallPickerDialog(ViewModel, ScryfallPickerMode.Add) { XamlRoot = Content.XamlRoot };
+        if (await picker.ShowAsync() == ContentDialogResult.None || picker.SelectedPrinting is not { } printing)
+        {
+            return;
+        }
+
+        if (picker.Action == ScryfallPickerAction.FindMpcArt)
+        {
+            await AddNewCardAsync(slot =>
+            {
+                slot.ScryfallId = printing.Id;
+                ViewModel.AddCardToGroup(group, slot);
+            }, printing.FrontFaceName);
+            return;
+        }
+
+        string path;
+        try
+        {
+            path = await ViewModel.Scryfall.DownloadFrontPngAsync(printing, ScryfallImageDirectory);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidDataException or IOException or FormatException)
+        {
+            await ShowMessageAsync("Could not download the Scryfall image", ex.Message);
+            return;
+        }
+
+        var newSlot = new CardSlot { FrontId = string.Empty, FrontName = string.Empty };
+        newSlot.ApplyScryfallImage(path, printing.Id, printing.FrontFaceName);
+        ViewModel.AddCardToGroup(group, newSlot);
+    }
+
     /// <summary>
     /// Picks an image for a new card and hands its slot to <paramref name="add"/>, which places it
     /// (group "+" appends; "Add new card…" in the tile menu inserts after the tile).
     /// </summary>
-    private async Task AddNewCardAsync(Action<CardSlot> add)
+    private async Task AddNewCardAsync(Action<CardSlot> add, string? seedQuery = null)
     {
-        var dialog = new ImageSearchDialog(ViewModel, seedQuery: null, Hwnd) { XamlRoot = Content.XamlRoot };
+        var dialog = new ImageSearchDialog(ViewModel, seedQuery, Hwnd) { XamlRoot = Content.XamlRoot };
         var result = await dialog.ShowAsync();
 
         if (result != ContentDialogResult.Primary)
@@ -1168,7 +1219,9 @@ public sealed partial class MainWindow : Window
         {
             if (item is MenuFlyoutItem { Name: "RemoveCustomImageItem" } removeItem)
             {
-                removeItem.Visibility = card.HasCustomImage ? Visibility.Visible : Visibility.Collapsed;
+                // A placeholder-free front (ADR 0002) has nothing to revert to.
+                removeItem.Visibility = card.HasCustomImage && (card.ShowingBack || card.Slot.HasFrontDriveId)
+                    ? Visibility.Visible : Visibility.Collapsed;
             }
             else if (item is MenuFlyoutSubItem { Name: "MoveToGroupItem" } moveItem)
             {
@@ -1334,6 +1387,32 @@ public sealed partial class MainWindow : Window
         {
             await ShowCardDetailsAsync(card);
         }
+    }
+
+    /// <summary>Binds the right-clicked card, or the whole selection, to a picked Scryfall printing.</summary>
+    private async void OnBindToScryfall(object sender, RoutedEventArgs e)
+    {
+        if (CardFor(sender) is not { } card)
+        {
+            return;
+        }
+
+        var cards = SelectionOrCard(card);
+        await RunCardDialogAsync(async () =>
+        {
+            var picker = new ScryfallPickerDialog(ViewModel, ScryfallPickerMode.Bind, cards.Count) { XamlRoot = Content.XamlRoot };
+            if (await picker.ShowAsync() != ContentDialogResult.Primary || picker.SelectedPrinting is not { } printing)
+            {
+                return;
+            }
+
+            foreach (var bound in cards)
+            {
+                bound.SetScryfallBinding(printing.Id);
+            }
+
+            ViewModel.Status = $"Bound {cards.Count} card(s) to {printing.Name}.";
+        });
     }
 
     private Task ShowCardDetailsAsync(CardSlotViewModel card) => RunCardDialogAsync(async () =>
@@ -1821,7 +1900,8 @@ public sealed partial class MainWindow : Window
         {
             var result = await LinkImporter.ImportAsync(
                 ViewModel.Api, ViewModel.CurrentSearchFilters, links, groupName,
-                rateLimitWait: new Progress<TimeSpan>(wait => ViewModel.Status = RateLimitRetryPolicy.WaitingMessage(wait)));
+                rateLimitWait: new Progress<TimeSpan>(wait => ViewModel.Status = RateLimitRetryPolicy.WaitingMessage(wait)),
+                scryfall: ViewModel.Scryfall);
             if (result.Slots.Count > 0)
             {
                 ViewModel.ImportBatch(groupName, result.Slots);

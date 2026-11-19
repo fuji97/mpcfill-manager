@@ -12,8 +12,9 @@ public sealed record LinkImportResult(
 
 /// <summary>
 /// Turns pasted or dropped URLs into <see cref="CardSlot"/>s: Google Drive file links pin a
-/// card directly, deck URLs and card links are flattened to "quantity name" text and resolved
-/// through the same <see cref="BatchImportParser"/>/<see cref="BatchImportResolver"/> pipeline as Text mode.
+/// card directly, deck URLs and card links become <see cref="PendingImportLine"/>s resolved
+/// through the same <see cref="BatchImportResolver"/> pipeline as Text mode, then (given a
+/// <see cref="ScryfallClient"/>) bound to Scryfall by <see cref="ScryfallImportBinder"/>.
 /// </summary>
 public static class LinkImporter
 {
@@ -30,10 +31,11 @@ public static class LinkImporter
         string groupName,
         IProgress<(int Done, int Total)>? progress = null,
         IProgress<TimeSpan>? rateLimitWait = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        ScryfallClient? scryfall = null)
     {
         var slots = new List<CardSlot>();
-        var searchLines = new List<string>();
+        var searchLines = new List<PendingImportLine>();
         var warnings = new List<string>();
         var unresolvedCount = 0;
 
@@ -61,7 +63,8 @@ public static class LinkImporter
                 try
                 {
                     var deck = await DeckSiteImporter.FetchAsync(api.Http, deckMatch, ct).ConfigureAwait(false);
-                    searchLines.Add(deck.DeckText);
+                    searchLines.AddRange(deck.Lines);
+                    warnings.AddRange(deck.Warnings);
                 }
                 catch (NotSupportedException ex)
                 {
@@ -85,42 +88,65 @@ public static class LinkImporter
                 continue;
             }
 
+            string name;
             try
             {
-                searchLines.Add($"1x {await CardLinkResolver.ResolveNameAsync(api.Http, link, ct).ConfigureAwait(false)}");
+                name = await CardLinkResolver.ResolveNameAsync(api.Http, link, ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidDataException)
             {
-                if (link.FallbackName is { } fallback)
-                {
-                    searchLines.Add($"1x {fallback}");
-                }
-                else
+                if (link.FallbackName is not { } fallback)
                 {
                     unresolvedCount++;
                     warnings.Add($"Could not identify the card at \"{url}\": {ex.Message}");
+                    continue;
                 }
+
+                name = fallback;
             }
+
+            var parsed = BatchImportParser.ParseText($"1x {name}");
+            searchLines.AddRange(parsed.Lines);
+            warnings.AddRange(parsed.Warnings);
         }
 
         var driveLinkCount = slots.Count;
 
         if (searchLines.Count > 0)
         {
-            var parseResult = BatchImportParser.ParseText(string.Join('\n', searchLines));
-            warnings.AddRange(parseResult.Warnings);
+            var lines = CapToProjectMaximum(searchLines, warnings);
+            var resolveResult = await new BatchImportResolver(api)
+                .ResolveAsync(lines, filters, groupName, progress, rateLimitWait, ct)
+                .ConfigureAwait(false);
 
-            if (parseResult.Lines.Count > 0)
+            if (scryfall is not null)
             {
-                var resolveResult = await new BatchImportResolver(api)
-                    .ResolveAsync(parseResult.Lines, filters, groupName, progress, rateLimitWait, ct)
-                    .ConfigureAwait(false);
-
-                slots.AddRange(resolveResult.Resolved.Select(r => r.Slot));
-                unresolvedCount += resolveResult.Unresolved.Count;
+                await ScryfallImportBinder.BindAsync(scryfall, resolveResult.Resolved, ct).ConfigureAwait(false);
             }
+
+            slots.AddRange(resolveResult.Resolved.Select(r => r.Slot));
+            unresolvedCount += resolveResult.Unresolved.Count;
         }
 
         return new LinkImportResult(slots, driveLinkCount, searchLines.Count > 0, unresolvedCount, warnings);
+    }
+
+    /// <summary>Drops the lines that would take the whole import past the project maximum.</summary>
+    private static List<PendingImportLine> CapToProjectMaximum(List<PendingImportLine> lines, List<string> warnings)
+    {
+        var total = 0;
+        for (var i = 0; i < lines.Count; i++)
+        {
+            total += lines[i].Quantity;
+            if (total > BracketCalculator.ProjectMaxSize)
+            {
+                warnings.Add(
+                    $"\"{lines[i].FrontQuery}\" and later cards dropped: importing would exceed the "
+                    + $"{BracketCalculator.ProjectMaxSize}-card project maximum.");
+                return lines.GetRange(0, i);
+            }
+        }
+
+        return lines;
     }
 }

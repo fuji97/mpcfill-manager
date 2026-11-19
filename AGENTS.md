@@ -167,7 +167,7 @@ ratio), persisted as `cardSizeStep` in `%LocalAppData%/MpcOrderManager/app-setti
 and on size change. The GridView is exactly that many columns wide and the Expander wraps it, so
 headers align and nothing overflows horizontally.
 
-The group header content (name, count, add/rename/delete) is one shared `GroupHeaderTemplate` in
+The group header content (name, count, back, add, add from Scryfall, rename/delete) is one shared `GroupHeaderTemplate` in
 `RootGrid.Resources`, used by each Expander header (behind its drag handle) and by the sticky
 `StickyGroupHeader` overlay at the top of row 2. `UpdateStickyGroupHeader` runs on the list
 ScrollViewer's `ViewChanged` and on `GroupedCards` changes, and shows the first expanded group whose
@@ -221,7 +221,7 @@ sends 50 distinct (query, type) pairs per POST, so a 100-card deck costs two sea
 headers (`Commander`/`Companion`/`Deck`/`Main`/`Mainboard` imported; `Sideboard`/`Maybeboard`/
 `Considering`/`Tokens` skipped, like Moxfield URL import), `*F*`/`*E*` markers and a trailing
 ` (SET) NUMBER` are stripped from the search text. Set code and collector number are kept on
-`PendingImportLine.SetCode`/`CollectorNumber` for a later Scryfall binding.
+`PendingImportLine.SetCode`/`CollectorNumber` for the Scryfall binding (see below).
 
 A Drive image picked in `ImageSearchDialog` (Add card, Update image) is named from
 `MpcCardInfo.OrderName` (`"{name}.{extension}"`, as order XML stores it) and `SearchQ` via
@@ -235,7 +235,8 @@ details" opens `CardDetailsDialog` (`Views/CardDetailsDialog.xaml{.cs}`), which 
 metadata table and separately calls `ImageCache.GetFullImageAsync` for a print-resolution preview
 (not the grid's 400px thumbnail). If a card hasn't been looked up yet (or the API doesn't recognise
 its id), `GetCardInfo` returns null and the dialog just omits those rows — it never triggers a
-lookup itself. A plain click on an already-selected tile, or a double-click, opens "Update image…"
+lookup itself. A placeholder-free front (ADR 0002) shows no MPC rows or identifier at all, and the
+tile menu hides "Remove custom image" for it, since there is no Drive image to revert to. A plain click on an already-selected tile, or a double-click, opens "Update image…"
 instead (`MainWindow.UpdateImageAsync`); one `_isShowingCardDialog` guard keeps the tap and the
 double-tap that follows it from opening two dialogs.
 
@@ -248,6 +249,50 @@ for grid tiles) and `full/` (`GetFullImageAsync`, print resolution). **Package e
 Downloads are deduplicated per cache kind and Drive id. A caller cancellation token cancels only
 that caller's wait, never the shared transfer used by other tiles; the cache itself limits transfers
 to eight concurrent requests.
+
+### Scryfall integration
+
+`ScryfallClient` talks to `api.scryfall.com`, which requires an accurate `User-Agent`
+(`MpcOrderManager/<assembly version>`) and `Accept: application/json` on every request, and allows
+2 requests/s for `/cards/search|named|collection` and 10/s for everything else; a 429 blocks the
+client for 30 s and repeated overload gets it banned. The client therefore spaces requests itself
+(one per 500 ms / 100 ms via `RequestRateLimiter`, the rolling-window logic `MpcFillRequestPacer`
+also uses) and waits out a 429 through `RateLimitRetryHandler` with a 30 s fallback when there is
+no `Retry-After`. Images on `*.scryfall.io` are not limited. `/cards/search` answers 404 for "no
+results" (an empty page here) and `/cards/named?fuzzy=` 404s when ambiguous (null). Double-faced
+cards have no top-level `image_uris`: use `ScryfallCard.FrontImageUris`/`FrontFaceName`.
+`/cards/collection` (max 75 identifiers) omits unmatched identifiers from `data`, so
+`GetCollectionAsync` matches results to requests by identity, never by position.
+
+A card's **Scryfall binding** is `CardSlot.ScryfallId` (lower-case GUID; the setter normalises any
+GUID form and stores null for a non-GUID, so callers assign raw ids). It lives only in
+`.mpcproj` (`<scryfallBindings>` sidecar) — order XML never carries it — and is copied by
+`CardSlot.Clone()`. Deck import binds every created card through `ScryfallImportBinder`: a Scryfall
+id supplied by the deck site binds directly (Archidekt `card.uid`; Moxfield `scryfall_id`/
+`scryfallId`, unverified, read defensively), else the line's set + collector number, else its exact
+name, via one batched `/cards/collection` lookup. Binding is best-effort: Scryfall failures leave
+cards unbound and never fail the import. `DeckSiteImporter` therefore returns
+`PendingImportLine`s (JSON sites build them directly with the printing; text exports go through
+`BatchImportParser.ParseText`), and `LinkImporter` applies the 612-card cap once over all URLs.
+`ScryfallClient.LookupName` turns an MPC image name into a fuzzy-lookup name (drops the image
+extension and trailing `(…)`/`[…]` groups).
+
+UI: `MainViewModel.Scryfall` is the one shared client (so pacing is app-wide), and the pre-existing
+raw Scryfall calls (`CardLinkResolver`, `DeckSiteImporter`'s Scryfall deck export) send the same
+`ScryfallClient.UserAgent`. Every binding change goes through `CardSlotViewModel.SetScryfallBinding`,
+which raises `PropertyChanged(nameof(Slot))` so the project is marked dirty; changing a card's art
+keeps its binding. `Views/ScryfallPickerDialog` is the picker (debounced search, one tile per card
+with a DFC flip button, printings strip newest first with its set/number/rarity/artist caption and
+a "More printings" button past the first page,
+error state with Retry). It runs in bind mode from the tile menu's "Bind to Scryfall…" (binds the
+right-clicked card or the selection) and in add mode from the header's Scryfall button: "Find MPC
+art" opens `ImageSearchDialog` seeded with `FrontFaceName` and binds the new card; "Use Scryfall
+image" downloads the PNG to `%LocalAppData%/MpcOrderManager/scryfall/<id>.png` and adds a
+placeholder-free front via `CardSlot.ApplyScryfallImage`. `CardDetailsDialog` shows a Scryfall
+section (image, both faces' text via `ScryfallCardText`, set/number/rarity/artist, "Open on
+Scryfall"); on an unbound card it fuzzy-matches `LookupName(FrontName)` and saves the match as the
+binding. Any lookup failure hides the section. Batch import (text/CSV via
+`ScryfallImportBinder`, links via `LinkImporter`'s `scryfall:` argument) and dropped links bind too.
 
 ### Search filters (`ImageSearchDialog`) and the mpcfill.com filter API
 
@@ -432,6 +477,19 @@ Autofill resolves custom backs the same way: `AutofillPreflight.BuildImageReques
 per-card back by its path and `AutofillPreflight.LocalImagePath` maps every request back to its
 local file, so the placeholder's Drive art is never uploaded instead.
 
+The one exception to the placeholder rule (ADR 0002) is a front using a downloaded **Scryfall image**:
+`CardSlot.ApplyScryfallImage` sets it with **no placeholder** (`FrontId` empty,
+`FrontName`/`CustomFrontName` = `"<card name>.png"`); its identity is the Scryfall binding. Export
+is unaffected (a Local File front never writes the Drive id), but anything that assumes a Drive id
+must skip it: the tile thumbnail load (`CardSlotViewModel.LoadImageAsync`) returns early when the
+front has no custom image and `CardSlot.HasFrontDriveId` is false, `CardDetailsDialog` calls
+`GetCardInfo` only when `HasFrontDriveId` is true, the details full-image fetch shows the custom
+file first, and `MainViewModel`'s metadata lookup and dead-link validation skip every slot where
+`HasCustomFrontImage` is true (which covers all placeholder-free fronts).
+`ProjectSerializer.Load` recognises such a
+front as a Local File entry with a binding but no `<frontPlaceholders>` entry and clears the
+`cards/<file>` path `Parse` left in `FrontId`.
+
 ### Save/load project (`.mpcproj`)
 
 `ProjectSerializer` reads/writes a self-contained project file — a zip containing `project.xml`
@@ -543,6 +601,9 @@ took several rounds of visual debugging that would otherwise have to be repeated
 - `CropCalibrationDialog` is the standing dev tool for re-tuning the scale factor against a live
   search result if a future source scan needs a different crop; it intentionally does **not** use
   `CardImage` since its whole purpose is exposing adjustable sliders instead of the fixed value.
+- Scryfall images (`ScryfallPickerDialog` tiles, the card details dialog's Scryfall image) also
+  intentionally do **not** use `CardImage`: Scryfall art is bleed-free, so the fixed 1.073 bleed
+  crop would cut into the card. They use a raw `Image` with `Stretch="Uniform"`.
 
 ## WinUI 3 constraints in this repo
 
