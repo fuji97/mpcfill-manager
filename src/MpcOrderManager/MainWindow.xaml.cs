@@ -92,14 +92,12 @@ public sealed partial class MainWindow : Window
         foreach (var group in _stickyWatchedGroups.Except(ViewModel.GroupedCards).ToList())
         {
             group.PropertyChanged -= OnStickyGroupChanged;
-            group.Cards.CollectionChanged -= OnStickyGroupChanged;
             _stickyWatchedGroups.Remove(group);
         }
 
         foreach (var group in ViewModel.GroupedCards.Where(_stickyWatchedGroups.Add))
         {
             group.PropertyChanged += OnStickyGroupChanged;
-            group.Cards.CollectionChanged += OnStickyGroupChanged;
         }
 
         QueueStickyGroupHeaderUpdate();
@@ -107,9 +105,19 @@ public sealed partial class MainWindow : Window
 
     private void OnStickyGroupChanged(object? sender, EventArgs e) => QueueStickyGroupHeaderUpdate();
 
-    // Low priority so containers have been laid out before their positions are read.
-    private void QueueStickyGroupHeaderUpdate() =>
-        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, UpdateStickyGroupHeader);
+    private bool _stickyUpdateQueued;
+
+    // Low priority so containers have been laid out before their positions are read; coalesced so a burst of changes costs one update.
+    private void QueueStickyGroupHeaderUpdate()
+    {
+        if (_stickyUpdateQueued) return;
+        _stickyUpdateQueued = true;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            _stickyUpdateQueued = false;
+            UpdateStickyGroupHeader();
+        });
+    }
 
     public MainViewModel ViewModel { get; }
 
@@ -1032,7 +1040,11 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        ViewModel.ImportBatch(dialog.GroupName, dialog.ResolvedSlots);
+        await WithLoadingOverlayAsync(() =>
+        {
+            ViewModel.ImportBatch(dialog.GroupName, dialog.ResolvedSlots);
+            return Task.CompletedTask;
+        });
     }
 
     private static CardGroupViewModel? GroupFor(object sender) =>
@@ -1082,20 +1094,27 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        string path;
-        try
+        string? failure = null;
+        await WithLoadingOverlayAsync(async () =>
         {
-            path = await ViewModel.Scryfall.DownloadFrontPngAsync(printing, ScryfallImageDirectory);
-        }
-        catch (Exception ex) when (ex is HttpRequestException or InvalidDataException or IOException or FormatException)
-        {
-            await ShowMessageAsync("Could not download the Scryfall image", ex.Message);
-            return;
-        }
+            try
+            {
+                var path = await ViewModel.Scryfall.DownloadFrontPngAsync(printing, ScryfallImageDirectory);
+                var newSlot = new CardSlot { FrontId = string.Empty, FrontName = string.Empty };
+                newSlot.ApplyScryfallImage(path, printing.Id, printing.FrontFaceName);
+                ViewModel.AddCardToGroup(group, newSlot);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or InvalidDataException or IOException or FormatException)
+            {
+                failure = ex.Message;
+            }
+        });
 
-        var newSlot = new CardSlot { FrontId = string.Empty, FrontName = string.Empty };
-        newSlot.ApplyScryfallImage(path, printing.Id, printing.FrontFaceName);
-        ViewModel.AddCardToGroup(group, newSlot);
+        // After the overlay is gone, so the message is not shown over a loader.
+        if (failure is not null)
+        {
+            await ShowMessageAsync("Could not download the Scryfall image", failure);
+        }
     }
 
     /// <summary>
@@ -1116,12 +1135,39 @@ public sealed partial class MainWindow : Window
         {
             var name = await AskCustomImageNameAsync(localPath, suggestedName: null);
             if (!name.Accepted) return;
-            add(MainViewModel.NewLocalSlot(localPath, name.Name));
+            await WithLoadingOverlayAsync(() =>
+            {
+                add(MainViewModel.NewLocalSlot(localPath, name.Name));
+                return Task.CompletedTask;
+            });
         }
         else if (dialog.SelectedId is { } selectedId)
         {
-            var (name, query) = await PickedImageNameAsync(selectedId, dialog.LastSearchQuery);
-            add(MainViewModel.NewDriveSlot(selectedId, name, query));
+            await WithLoadingOverlayAsync(async () =>
+            {
+                var (name, query) = await PickedImageNameAsync(selectedId, dialog.LastSearchQuery);
+                add(MainViewModel.NewDriveSlot(selectedId, name, query));
+            });
+        }
+    }
+
+    /// <summary>
+    /// Covers the card area while <paramref name="work"/> runs (adding cards blocks the UI thread). Also
+    /// busy, like the other card loads, so a drop or open cannot overlap and clear the overlay early.
+    /// </summary>
+    private async Task WithLoadingOverlayAsync(Func<Task> work)
+    {
+        ViewModel.IsBusy = true;
+        ViewModel.IsLoadingCards = true;
+        try
+        {
+            await Task.Delay(50); // let the overlay paint before synchronous card work blocks the UI thread
+            await work();
+        }
+        finally
+        {
+            ViewModel.IsBusy = false;
+            ViewModel.IsLoadingCards = false;
         }
     }
 
@@ -1288,13 +1334,19 @@ public sealed partial class MainWindow : Window
         // "Remove custom image" would be dead weight on a card that has no custom image, so it
         // is hidden rather than shown disabled. Located by name because the flyout lives in a
         // DataTemplate, where x:Bind cannot reach a converter (the lookup root is a Window).
+        var boundToScryfall = SelectionOrCard(card).All(c => c.Slot.ScryfallId is not null);
         foreach (var item in flyout.Items)
         {
             if (item is MenuFlyoutItem { Name: "RemoveCustomImageItem" } removeItem)
             {
                 // A placeholder-free front (ADR 0002) has nothing to revert to.
-                removeItem.Visibility = card.HasCustomImage && (card.ShowingBack || card.Slot.HasFrontDriveId)
+                removeItem.Visibility = card.CanRemoveCustomImage
                     ? Visibility.Visible : Visibility.Collapsed;
+            }
+            else if (item is MenuFlyoutItem { Name: "BindToScryfallItem" } bindItem)
+            {
+                // Already bound: the card details' "Change Scryfall card…" link edits the binding.
+                bindItem.Visibility = boundToScryfall ? Visibility.Collapsed : Visibility.Visible;
             }
             else if (item is MenuFlyoutSubItem { Name: "MoveToGroupItem" } moveItem)
             {
@@ -1471,27 +1523,54 @@ public sealed partial class MainWindow : Window
         }
 
         var cards = SelectionOrCard(card);
-        await RunCardDialogAsync(async () =>
+        await RunCardDialogAsync(() => BindToScryfallAsync(cards, card));
+    }
+
+    /// <summary>The picker opens searching the seed card's front name: the binding is the front's identity.</summary>
+    private async Task BindToScryfallAsync(IReadOnlyList<CardSlotViewModel> cards, CardSlotViewModel seedCard)
+    {
+        var seedQuery = ScryfallClient.LookupName(seedCard.Slot.FrontName);
+        var picker = new ScryfallPickerDialog(ViewModel, ScryfallPickerMode.Bind, cards.Count, seedQuery) { XamlRoot = Content.XamlRoot };
+        if (await picker.ShowAsync() != ContentDialogResult.Primary || picker.SelectedPrinting is not { } printing)
         {
-            var picker = new ScryfallPickerDialog(ViewModel, ScryfallPickerMode.Bind, cards.Count) { XamlRoot = Content.XamlRoot };
-            if (await picker.ShowAsync() != ContentDialogResult.Primary || picker.SelectedPrinting is not { } printing)
-            {
-                return;
-            }
+            return;
+        }
 
-            foreach (var bound in cards)
-            {
-                bound.SetScryfallBinding(printing.Id);
-            }
+        foreach (var bound in cards)
+        {
+            bound.SetScryfallBinding(printing.Id);
+        }
 
-            ViewModel.Status = $"Bound {cards.Count} card(s) to {printing.Name}.";
-        });
+        ViewModel.Status = $"Bound {cards.Count} card(s) to {printing.Name}.";
     }
 
     private Task ShowCardDetailsAsync(CardSlotViewModel card) => RunCardDialogAsync(async () =>
     {
-        var dialog = new CardDetailsDialog(ViewModel, card) { XamlRoot = Content.XamlRoot };
-        await dialog.ShowAsync();
+        // Dialogs cannot nest: details closes before any follow-up dialog opens, then reopens on the same card.
+        while (true)
+        {
+            var dialog = new CardDetailsDialog(ViewModel, card) { XamlRoot = Content.XamlRoot };
+            await dialog.ShowAsync();
+            switch (dialog.RequestedAction)
+            {
+                case CardDetailsAction.None: return;
+                case CardDetailsAction.UpdateImage: await PickUpdatedImageAsync(card); break;
+                case CardDetailsAction.CustomImage: await PickCustomImageAsync(card); break;
+                case CardDetailsAction.RemoveCustomImage: ClearCustomImage(card); break;
+                case CardDetailsAction.AddCopy: ViewModel.DuplicateCards([card]); break;
+                case CardDetailsAction.MoveToGroup: ViewModel.MoveCardsToGroup([card], dialog.MoveTargetGroup!); break;
+                case CardDetailsAction.MoveToNewGroup:
+                    if (await CreateGroupAsync() is { } name)
+                    {
+                        ViewModel.MoveCardsToGroup([card], name);
+                    }
+
+                    break;
+                case CardDetailsAction.EditScryfall: await BindToScryfallAsync([card], card); break;
+                case CardDetailsAction.Flip: card.FlipCommand.Execute(null); break;
+                case CardDetailsAction.Delete: ViewModel.RemoveCards([card]); return;
+            }
+        }
     });
 
     private async void OnUpdateImage(object sender, RoutedEventArgs e)
@@ -1587,11 +1666,14 @@ public sealed partial class MainWindow : Window
 
     private async void OnSetCustomImage(object sender, RoutedEventArgs e)
     {
-        if (CardFor(sender) is not { } card)
+        if (CardFor(sender) is { } card)
         {
-            return;
+            await PickCustomImageAsync(card);
         }
+    }
 
+    private async Task PickCustomImageAsync(CardSlotViewModel card)
+    {
         var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.PicturesLibrary };
         foreach (var ext in (string[])[".png", ".jpg", ".jpeg", ".webp", ".bmp"])
         {
@@ -1654,11 +1736,14 @@ public sealed partial class MainWindow : Window
 
     private void OnClearCustomImage(object sender, RoutedEventArgs e)
     {
-        if (CardFor(sender) is not { } card)
+        if (CardFor(sender) is { } card)
         {
-            return;
+            ClearCustomImage(card);
         }
+    }
 
+    private void ClearCustomImage(CardSlotViewModel card)
+    {
         if (!card.HasCustomImage)
         {
             ViewModel.Status = "That card is not using a custom image.";
@@ -1968,6 +2053,7 @@ public sealed partial class MainWindow : Window
         }
 
         ViewModel.IsBusy = true;
+        ViewModel.IsLoadingCards = true;
         ViewModel.Status = $"Adding {links.Count} dropped link(s)…";
         try
         {
@@ -1999,6 +2085,7 @@ public sealed partial class MainWindow : Window
         finally
         {
             ViewModel.IsBusy = false;
+            ViewModel.IsLoadingCards = false;
         }
     }
 

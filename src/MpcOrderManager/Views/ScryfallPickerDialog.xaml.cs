@@ -31,16 +31,22 @@ public sealed partial class ScryfallTile : ObservableObject
 {
     private readonly string? _frontUrl;
     private readonly string? _backUrl;
+    private readonly ScryfallClient _client;
+    private readonly int _displayWidth;
+    private BitmapImage? _front;
+    private BitmapImage? _back;
     private bool _showingBack;
 
     [ObservableProperty] public partial BitmapImage? Image { get; set; }
 
-    public ScryfallTile(ScryfallCard card, bool small)
+    public ScryfallTile(ScryfallCard card, bool small, ScryfallClient client)
     {
         Card = card;
+        _client = client;
         _frontUrl = small ? card.FrontImageUris?.Small : card.FrontImageUris?.Normal;
+        _displayWidth = small ? 94 : 146; // the tile widths in ScryfallPickerDialog.xaml
         _backUrl = card.ImageUris is null && card.CardFaces is [_, { ImageUris: { } back }, ..] ? back.Normal : null;
-        Image = ToImage(_frontUrl);
+        _ = ShowFaceAsync();
     }
 
     public ScryfallCard Card { get; }
@@ -51,11 +57,21 @@ public sealed partial class ScryfallTile : ObservableObject
     private void Flip()
     {
         _showingBack = !_showingBack;
-        Image = ToImage(_showingBack ? _backUrl : _frontUrl);
+        _ = ShowFaceAsync();
     }
 
-    private static BitmapImage? ToImage(string? url) =>
-        Uri.TryCreate(url, UriKind.Absolute, out var uri) ? new BitmapImage(uri) : null;
+    private async Task ShowFaceAsync()
+    {
+        var showingBack = _showingBack;
+        var image = showingBack ? _back : _front;
+        if (image is null)
+        {
+            image = await ScryfallImageLoader.LoadAsync(_client, showingBack ? _backUrl : _frontUrl, _displayWidth);
+            if (showingBack) _back = image; else _front = image;
+        }
+
+        if (_showingBack == showingBack) Image = image;
+    }
 }
 
 /// <summary>
@@ -72,7 +88,7 @@ public sealed partial class ScryfallPickerDialog : ContentDialog
     private ScryfallSearchPage _lastPrintingsPage = ScryfallSearchPage.Empty;
     private Func<Task>? _retry;
 
-    public ScryfallPickerDialog(MainViewModel viewModel, ScryfallPickerMode mode, int bindCount = 0)
+    public ScryfallPickerDialog(MainViewModel viewModel, ScryfallPickerMode mode, int bindCount = 0, string? seedQuery = null)
     {
         InitializeComponent();
         _scryfall = viewModel.Scryfall;
@@ -91,6 +107,16 @@ public sealed partial class ScryfallPickerDialog : ContentDialog
         _searchDebounceTimer.Interval = TimeSpan.FromMilliseconds(400);
         _searchDebounceTimer.IsRepeating = false;
         _searchDebounceTimer.Tick += OnSearchDebounceTimerTick;
+
+        if (!string.IsNullOrWhiteSpace(seedQuery))
+        {
+            // The text change starts the debounced search; selected so typing replaces it.
+            Loaded += (_, _) =>
+            {
+                QueryBox.Text = seedQuery;
+                QueryBox.SelectAll();
+            };
+        }
 
         Unloaded += (_, _) =>
         {
@@ -165,7 +191,7 @@ public sealed partial class ScryfallPickerDialog : ContentDialog
         _lastPage = page;
         foreach (var card in page.Data)
         {
-            Results.Add(new ScryfallTile(card, small: false));
+            Results.Add(new ScryfallTile(card, small: false, _scryfall));
         }
 
         LoadMoreButton.Visibility = page.HasMore ? Visibility.Visible : Visibility.Collapsed;
@@ -209,7 +235,7 @@ public sealed partial class ScryfallPickerDialog : ContentDialog
         _lastPrintingsPage = page;
         foreach (var printing in page.Data)
         {
-            Printings.Add(new ScryfallTile(printing, small: true));
+            Printings.Add(new ScryfallTile(printing, small: true, _scryfall));
         }
 
         MorePrintingsButton.Visibility = page.HasMore ? Visibility.Visible : Visibility.Collapsed;

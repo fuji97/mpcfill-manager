@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media.Imaging;
 using MpcOrderManager.Models;
 using MpcOrderManager.Services;
@@ -30,20 +31,49 @@ public sealed partial class CardGroupViewModel : ObservableObject
     /// <summary>Shared group width, so the group template can bind it without a converter.</summary>
     public CardLayoutViewModel Layout { get; }
 
-    public ObservableCollection<CardSlotViewModel> Cards { get; } = [];
+    public ObservableCollection<CardSlotViewModel> Cards { get; private set; } = [];
+
+    /// <summary>Replaces the group's cards with one Reset instead of a change per card; no-op when unchanged.</summary>
+    public void SetCards(IReadOnlyList<CardSlotViewModel> items)
+    {
+        if (Cards.SequenceEqual(items)) return;
+        Cards.CollectionChanged -= OnCardsChanged;
+        Cards = new ObservableCollection<CardSlotViewModel>(items);
+        Cards.CollectionChanged += OnCardsChanged;
+        OnPropertyChanged(nameof(Cards));
+        OnPropertyChanged(nameof(CountText));
+    }
 
     public string CountText => $"{Cards.Count} card{(Cards.Count == 1 ? "" : "s")}";
 
     /// <summary>The group back shown by the header's back button.</summary>
     public CardBack Back { get; private set; } = CardBack.None;
 
+    /// <summary>Whether the back is the app-wide default; the header icon is accent-coloured when not.</summary>
+    public bool IsDefaultBack { get; private set; }
+
+    // Exposed as Visibility because x:Bind converters are unavailable in the header template.
+    public Visibility DefaultBackIconVisibility => IsDefaultBack ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility CustomBackIconVisibility => IsDefaultBack ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility BackImageVisibility => BackImage is null ? Visibility.Collapsed : Visibility.Visible;
+
+    partial void OnBackImageChanged(BitmapImage? value) => OnPropertyChanged(nameof(BackImageVisibility));
+
     public string BackTooltip => Back.IsEmpty
         ? "No card back: choose this group's back"
-        : $"Group card back: {(string.IsNullOrWhiteSpace(Back.Name) ? Back.Id ?? Path.GetFileName(Back.CustomImagePath) : Back.Name)}. Click to change";
+        : $"Group card back: {(string.IsNullOrWhiteSpace(Back.Name) ? Back.Id ?? Path.GetFileName(Back.CustomImagePath) : Back.Name)}{(IsDefaultBack ? " (default card back)" : "")}. Click to change";
 
     /// <summary>Shows <paramref name="back"/>, reloading the thumbnail only when the image changed.</summary>
-    public async void SetBack(CardBack back, ImageCache cache)
+    public async void SetBack(CardBack back, bool isDefault, ImageCache cache)
     {
+        if (isDefault != IsDefaultBack)
+        {
+            IsDefaultBack = isDefault;
+            OnPropertyChanged(nameof(DefaultBackIconVisibility));
+            OnPropertyChanged(nameof(CustomBackIconVisibility));
+            OnPropertyChanged(nameof(BackTooltip));
+        }
+
         if (back == Back) return;
 
         var imageChanged = !back.IsSameAs(Back);
@@ -60,7 +90,7 @@ public sealed partial class CardGroupViewModel : ObservableObject
             // A newer back may have been set while the thumbnail downloaded.
             if (path is null || !File.Exists(path) || !ReferenceEquals(Back, back)) return;
 
-            BackImage = new BitmapImage { DecodePixelWidth = 64, UriSource = new Uri(path) };
+            BackImage = new BitmapImage { DecodePixelWidth = 240, UriSource = new Uri(path) };
         }
         catch (Exception)
         {

@@ -83,8 +83,10 @@ a snapshot: a user-created group copies the app-wide **default card back** (`App
 in `app-settings.json`; a custom image is copied to `%LocalAppData%/MpcOrderManager/cardbacks/`
 and never deleted, because groups snapshot the path), and a group created by opening an order XML
 takes that file's `<cardback>`, or the default if it has none. "Default card back…" edits only
-the default, then offers to apply it to groups that still use the previous one; the back thumbnail
-button in each group header (`OnGroupBackTapped`) sets that group's back.
+the default, then offers to apply it to groups that still use the previous one; the layers-icon
+button in each group header (`OnGroupBackTapped`) sets that group's back. The icon turns accent
+coloured when the group's back differs from the default (`CardGroupViewModel.IsDefaultBack`, kept
+current by `MainViewModel.ShowGroupBack`), and its tooltip shows the back image.
 
 **The safety property:** no card may silently change which back it prints with. Opening an XML
 into a same-named group whose back differs pins each incoming card's own back as a card back
@@ -124,6 +126,13 @@ it on every `Cards.CollectionChanged` and on `ShowOnlyCustomBacks` changes; sele
 handlers in `MainWindow.xaml.cs` still operate on the real `CardSlotViewModel` instances via
 `CardGrid.SelectedItems`, so deleting while filtered removes from `Cards` correctly. Adding a new
 way to mutate `Cards` means checking whether `DisplayedCards` needs an explicit refresh too.
+
+Each group's `CardGroupViewModel.Cards` is swapped wholesale by `SetCards` (one Reset, no-op when
+unchanged) rather than cleared and re-added per card, and `QueueStickyGroupHeaderUpdate` coalesces
+its updates. Opening files/projects, restoring a session, batch import, dropped links and adding a
+card cover row 2 with `LoadingOverlay` (`MainViewModel.IsLoadingCards`, separate from `IsBusy`,
+which export/autofill also set); `MainWindow.WithLoadingOverlayAsync` waits 50 ms so it paints
+before synchronous card work blocks the UI thread.
 
 ### Groups are derived, except when they're not
 
@@ -258,7 +267,10 @@ to eight concurrent requests.
 client for 30 s and repeated overload gets it banned. The client therefore spaces requests itself
 (one per 500 ms / 100 ms via `RequestRateLimiter`, the rolling-window logic `MpcFillRequestPacer`
 also uses) and waits out a 429 through `RateLimitRetryHandler` with a 30 s fallback when there is
-no `Retry-After`. Images on `*.scryfall.io` are not limited. `/cards/search` answers 404 for "no
+no `Retry-After`. Images on `*.scryfall.io` are not limited, and are fetched through
+`ScryfallClient.GetImageBytesAsync` (host-restricted) + `Views/ScryfallImageLoader`, never
+`new BitmapImage(uri)`: the Windows network stack does a certificate-revocation check that fails
+or stalls on some machines, while the app's .NET `HttpClient` works. `/cards/search` answers 404 for "no
 results" (an empty page here) and `/cards/named?fuzzy=` 404s when ambiguous (null). Double-faced
 cards have no top-level `image_uris`: use `ScryfallCard.FrontImageUris`/`FrontFaceName`.
 `/cards/collection` (max 75 identifiers) omits unmatched identifiers from `data`, so
