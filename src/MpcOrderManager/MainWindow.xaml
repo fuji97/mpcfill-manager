@@ -61,7 +61,8 @@
                             ToolTipService.ToolTip="{x:Bind BackTooltip, Mode=OneWay}">
                         <Grid Width="20" Height="28">
                             <FontIcon Glyph="&#xE8B9;" FontSize="13" Opacity="0.6" />
-                            <Image Source="{x:Bind BackImage, Mode=OneWay}" Stretch="UniformToFill" />
+                            <views:CardImage CardWidth="20" CardHeight="28" CardCornerRadius="2"
+                                             ImageSource="{x:Bind BackImage, Mode=OneWay}" />
                         </Grid>
                     </Button>
                     <!-- Tapped (not Click) so the tap doesn't bubble into the Expander's
