@@ -41,6 +41,7 @@ public sealed partial class CardbackSearchDialog : ContentDialog
     public CardbackSearchDialog(MainViewModel viewModel, nint hwnd)
     {
         InitializeComponent();
+        PickerGridConfirm.Attach(ResultsGrid, () => GetTemplateChild("PrimaryButton") as Button);
 
         _viewModel = viewModel;
         _cache = viewModel.ImageCache;

@@ -54,6 +54,7 @@ public sealed partial class ImageSearchDialog : ContentDialog
     public ImageSearchDialog(MainViewModel viewModel, string? seedQuery, nint hwnd, string? initialLocalFilePath = null)
     {
         InitializeComponent();
+        PickerGridConfirm.Attach(ResultsGrid, () => GetTemplateChild("PrimaryButton") as Button);
 
         _viewModel = viewModel;
         _cache = viewModel.ImageCache;
