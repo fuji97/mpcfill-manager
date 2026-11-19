@@ -34,7 +34,11 @@ public sealed partial class MainWindow : Window
     /// <summary>The last card explicitly clicked (not ctrl/shift), anchoring a shift-click range.</summary>
     private CardSlotViewModel? _selectionAnchor;
 
-    private bool _isShowingCardDetails;
+    // One card dialog at a time: a tap on a selected card and the double-tap that follows it
+    // would otherwise both try to open a ContentDialog.
+    private bool _isShowingCardDialog;
+
+    private ScrollViewer? _groupScrollViewer;
 
     public MainWindow()
     {
@@ -73,7 +77,38 @@ public sealed partial class MainWindow : Window
         Title = "MPC Order Manager";
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"));
         ConfigureTitleBar();
+        CardSizeSlider.Value = ViewModel.CardLayout.SizeStep;
+        ViewModel.CardLayout.PropertyChanged += (_, _) => QueueStickyGroupHeaderUpdate();
+        ViewModel.GroupedCards.CollectionChanged += (_, _) => WatchGroupsForStickyHeader();
+        WatchGroupsForStickyHeader();
     }
+
+    private readonly HashSet<CardGroupViewModel> _stickyWatchedGroups = [];
+
+    /// <summary>Keeps the sticky header in step with group expansion and card count changes, not only scrolling.</summary>
+    private void WatchGroupsForStickyHeader()
+    {
+        foreach (var group in _stickyWatchedGroups.Except(ViewModel.GroupedCards).ToList())
+        {
+            group.PropertyChanged -= OnStickyGroupChanged;
+            group.Cards.CollectionChanged -= OnStickyGroupChanged;
+            _stickyWatchedGroups.Remove(group);
+        }
+
+        foreach (var group in ViewModel.GroupedCards.Where(_stickyWatchedGroups.Add))
+        {
+            group.PropertyChanged += OnStickyGroupChanged;
+            group.Cards.CollectionChanged += OnStickyGroupChanged;
+        }
+
+        QueueStickyGroupHeaderUpdate();
+    }
+
+    private void OnStickyGroupChanged(object? sender, EventArgs e) => QueueStickyGroupHeaderUpdate();
+
+    // Low priority so containers have been laid out before their positions are read.
+    private void QueueStickyGroupHeaderUpdate() =>
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, UpdateStickyGroupHeader);
 
     public MainViewModel ViewModel { get; }
 
@@ -886,7 +921,8 @@ public sealed partial class MainWindow : Window
 
     private async void OnCreateGroup(object sender, RoutedEventArgs e) => await CreateGroupAsync();
 
-    private async Task CreateGroupAsync()
+    /// <summary>Prompts for a name and creates the group; returns its name, or null when cancelled or invalid.</summary>
+    private async Task<string?> CreateGroupAsync()
     {
         var nameBox = new TextBox { PlaceholderText = "Group name" };
         var dialog = new ContentDialog
@@ -901,13 +937,16 @@ public sealed partial class MainWindow : Window
 
         if (await dialog.ShowAsync() != ContentDialogResult.Primary)
         {
-            return;
+            return null;
         }
 
         if (!ViewModel.CreateGroup(nameBox.Text))
         {
             ViewModel.Status = "Enter a group name that isn't already in use.";
+            return null;
         }
+
+        return nameBox.Text.Trim();
     }
 
     private async void OnBatchImport(object sender, RoutedEventArgs e) => await BatchImportAsync();
@@ -933,11 +972,15 @@ public sealed partial class MainWindow : Window
         e.Handled = true;
         if (GroupFor(sender) is { } group)
         {
-            _ = AddCardToGroupAsync(group.SourceFile);
+            _ = AddNewCardAsync(slot => ViewModel.AddCardToGroup(group.SourceFile, slot));
         }
     }
 
-    private async Task AddCardToGroupAsync(string sourceFile)
+    /// <summary>
+    /// Picks an image for a new card and hands its slot to <paramref name="add"/>, which places it
+    /// (group "+" appends; "Add new card…" in the tile menu inserts after the tile).
+    /// </summary>
+    private async Task AddNewCardAsync(Action<CardSlot> add)
     {
         var dialog = new ImageSearchDialog(ViewModel, seedQuery: null, Hwnd) { XamlRoot = Content.XamlRoot };
         var result = await dialog.ShowAsync();
@@ -951,12 +994,12 @@ public sealed partial class MainWindow : Window
         {
             var name = await AskCustomImageNameAsync(localPath, suggestedName: null);
             if (!name.Accepted) return;
-            ViewModel.AddCardToGroup(sourceFile, localPath, name.Name);
+            add(MainViewModel.NewLocalSlot(localPath, name.Name));
         }
         else if (dialog.SelectedId is { } selectedId)
         {
             var (name, query) = await PickedImageNameAsync(selectedId, dialog.LastSearchQuery);
-            ViewModel.AddCardToGroup(sourceFile, selectedId, name, query);
+            add(MainViewModel.NewDriveSlot(selectedId, name, query));
         }
     }
 
@@ -1077,6 +1120,10 @@ public sealed partial class MainWindow : Window
             {
                 removeItem.Visibility = card.HasCustomImage ? Visibility.Visible : Visibility.Collapsed;
             }
+            else if (item is MenuFlyoutSubItem { Name: "MoveToGroupItem" } moveItem)
+            {
+                FillMoveToGroupMenu(moveItem, card);
+            }
         }
 
         // ShowAttachedFlyout has no positional overload, so show it explicitly at the pointer.
@@ -1089,25 +1136,63 @@ public sealed partial class MainWindow : Window
         e.Handled = true;
     }
 
+    /// <summary>
+    /// Every other group in group order, then "+ New group…". Each entry moves the right-clicked
+    /// card, or the whole selection when it is part of one.
+    /// </summary>
+    private void FillMoveToGroupMenu(MenuFlyoutSubItem menu, CardSlotViewModel card)
+    {
+        menu.Items.Clear();
+        foreach (var group in ViewModel.GroupNames.Where(group => group != card.SourceFile))
+        {
+            var item = new MenuFlyoutItem { Text = group };
+            item.Click += (_, _) => ViewModel.MoveCardsToGroup(SelectionOrCard(card), group);
+            menu.Items.Add(item);
+        }
+
+        if (menu.Items.Count > 0)
+        {
+            menu.Items.Add(new MenuFlyoutSeparator());
+        }
+
+        var newGroup = new MenuFlyoutItem { Text = "+ New group…" };
+        newGroup.Click += async (_, _) =>
+        {
+            var cards = SelectionOrCard(card);
+            if (await CreateGroupAsync() is { } name)
+            {
+                ViewModel.MoveCardsToGroup(cards, name);
+            }
+        };
+        menu.Items.Add(newGroup);
+    }
+
+    /// <summary>The selection when it includes <paramref name="card"/>, otherwise just that card.</summary>
+    private List<CardSlotViewModel> SelectionOrCard(CardSlotViewModel card)
+    {
+        var selected = ViewModel.Cards.Where(c => c.IsSelected).ToList();
+        return selected.Contains(card) ? selected : [card];
+    }
+
     /// <summary>The view model behind the tile whose context-menu item was clicked.</summary>
     private static CardSlotViewModel? CardFor(object sender) =>
         (sender as FrameworkElement)?.DataContext as CardSlotViewModel;
 
     /// <summary>
     /// Stops the flip button's tap from bubbling to the tile's own Tapped handler
-    /// (<see cref="OnCardTapped"/>), which would otherwise also open the card details dialog
-    /// every time the button is clicked. The button's own Click/Command still fires normally.
+    /// (<see cref="OnCardTapped"/>), which would otherwise also open Update image every time the
+    /// button is clicked on a selected card. The button's own Click/Command still fires normally.
     /// </summary>
     private void OnFlipButtonTapped(object sender, TappedRoutedEventArgs e) => e.Handled = true;
 
     /// <summary>
-    /// Handles tile selection and opens the card details dialog for an already-selected tile. Selection is tracked manually
+    /// Handles tile selection and opens Update image for an already-selected tile. Selection is tracked manually
     /// (<see cref="CardSlotViewModel.IsSelected"/>) rather than via native GridView selection,
     /// since each source-file section is its own GridView and ctrl/shift-click must be able to
     /// select across section boundaries. A plain click on an unselected card selects just that
-    /// card; clicking it again opens its details. Ctrl-click toggles it into/out of the
+    /// card; clicking it again opens Update image. Ctrl-click toggles it into/out of the
     /// selection; shift-click extends the selection from the last anchor card to this one, over
-    /// the flat slot order.
+    /// the flat slot order. Details live in the context menu.
     /// </summary>
     private async void OnCardTapped(object sender, TappedRoutedEventArgs e)
     {
@@ -1146,7 +1231,7 @@ public sealed partial class MainWindow : Window
 
         if (card.IsSelected)
         {
-            await ShowCardDetailsAsync(card);
+            await UpdateImageAsync(card);
             return;
         }
 
@@ -1157,7 +1242,7 @@ public sealed partial class MainWindow : Window
 
     /// <summary>
     /// WinUI promotes a rapid second tap to DoubleTapped instead of sending it through the
-    /// ordinary tap path, so open the details dialog explicitly for that gesture.
+    /// ordinary tap path, so open Update image explicitly for that gesture.
     /// </summary>
     private async void OnCardDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
@@ -1173,8 +1258,24 @@ public sealed partial class MainWindow : Window
             _selectionAnchor = card;
         }
 
-        await ShowCardDetailsAsync(card);
         e.Handled = true;
+        await UpdateImageAsync(card);
+    }
+
+    private void OnAddCardCopy(object sender, RoutedEventArgs e)
+    {
+        if (CardFor(sender) is { } card)
+        {
+            ViewModel.DuplicateCards(SelectionOrCard(card));
+        }
+    }
+
+    private void OnAddNewCardAfter(object sender, RoutedEventArgs e)
+    {
+        if (CardFor(sender) is { } card)
+        {
+            _ = AddNewCardAsync(slot => ViewModel.AddCardAfter(card, slot));
+        }
     }
 
     private async void OnShowCardDetails(object sender, RoutedEventArgs e)
@@ -1185,32 +1286,43 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async Task ShowCardDetailsAsync(CardSlotViewModel card)
+    private Task ShowCardDetailsAsync(CardSlotViewModel card) => RunCardDialogAsync(async () =>
     {
-        if (_isShowingCardDetails)
-        {
-            return;
-        }
-
-        _isShowingCardDetails = true;
-        try
-        {
-            var dialog = new CardDetailsDialog(ViewModel, card) { XamlRoot = Content.XamlRoot };
-            await dialog.ShowAsync();
-        }
-        finally
-        {
-            _isShowingCardDetails = false;
-        }
-    }
+        var dialog = new CardDetailsDialog(ViewModel, card) { XamlRoot = Content.XamlRoot };
+        await dialog.ShowAsync();
+    });
 
     private async void OnUpdateImage(object sender, RoutedEventArgs e)
     {
-        if (CardFor(sender) is not { } card)
+        if (CardFor(sender) is { } card)
+        {
+            await UpdateImageAsync(card);
+        }
+    }
+
+    private Task UpdateImageAsync(CardSlotViewModel card) => RunCardDialogAsync(() => PickUpdatedImageAsync(card));
+
+    /// <summary>Runs one card dialog at a time; a second tap while one is open is ignored.</summary>
+    private async Task RunCardDialogAsync(Func<Task> show)
+    {
+        if (_isShowingCardDialog)
         {
             return;
         }
 
+        _isShowingCardDialog = true;
+        try
+        {
+            await show();
+        }
+        finally
+        {
+            _isShowingCardDialog = false;
+        }
+    }
+
+    private async Task PickUpdatedImageAsync(CardSlotViewModel card)
+    {
         var seedQuery = card.ShowingBack
             ? card.Slot.BackQuery ?? card.Slot.BackName
             : card.Slot.FrontQuery ?? card.Slot.FrontName;
@@ -1366,13 +1478,10 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void OnDeleteCard(object sender, RoutedEventArgs e)
     {
-        if (CardFor(sender) is not { } card)
+        if (CardFor(sender) is { } card)
         {
-            return;
+            ViewModel.RemoveCards(SelectionOrCard(card));
         }
-
-        var selected = ViewModel.Cards.Where(c => c.IsSelected).ToList();
-        ViewModel.RemoveCards(selected.Contains(card) ? selected : [card]);
     }
 
     private void OnRemoveSelected(object sender, RoutedEventArgs e) => RemoveSelectedCards();
@@ -1403,6 +1512,96 @@ public sealed partial class MainWindow : Window
         {
             group.IsExpanded = false;
         }
+    }
+
+    private void OnShrinkCards(object sender, RoutedEventArgs e) => CardSizeSlider.Value -= 1;
+
+    private void OnGrowCards(object sender, RoutedEventArgs e) => CardSizeSlider.Value += 1;
+
+    // The slider is the single writer of the size step; the -/+ buttons just move it (it clamps to 0..4).
+    private void OnCardSizeSliderValueChanged(object sender, RangeBaseValueChangedEventArgs e)
+    {
+        if (ViewModel is not null)
+        {
+            ViewModel.CardLayout.SizeStep = (int)Math.Round(e.NewValue);
+        }
+    }
+
+    // ListView Padding (2 x 12) plus room for its vertical scrollbar.
+    private void OnGroupListSizeChanged(object sender, SizeChangedEventArgs e) =>
+        ViewModel.CardLayout.AvailableWidth = Math.Max(0, e.NewSize.Width - 40);
+
+    private void OnGroupListLoaded(object sender, RoutedEventArgs e)
+    {
+        if (_groupScrollViewer is not null)
+        {
+            return;
+        }
+
+        _groupScrollViewer = FindDescendant<ScrollViewer>(GroupList);
+        if (_groupScrollViewer is not null)
+        {
+            _groupScrollViewer.ViewChanged += (_, _) => UpdateStickyGroupHeader();
+        }
+    }
+
+    private static T? FindDescendant<T>(DependencyObject parent) where T : DependencyObject
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is T match)
+            {
+                return match;
+            }
+
+            if (FindDescendant<T>(child) is { } nested)
+            {
+                return nested;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Shows the header of the expanded group whose own header has scrolled above the list while
+    /// some of its cards are still visible; hides the overlay when there is none.
+    /// </summary>
+    private void UpdateStickyGroupHeader()
+    {
+        CardGroupViewModel? current = null;
+        for (var i = 0; i < ViewModel.GroupedCards.Count; i++)
+        {
+            // Unrealised (virtualised) containers are far from the viewport, so skipping them is safe.
+            if (GroupList.ContainerFromIndex(i) is not ListViewItem container
+                || ViewModel.GroupedCards[i] is not { IsExpanded: true } group)
+            {
+                continue;
+            }
+
+            var top = container.TransformToVisual(GroupList).TransformPoint(default).Y;
+            if (top < -0.5 && top + container.ActualHeight > 0)
+            {
+                current = group;
+                break;
+            }
+        }
+
+        StickyGroupHeaderContent.Content = current;
+        StickyGroupHeader.Visibility = current is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void OnStickyGroupHeaderTapped(object sender, TappedRoutedEventArgs e)
+    {
+        if (StickyGroupHeaderContent.Content is not CardGroupViewModel group)
+        {
+            return;
+        }
+
+        group.IsExpanded = !group.IsExpanded;
+        GroupList.ScrollIntoView(group, ScrollIntoViewAlignment.Leading);
+        QueueStickyGroupHeaderUpdate();
     }
 
     private async void OnNewProject(object sender, RoutedEventArgs e) => await NewProjectAsync();

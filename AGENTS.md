@@ -123,7 +123,7 @@ way to mutate `Cards` means checking whether `DisplayedCards` needs an explicit 
 `MainViewModel.GroupedCards` is normally just `Cards` grouped by `CardSlotViewModel.SourceFile` —
 there is no independent "group" entity, so a group with zero cards would vanish on the next
 `RebuildGroups()`. The "New group…" toolbar button and the per-header add/delete buttons
-(`MainWindow.xaml`'s `Expander.Header`) need groups the user creates on purpose to survive being
+(`MainWindow.xaml`'s `GroupHeaderTemplate`) need groups the user creates on purpose to survive being
 empty, so `MainViewModel` tracks their source-file names separately in `_explicitGroups` and
 `RebuildGroups()` re-adds an empty `CardGroupViewModel` for each one not already covered by actual
 cards. `EmptyStateVisibility` checks `GroupedCards.Count` (not just `HasCards`) for the same
@@ -136,14 +136,37 @@ file(s)" status text and `.mpcproj`'s `<sourceFiles>`, and a created-not-loaded 
 
 Adding a card via a group's `+` button reuses `ImageSearchDialog` with `seedQuery: null`, same
 dialog "Update image…" uses — an empty query just skips the auto-search on open; the user types
-their own.
+their own. The tile menu's "Add new card…" runs the same flow but passes the right-clicked card as
+`after`, so `MainViewModel.AddCardToGroup(..., after)` inserts the new card directly after it.
 
-The `Expander` in `MainWindow.xaml` is content-sized (`HorizontalAlignment="Left"`, see the
-"central design decision" note above it), which used to make a collapsed or empty group's header
-shrink to just its text width next to populated groups. Fixed with a fixed `Width="1032"` on the
-`Expander` (matching the inner `GridView`'s own `MaxWidth="1032"`) so every header renders at the
-same width regardless of card count or expanded state; `HorizontalContentAlignment="Center"` on
-the `ListViewItem` style centers that fixed-width block in the leftover window space.
+Position-aware changes go through `Models/CardOrdering` (pure, unit-tested in
+`CardOrderingTests`) and `MainViewModel.ApplyCardOrder`, which inserts cards it does not hold yet:
+"Add copy" (`DuplicateCards`) places a `CardSlot.Clone()` directly after each selected original;
+"Move to group ▸" (`MoveCardsToGroup`) moves the selected cards to the end of the target group in
+their current relative order, leaving cards already there in place, and rewrites
+`CardSlot.SourceFile`. Because a move can leave the flat order unchanged, it calls
+`RefreshDisplayedCards()` explicitly. The submenu is rebuilt from `MainViewModel.GroupNames` (group
+order, existing groups only) each time the tile menu opens; "+ New group…" reuses
+`CreateGroupAsync`/`CreateGroup` validation, then moves. None of these paths enforce the 612-card
+limit; like every other add path they only raise the oversize warning.
+
+Group and tile sizes come from one shared `CardLayoutViewModel` (`MainViewModel.CardLayout`), handed
+to every `CardSlotViewModel`/`CardGroupViewModel` as `Layout` so item templates can `x:Bind
+Layout.*` without converters. The Control Bar's −/slider/+ picks one of five tile widths
+(`Models/CardTileLayout.TileWidths`: 120/160/200/250/300 DIP; the image keeps the 196×274 box
+ratio), persisted as `cardSizeStep` in `%LocalAppData%/MpcOrderManager/app-settings.json` via
+`Services/AppSettingsStore`. Every group uses the same width: the most whole tile columns that fit
+`min(list width − margins, 1600)` (`CardTileLayout.Columns`), recomputed from `GroupList.SizeChanged`
+and on size change. The GridView is exactly that many columns wide and the Expander wraps it, so
+headers align and nothing overflows horizontally.
+
+The group header content (name, count, add/rename/delete) is one shared `GroupHeaderTemplate` in
+`RootGrid.Resources`, used by each Expander header (behind its drag handle) and by the sticky
+`StickyGroupHeader` overlay at the top of row 2. `UpdateStickyGroupHeader` runs on the list
+ScrollViewer's `ViewChanged` and on `GroupedCards` changes, and shows the first expanded group whose
+realised container starts above the list while still reaching into it. Tapping the overlay outside
+its buttons toggles that group and scrolls its real header into view. New header buttons belong in
+the shared template so both headers get them.
 
 Renaming (the header's pencil icon) rewrites `CardSlot.SourceFile` — which is why that property is
 a mutable `set`, not `init`, despite every other `CardSlot` field looking like it could be — on
@@ -200,12 +223,14 @@ Batch import still names cards by Drive id.
 
 `MainViewModel` caches every `MpcCardInfo` returned by a lookup in `_cardInfoById` (keyed by Drive
 id), exposed via `GetCardInfo(driveId)`. This is the only place API metadata (source name, DPI,
-file size, search query, …) lives — it is never persisted to the order XML. Tapping a grid tile
-opens `CardDetailsDialog` (`Views/CardDetailsDialog.xaml{.cs}`), which reads that cache for the
+file size, search query, …) lives — it is never persisted to the order XML. The tile menu's "Show
+details" opens `CardDetailsDialog` (`Views/CardDetailsDialog.xaml{.cs}`), which reads that cache for the
 metadata table and separately calls `ImageCache.GetFullImageAsync` for a print-resolution preview
 (not the grid's 400px thumbnail). If a card hasn't been looked up yet (or the API doesn't recognise
 its id), `GetCardInfo` returns null and the dialog just omits those rows — it never triggers a
-lookup itself.
+lookup itself. A plain click on an already-selected tile, or a double-click, opens "Update image…"
+instead (`MainWindow.UpdateImageAsync`); one `_isShowingCardDialog` guard keeps the tap and the
+double-tap that follows it from opening two dialogs.
 
 `ImageCache` writes to a temp file then moves it, so an interrupted download can never leave a
 truncated image that later runs treat as cached. It validates decoded content before promotion and

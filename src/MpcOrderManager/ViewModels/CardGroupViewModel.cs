@@ -14,13 +14,17 @@ public sealed partial class CardGroupViewModel : ObservableObject
 {
     [ObservableProperty] public partial bool IsExpanded { get; set; } = true;
 
-    public CardGroupViewModel(string sourceFile)
+    public CardGroupViewModel(string sourceFile, CardLayoutViewModel layout)
     {
         SourceFile = sourceFile;
+        Layout = layout;
         Cards.CollectionChanged += OnCardsChanged;
     }
 
     public string SourceFile { get; }
+
+    /// <summary>Shared group width, so the group template can bind it without a converter.</summary>
+    public CardLayoutViewModel Layout { get; }
 
     public ObservableCollection<CardSlotViewModel> Cards { get; } = [];
 
