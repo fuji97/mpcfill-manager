@@ -27,7 +27,7 @@ public sealed class SearchFiltersStoreTests : IDisposable
 
         store.Save(filters);
 
-        var loaded = store.Load();
+        var loaded = store.Load()!;
         Assert.Equal(filters.AllowedCardTypes, loaded.AllowedCardTypes);
         Assert.Equal(filters.MinimumDpi, loaded.MinimumDpi);
         Assert.Equal(filters.MaximumDpi, loaded.MaximumDpi);
@@ -41,17 +41,17 @@ public sealed class SearchFiltersStoreTests : IDisposable
     }
 
     [Fact]
-    public void Load_MissingOrInvalidCache_ReturnsDefaults()
+    public void Load_MissingOrInvalidCache_ReturnsNull()
     {
         var path = Path.Combine(_directory, "search-filters.json");
         var store = new SearchFiltersStore(path);
 
-        Assert.Equal(SearchFilters.Default, store.Load());
+        Assert.Null(store.Load());
 
         Directory.CreateDirectory(_directory);
         File.WriteAllText(path, "not json");
 
-        Assert.Equal(SearchFilters.Default, store.Load());
+        Assert.Null(store.Load());
     }
 
     public void Dispose()

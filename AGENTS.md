@@ -309,7 +309,8 @@ global Filters dialog writes it to `%LocalAppData%/MpcOrderManager/search-filter
 app session loads that profile before any search/import UI opens. Include/exclude selections must
 be restored recursively: a saved nested tag is checked at its actual depth in the tree, not only
 when it happens to be a root tag. Saved tags missing from the current remote catalogue remain
-visible as checked root entries so the user can still remove them.
+visible as checked root entries so the user can still remove them. A loaded profile counts as
+applied (`HasAppliedGlobalFilters`), so invalid-card validation runs from startup and survives New Project.
 
 Tag trees use native `TreeView SelectionMode="Multiple"` checkboxes and synchronize
 `SelectionChanged` through the node's `TagCheckItem`. Do not replace them with checkboxes in an
