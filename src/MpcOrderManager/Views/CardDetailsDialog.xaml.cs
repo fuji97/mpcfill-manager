@@ -37,6 +37,21 @@ public sealed partial class CardDetailsImage : ObservableObject
     partial void OnImageFailedChanged(bool value) => OnPropertyChanged(nameof(FailedVisibility));
 }
 
+/// <summary>What the user chose in <see cref="CardDetailsDialog"/>; every action applies to that one card.</summary>
+public enum CardDetailsAction
+{
+    None,
+    UpdateImage,
+    CustomImage,
+    RemoveCustomImage,
+    AddCopy,
+    MoveToGroup,
+    MoveToNewGroup,
+    EditScryfall,
+    Flip,
+    Delete,
+}
+
 /// <summary>
 /// Card face and metadata for whichever slot/side triggered the dialog — the front by default,
 /// or the back when opened while the tile is flipped.
@@ -57,14 +72,73 @@ public sealed partial class CardDetailsDialog : ContentDialog
             ? card.Slot.CustomBackImagePath
             : card.Slot.CustomFrontImagePath;
 
-        CardTitle = card.DisplayName;
+        Title = card.DisplayName;
         Rows = BuildRows(viewModel, card);
+
+        RemoveCustomButton.Visibility = card.CanRemoveCustomImage ? Visibility.Visible : Visibility.Collapsed;
+        FlipButton.Label = card.FlipTooltip;
+        FlipButton.Visibility = card.Slot.HasBackOverride ? Visibility.Visible : Visibility.Collapsed;
+        UpdateScryfallButton(card);
+        FillMoveMenu(viewModel, card);
 
         Loaded += async (_, _) => await LoadImageAsync();
         Loaded += async (_, _) => await LoadScryfallAsync(viewModel, card);
     }
 
-    public string CardTitle { get; }
+    /// <summary>What the user asked for; the caller performs it and reopens the dialog.</summary>
+    public CardDetailsAction RequestedAction { get; private set; }
+
+    /// <summary>The group chosen for <see cref="CardDetailsAction.MoveToGroup"/>.</summary>
+    public string? MoveTargetGroup { get; private set; }
+
+    private void Request(CardDetailsAction action)
+    {
+        RequestedAction = action;
+        Hide();
+    }
+
+    private void UpdateScryfallButton(CardSlotViewModel card) =>
+        ScryfallButton.Label = card.Slot.ScryfallId is not null ? "Change Scryfall card…" : "Bind to Scryfall…";
+
+    /// <summary>Every other group in group order, then "+ New group…" (mirrors the tile menu).</summary>
+    private void FillMoveMenu(MainViewModel viewModel, CardSlotViewModel card)
+    {
+        foreach (var group in viewModel.GroupNames.Where(group => group != card.SourceFile))
+        {
+            var item = new MenuFlyoutItem { Text = group };
+            item.Click += (_, _) =>
+            {
+                MoveTargetGroup = group;
+                Request(CardDetailsAction.MoveToGroup);
+            };
+            MoveMenu.Items.Add(item);
+        }
+
+        if (MoveMenu.Items.Count > 0)
+        {
+            MoveMenu.Items.Add(new MenuFlyoutSeparator());
+        }
+
+        var newGroup = new MenuFlyoutItem { Text = "+ New group…" };
+        newGroup.Click += (_, _) => Request(CardDetailsAction.MoveToNewGroup);
+        MoveMenu.Items.Add(newGroup);
+    }
+
+    private void OnUpdateImageClicked(object sender, RoutedEventArgs e) => Request(CardDetailsAction.UpdateImage);
+    private void OnCustomImageClicked(object sender, RoutedEventArgs e) => Request(CardDetailsAction.CustomImage);
+    private void OnRemoveCustomClicked(object sender, RoutedEventArgs e) => Request(CardDetailsAction.RemoveCustomImage);
+    private void OnAddCopyClicked(object sender, RoutedEventArgs e) => Request(CardDetailsAction.AddCopy);
+    private void OnScryfallClicked(object sender, RoutedEventArgs e) => Request(CardDetailsAction.EditScryfall);
+    private void OnFlipClicked(object sender, RoutedEventArgs e) => Request(CardDetailsAction.Flip);
+    private void OnDeleteClicked(object sender, RoutedEventArgs e) => Request(CardDetailsAction.Delete);
+
+    // Swaps the MPC picture for the Scryfall one in the same spot.
+    private void OnScryfallImageToggled(object sender, RoutedEventArgs e)
+    {
+        var showScryfall = ScryfallImageToggle.IsChecked == true;
+        ScryfallImage.Visibility = showScryfall ? Visibility.Visible : Visibility.Collapsed;
+        CardFace.Visibility = showScryfall ? Visibility.Collapsed : Visibility.Visible;
+    }
 
     public List<CardDetailRow> Rows { get; }
 
@@ -79,11 +153,11 @@ public sealed partial class CardDetailsDialog : ContentDialog
 
         if (!string.IsNullOrWhiteSpace(info?.SourceName))
         {
-            rows.Add(new CardDetailRow("Source Name", info.SourceName));
+            rows.Add(new CardDetailRow("Source", info.SourceName));
         }
 
         rows.Add(new CardDetailRow(
-            "Source Type",
+            "Type",
             (!card.ShowingBack && card.Slot.HasCustomFrontImage) || (card.ShowingBack && card.Slot.HasCustomBackImage)
                 ? "Local File" : "Google Drive"));
 
@@ -114,11 +188,11 @@ public sealed partial class CardDetailsDialog : ContentDialog
 
         if (!string.IsNullOrWhiteSpace(info?.SearchQ))
         {
-            rows.Add(new CardDetailRow("Search Query", info.SearchQ));
+            rows.Add(new CardDetailRow("Query", info.SearchQ));
         }
 
         rows.Add(new CardDetailRow("Slot", card.SlotLabel));
-        rows.Add(new CardDetailRow("Source File", card.SourceFile));
+        rows.Add(new CardDetailRow("Group", card.SourceFile));
 
         return rows;
     }
@@ -146,9 +220,11 @@ public sealed partial class CardDetailsDialog : ContentDialog
             {
                 var name = ScryfallClient.LookupName(card.Slot.FrontName);
                 printing = name.Length == 0 ? null : await viewModel.Scryfall.GetNamedFuzzyAsync(name);
-                if (printing is not null)
+                // The user may have opened the picker meanwhile: never overwrite their choice.
+                if (printing is not null && RequestedAction == CardDetailsAction.None)
                 {
                     card.SetScryfallBinding(printing.Id);
+                    UpdateScryfallButton(card);
                 }
             }
         }
@@ -162,17 +238,8 @@ public sealed partial class CardDetailsDialog : ContentDialog
             return;
         }
 
-        if (Uri.TryCreate(printing.FrontImageUris?.Normal, UriKind.Absolute, out var image))
-        {
-            ScryfallImage.Source = new BitmapImage(image);
-            ScryfallImage.Visibility = Visibility.Visible;
-        }
-
         ScryfallFaces.ItemsSource = ScryfallCardText.Faces(printing).Select(face => new CardDetailFace(face)).ToList();
-        var caption = ScryfallCardText.PrintingCaption(printing);
-        ScryfallRows.ItemsSource = caption.Length == 0
-            ? new List<CardDetailRow>()
-            : new List<CardDetailRow> { new("Printing", caption) };
+        ScryfallPrinting.Text = ScryfallCardText.PrintingCaption(printing);
 
         if (Uri.TryCreate(printing.ScryfallUri, UriKind.Absolute, out var page) && page.Scheme == Uri.UriSchemeHttps)
         {
@@ -184,6 +251,13 @@ public sealed partial class CardDetailsDialog : ContentDialog
         }
 
         ScryfallSection.Visibility = Visibility.Visible;
+
+        // Loaded after the text is shown: the download must not delay it.
+        if (await ScryfallImageLoader.LoadAsync(viewModel.Scryfall, printing.FrontImageUris?.Normal, displayWidth: 260) is { } image)
+        {
+            ScryfallImage.Source = image;
+            ScryfallImageToggle.Visibility = Visibility.Visible;
+        }
     }
 
     private async Task LoadImageAsync()

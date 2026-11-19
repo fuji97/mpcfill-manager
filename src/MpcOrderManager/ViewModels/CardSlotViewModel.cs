@@ -81,6 +81,9 @@ public sealed partial class CardSlotViewModel : ObservableObject
 
     public bool HasCustomImage => ShowingBack ? Slot.HasCustomBackImage : Slot.HasCustomFrontImage;
 
+    /// <summary>A placeholder-free front (ADR 0002) has nothing to revert to.</summary>
+    public bool CanRemoveCustomImage => HasCustomImage && (ShowingBack || Slot.HasFrontDriveId);
+
     /// <summary>Badge marking tiles whose front was replaced by a user-supplied file.</summary>
     public Visibility CustomImageVisibility =>
         (Slot.HasCustomFrontImage && !ShowingBack) || (Slot.HasCustomBackImage && ShowingBack)

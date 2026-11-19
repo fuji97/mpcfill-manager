@@ -209,13 +209,24 @@ public sealed partial class ScryfallClient : IDisposable
         if (File.Exists(path))
             return path;
 
-        if (!Uri.TryCreate(card.FrontImageUris?.Png, UriKind.Absolute, out var url) || url.Scheme != Uri.UriSchemeHttps)
+        if (card.FrontImageUris?.Png is null)
             throw new InvalidDataException($"Scryfall has no PNG image for {card.Name}.");
 
-        var bytes = await _http.GetByteArrayAsync(url, cancellationToken).ConfigureAwait(false);
+        var bytes = await GetImageBytesAsync(card.FrontImageUris.Png, cancellationToken).ConfigureAwait(false);
         Directory.CreateDirectory(directory);
         AtomicFile.Replace(path, temp => File.WriteAllBytes(temp, bytes));
         return path;
+    }
+
+    /// <summary>Image bytes from Scryfall's CDN (*.scryfall.io, not rate limited); other hosts are rejected.</summary>
+    public async Task<byte[]> GetImageBytesAsync(string url, CancellationToken cancellationToken = default)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps
+            || !(uri.Host.Equals("scryfall.io", StringComparison.OrdinalIgnoreCase)
+                 || uri.Host.EndsWith(".scryfall.io", StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException($"Not a Scryfall image URL: {url}");
+
+        return await _http.GetByteArrayAsync(uri, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>

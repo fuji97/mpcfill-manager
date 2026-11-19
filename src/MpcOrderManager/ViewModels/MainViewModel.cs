@@ -52,6 +52,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     // Partial properties (not fields) so the CsWinRT generators emit correct WinRT marshalling.
     [ObservableProperty] public partial string Status { get; set; } = "Open one or more MPC Autofill order XML files to begin.";
     [ObservableProperty] public partial bool IsBusy { get; set; }
+
+    /// <summary>Covers the card area while cards are added or opened; separate from <see cref="IsBusy"/>, which export/autofill also set.</summary>
+    [ObservableProperty] public partial bool IsLoadingCards { get; set; }
+
+    public Visibility LoadingOverlayVisibility => IsLoadingCards ? Visibility.Visible : Visibility.Collapsed;
     [ObservableProperty] public partial string Stock { get; set; } = OrderDetails.DefaultStock;
     [ObservableProperty] public partial bool Foil { get; set; }
     [ObservableProperty] public partial int MissingCount { get; set; }
@@ -231,8 +236,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _groupBacks[group] = back;
         if (_groupsBySourceFile.TryGetValue(group, out var groupVm))
         {
-            groupVm.SetBack(back, _imageCache);
+            ShowGroupBack(groupVm);
         }
+    }
+
+    private void ShowGroupBack(CardGroupViewModel vm)
+    {
+        var back = GroupBack(vm.SourceFile);
+        vm.SetBack(back, back.IsSameAs(DefaultCardBack), _imageCache);
     }
 
     /// <summary>
@@ -249,6 +260,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         _appSettings = _appSettings with { DefaultCardBack = back };
         _appSettingsStore.Save(_appSettings);
+        foreach (var groupVm in _groupsBySourceFile.Values)
+        {
+            ShowGroupBack(groupVm); // the default-back indicator follows the new default
+        }
+
         return previous;
     }
 
@@ -545,6 +561,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         IsBusy = true;
+        IsLoadingCards = true;
         try
         {
             var orders = new List<MpcOrder>();
@@ -613,6 +630,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         finally
         {
             IsBusy = false;
+            IsLoadingCards = false;
         }
     }
 
@@ -1025,6 +1043,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public async Task LoadProjectAsync(string path)
     {
         IsBusy = true;
+        IsLoadingCards = true;
         try
         {
             var project = await Task.Run(() => ProjectSerializer.Load(path)).ConfigureAwait(true);
@@ -1034,6 +1053,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         finally
         {
             IsBusy = false;
+            IsLoadingCards = false;
         }
     }
 
@@ -1044,6 +1064,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public async Task<RestoredSession?> RestoreSessionAsync(SessionStore store, Action<Exception> logFailure)
     {
         IsBusy = true;
+        IsLoadingCards = true;
         try
         {
             var session = await Task.Run(() => store.Load(logFailure)).ConfigureAwait(true);
@@ -1058,6 +1079,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         finally
         {
             IsBusy = false;
+            IsLoadingCards = false;
         }
     }
 
@@ -1314,12 +1336,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             _groupsBySourceFile[sourceFile] = groupVm;
         }
 
-        groupVm.SetBack(GroupBack(sourceFile), _imageCache);
-        groupVm.Cards.Clear();
-        foreach (var card in items)
-        {
-            groupVm.Cards.Add(card);
-        }
+        ShowGroupBack(groupVm);
+        groupVm.SetCards(items);
 
         return groupVm;
     }
@@ -1548,6 +1566,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanSaveProject));
         NotifyHistoryChanged();
     }
+
+    partial void OnIsLoadingCardsChanged(bool value) => OnPropertyChanged(nameof(LoadingOverlayVisibility));
 
     private void ThrowIfGroupBackMissing()
     {

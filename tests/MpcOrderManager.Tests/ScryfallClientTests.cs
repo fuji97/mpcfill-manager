@@ -280,6 +280,22 @@ public class ScryfallClientTests : IDisposable
         Assert.Equal("https://cards.scryfall.io/png/front/2/8/d.png", Assert.Single(handler.Requests).Request.RequestUri!.AbsoluteUri);
     }
 
+    [Fact]
+    public async Task GetImageBytes_ReturnsCdnBytes_AndRejectsOtherHosts()
+    {
+        var jpg = new byte[] { 0xFF, 0xD8, 0xFF };
+        var handler = new RecordingHandler((_, _) => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(jpg) });
+        using var client = Client(handler);
+
+        Assert.Equal(jpg, await client.GetImageBytesAsync("https://cards.scryfall.io/normal/front/0/a/x.jpg"));
+        Assert.Single(handler.Requests);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => client.GetImageBytesAsync("https://evil.example/x.jpg"));
+        await Assert.ThrowsAsync<InvalidDataException>(() => client.GetImageBytesAsync("https://notscryfall.io/x.jpg"));
+        await Assert.ThrowsAsync<InvalidDataException>(() => client.GetImageBytesAsync("http://cards.scryfall.io/x.jpg"));
+        Assert.Single(handler.Requests);
+    }
+
     [Theory]
     [InlineData("Sol Ring.png", "Sol Ring")]
     [InlineData("Sol Ring (Dom).png", "Sol Ring")]
