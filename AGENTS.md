@@ -146,6 +146,19 @@ cards. `EmptyStateVisibility` checks `GroupedCards.Count` (not just `HasCards`) 
 reason — otherwise the "No cards loaded" placeholder would render behind an empty explicit group,
 since both occupy `Grid.Row="2"`.
 
+The group objects live in `Models/GroupReconciler` (UI-free, unit-tested in `GroupReconcilerTests`),
+which `RebuildGroups()` drives. It keeps one `CardGroupViewModel` per key as long as the key has any
+card, even one hidden by Show backs/invalid-only/quick search, so collapse state survives filters,
+imports, undo/redo and renames; only opening/replacing a project (`ApplyProject`) and New project
+reset it. `MainViewModel.BatchCardChanges` runs several `Cards` changes with one
+`OnCardsChanged` refresh (without it each added card rebuilt every group), and `LoadFilesAsync`
+adds only the merged-in slots, so the existing working set keeps its card view models (selection,
+thumbnails). While files or dropped links import, `BeginImport`/`EndImport` show the target group as
+an empty, disabled header (`CardGroupViewModel.IsImporting`: spinner instead of the drag handle,
+"Importing…" instead of the count) and raise `ImportStarted` so the window scrolls it into view;
+these groups also count as "kept empty" in `RebuildGroups()`. Blocking operations set a status message
+and `IsBusy`; XML import and dropped links no longer use `LoadingOverlay`.
+
 An explicit group's name is deliberately **not** added to `LoadedFiles`/`order.SourceFiles` —
 that list is provenance for XML files actually opened, used only for the "Loaded N cards from M
 file(s)" status text and `.mpcproj`'s `<sourceFiles>`, and a created-not-loaded group isn't one.
@@ -188,10 +201,9 @@ Renaming (the header's pencil icon) rewrites `CardSlot.SourceFile` — which is 
 a mutable `set`, not `init`, despite every other `CardSlot` field looking like it could be — on
 every card currently in the group, via `MainViewModel.RenameGroup`. It reuses the same collision
 check as `CreateGroup` and updates `_explicitGroups`/`LoadedFiles` in place so both explicit and
-file-loaded groups can be renamed uniformly. Because the group's identity key changes,
-`RebuildGroups()` treats the old key as stale and drops its `CardGroupViewModel` (per the stale-key
-cleanup this section already describes) while creating a fresh one under the new key — so a
-rename, like a delete+recreate, does **not** preserve `IsExpanded`.
+file-loaded groups can be renamed uniformly. The group's `CardGroupViewModel` survives: `SourceFile`
+is observable, and `GroupReconciler.Rename` re-keys the object, so a rename keeps `IsExpanded`
+(undoing a rename recreates the group expanded).
 
 ### mpcfill.com integration
 

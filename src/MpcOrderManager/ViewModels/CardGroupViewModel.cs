@@ -26,7 +26,7 @@ public sealed partial class CardGroupViewModel : ObservableObject
         Cards.CollectionChanged += OnCardsChanged;
     }
 
-    public string SourceFile { get; }
+    [ObservableProperty] public partial string SourceFile { get; set; } = string.Empty;
 
     /// <summary>Shared group width, so the group template can bind it without a converter.</summary>
     public CardLayoutViewModel Layout { get; }
@@ -44,7 +44,24 @@ public sealed partial class CardGroupViewModel : ObservableObject
         OnPropertyChanged(nameof(CountText));
     }
 
-    public string CountText => $"{Cards.Count} card{(Cards.Count == 1 ? "" : "s")}";
+    public string CountText => IsImporting ? "Importing…" : $"{Cards.Count} card{(Cards.Count == 1 ? "" : "s")}";
+
+    /// <summary>True while the group's cards are being imported: the header is disabled and shows a spinner.</summary>
+    [ObservableProperty] public partial bool IsImporting { get; set; }
+
+    public bool IsIdle => !IsImporting;
+
+    // Exposed as Visibility because x:Bind converters are unavailable in the header template.
+    public Visibility ImportingVisibility => IsImporting ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility IdleVisibility => IsImporting ? Visibility.Collapsed : Visibility.Visible;
+
+    partial void OnIsImportingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsIdle));
+        OnPropertyChanged(nameof(ImportingVisibility));
+        OnPropertyChanged(nameof(IdleVisibility));
+        OnPropertyChanged(nameof(CountText));
+    }
 
     /// <summary>The group back shown by the header's back button.</summary>
     public CardBack Back { get; private set; } = CardBack.None;

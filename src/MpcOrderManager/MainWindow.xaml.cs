@@ -80,6 +80,7 @@ public sealed partial class MainWindow : Window
         CardSizeSlider.Value = ViewModel.CardLayout.SizeStep;
         ViewModel.CardLayout.PropertyChanged += (_, _) => QueueStickyGroupHeaderUpdate();
         ViewModel.GroupedCards.CollectionChanged += (_, _) => WatchGroupsForStickyHeader();
+        ViewModel.ImportStarted += (_, group) => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => GroupList.ScrollIntoView(group));
         WatchGroupsForStickyHeader();
         FillRecentProjectsMenu();
     }
@@ -482,6 +483,12 @@ public sealed partial class MainWindow : Window
                 await AddDroppedLinksAsync(links, DroppedCardsGroup);
             }
 
+            return;
+        }
+
+        if (ViewModel.IsBusy)
+        {
+            ViewModel.Status = "Wait for the current operation to finish before dropping files.";
             return;
         }
 
@@ -2053,7 +2060,7 @@ public sealed partial class MainWindow : Window
         }
 
         ViewModel.IsBusy = true;
-        ViewModel.IsLoadingCards = true;
+        ViewModel.BeginImport([groupName]);
         ViewModel.Status = $"Adding {links.Count} dropped link(s)…";
         try
         {
@@ -2084,8 +2091,8 @@ public sealed partial class MainWindow : Window
         }
         finally
         {
+            ViewModel.EndImport([groupName]);
             ViewModel.IsBusy = false;
-            ViewModel.IsLoadingCards = false;
         }
     }
 

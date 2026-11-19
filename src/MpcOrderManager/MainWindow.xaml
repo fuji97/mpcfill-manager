@@ -51,7 +51,7 @@
                  overlay omits it. Button handlers resolve the group from their DataContext. -->
             <DataTemplate x:Key="GroupHeaderTemplate" x:DataType="vm:CardGroupViewModel">
                 <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                    <TextBlock Text="{x:Bind SourceFile}" FontWeight="SemiBold" FontSize="14"
+                    <TextBlock Text="{x:Bind SourceFile, Mode=OneWay}" FontWeight="SemiBold" FontSize="14"
                                VerticalAlignment="Center" />
                     <TextBlock Text="{x:Bind CountText, Mode=OneWay}" Opacity="0.6" FontSize="12"
                                VerticalAlignment="Center" />
@@ -394,13 +394,19 @@
                               AllowDrop="True"
                               DragOver="OnGroupDragOver"
                               Drop="OnGroupDrop"
+                              IsEnabled="{x:Bind IsIdle, Mode=OneWay}"
                               IsExpanded="{x:Bind IsExpanded, Mode=TwoWay}">
                         <Expander.Header>
                             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                <!-- Replaces the drag handle while the group's cards are imported. -->
+                                <ProgressRing Width="14" Height="14"
+                                              IsActive="{x:Bind IsImporting, Mode=OneWay}"
+                                              Visibility="{x:Bind ImportingVisibility, Mode=OneWay}" />
                                 <!-- This is the explicit group-drag source. It has its own drag
                                      payload so headers remain expandable when clicked elsewhere. -->
                                 <FontIcon Glyph="&#xE784;" FontSize="14" Opacity="0.65"
                                           CanDrag="True"
+                                          Visibility="{x:Bind IdleVisibility, Mode=OneWay}"
                                           DragStarting="OnGroupHandleDragStarting"
                                           ToolTipService.ToolTip="Drag to reorder category" />
                                 <ContentPresenter Content="{x:Bind}" VerticalAlignment="Center"
