@@ -264,7 +264,8 @@ cards have no top-level `image_uris`: use `ScryfallCard.FrontImageUris`/`FrontFa
 `/cards/collection` (max 75 identifiers) omits unmatched identifiers from `data`, so
 `GetCollectionAsync` matches results to requests by identity, never by position.
 
-A card's **Scryfall binding** is `CardSlot.ScryfallId` (lower-case GUID). It lives only in
+A card's **Scryfall binding** is `CardSlot.ScryfallId` (lower-case GUID; the setter normalises any
+GUID form and stores null for a non-GUID, so callers assign raw ids). It lives only in
 `.mpcproj` (`<scryfallBindings>` sidecar) — order XML never carries it — and is copied by
 `CardSlot.Clone()`. Deck import binds every created card through `ScryfallImportBinder`: a Scryfall
 id supplied by the deck site binds directly (Archidekt `card.uid`; Moxfield `scryfall_id`/
@@ -281,7 +282,8 @@ raw Scryfall calls (`CardLinkResolver`, `DeckSiteImporter`'s Scryfall deck expor
 `ScryfallClient.UserAgent`. Every binding change goes through `CardSlotViewModel.SetScryfallBinding`,
 which raises `PropertyChanged(nameof(Slot))` so the project is marked dirty; changing a card's art
 keeps its binding. `Views/ScryfallPickerDialog` is the picker (debounced search, one tile per card
-with a DFC flip button, printings strip newest first with its set/number/rarity/artist caption,
+with a DFC flip button, printings strip newest first with its set/number/rarity/artist caption and
+a "More printings" button past the first page,
 error state with Retry). It runs in bind mode from the tile menu's "Bind to Scryfall…" (binds the
 right-clicked card or the selection) and in add mode from the header's Scryfall button: "Find MPC
 art" opens `ImageSearchDialog` seeded with `FrontFaceName` and binds the new card; "Use Scryfall
@@ -478,9 +480,13 @@ local file, so the placeholder's Drive art is never uploaded instead.
 The one exception to the placeholder rule (ADR 0002) is a front using a downloaded **Scryfall image**:
 `CardSlot.ApplyScryfallImage` sets it with **no placeholder** (`FrontId` empty,
 `FrontName`/`CustomFrontName` = `"<card name>.png"`); its identity is the Scryfall binding. Export
-is unaffected (a Local File front never writes the Drive id), but anything that assumes a Drive id —
-thumbnails, `ImageCache` Drive fetches, metadata lookup, dead-link validation, `GetCardInfo` — must
-skip slots where `CardSlot.HasFrontDriveId` is false. `ProjectSerializer.Load` recognises such a
+is unaffected (a Local File front never writes the Drive id), but anything that assumes a Drive id
+must skip it: the tile thumbnail load (`CardSlotViewModel.LoadImageAsync`) returns early when the
+front has no custom image and `CardSlot.HasFrontDriveId` is false, `CardDetailsDialog` calls
+`GetCardInfo` only when `HasFrontDriveId` is true, the details full-image fetch shows the custom
+file first, and `MainViewModel`'s metadata lookup and dead-link validation skip every slot where
+`HasCustomFrontImage` is true (which covers all placeholder-free fronts).
+`ProjectSerializer.Load` recognises such a
 front as a Local File entry with a binding but no `<frontPlaceholders>` entry and clears the
 `cards/<file>` path `Parse` left in `FrontId`.
 
@@ -595,6 +601,9 @@ took several rounds of visual debugging that would otherwise have to be repeated
 - `CropCalibrationDialog` is the standing dev tool for re-tuning the scale factor against a live
   search result if a future source scan needs a different crop; it intentionally does **not** use
   `CardImage` since its whole purpose is exposing adjustable sliders instead of the fixed value.
+- Scryfall images (`ScryfallPickerDialog` tiles, the card details dialog's Scryfall image) also
+  intentionally do **not** use `CardImage`: Scryfall art is bleed-free, so the fixed 1.073 bleed
+  crop would cut into the card. They use a raw `Image` with `Stretch="Uniform"`.
 
 ## WinUI 3 constraints in this repo
 

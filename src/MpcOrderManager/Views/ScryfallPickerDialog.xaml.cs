@@ -19,12 +19,11 @@ public enum ScryfallPickerMode
     Bind,
 }
 
+/// <summary>Which add-mode button closed the picker; bind mode has only one action.</summary>
 public enum ScryfallPickerAction
 {
-    None,
     FindMpcArt,
     UseScryfallImage,
-    Bind,
 }
 
 /// <summary>A card or printing tile; images load straight from <c>*.scryfall.io</c>, which is not rate limited.</summary>
@@ -67,17 +66,16 @@ public sealed partial class ScryfallTile : ObservableObject
 public sealed partial class ScryfallPickerDialog : ContentDialog
 {
     private readonly ScryfallClient _scryfall;
-    private readonly ScryfallPickerMode _mode;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _searchDebounceTimer;
     private CancellationTokenSource? _cancellation;
     private ScryfallSearchPage _lastPage = ScryfallSearchPage.Empty;
+    private ScryfallSearchPage _lastPrintingsPage = ScryfallSearchPage.Empty;
     private Func<Task>? _retry;
 
     public ScryfallPickerDialog(MainViewModel viewModel, ScryfallPickerMode mode, int bindCount = 0)
     {
         InitializeComponent();
         _scryfall = viewModel.Scryfall;
-        _mode = mode;
 
         if (mode == ScryfallPickerMode.Add)
         {
@@ -110,10 +108,8 @@ public sealed partial class ScryfallPickerDialog : ContentDialog
     /// <summary>The chosen printing; null until one is selected.</summary>
     public ScryfallCard? SelectedPrinting { get; private set; }
 
+    /// <summary>Add mode: <see cref="ScryfallPickerAction.FindMpcArt"/> unless "Use Scryfall image" closed the dialog.</summary>
     public ScryfallPickerAction Action { get; private set; }
-
-    private void OnPrimaryButtonClick(ContentDialog sender, ContentDialogButtonClickEventArgs args) =>
-        Action = _mode == ScryfallPickerMode.Add ? ScryfallPickerAction.FindMpcArt : ScryfallPickerAction.Bind;
 
     private void OnSecondaryButtonClick(ContentDialog sender, ContentDialogButtonClickEventArgs args) =>
         Action = ScryfallPickerAction.UseScryfallImage;
@@ -190,14 +186,33 @@ public sealed partial class ScryfallPickerDialog : ContentDialog
             ClearPrintings();
             var page = await _scryfall.SearchAsync(query, ScryfallUnique.Prints, token).ConfigureAwait(true);
             if (token.IsCancellationRequested) return;
-            foreach (var printing in page.Data)
-            {
-                Printings.Add(new ScryfallTile(printing, small: true));
-            }
+            ShowPrintingsPage(page);
 
             // Newest printing preselected, so a card pick alone is enough to continue.
             PrintingsStrip.SelectedIndex = Printings.Count > 0 ? 0 : -1;
         });
+    }
+
+    private async void OnMorePrintingsClicked(object sender, RoutedEventArgs e)
+    {
+        var page = _lastPrintingsPage;
+        await RunAsync(async () =>
+        {
+            var token = Restart();
+            var next = await _scryfall.GetNextPageAsync(page, token).ConfigureAwait(true);
+            if (!token.IsCancellationRequested) ShowPrintingsPage(next);
+        });
+    }
+
+    private void ShowPrintingsPage(ScryfallSearchPage page)
+    {
+        _lastPrintingsPage = page;
+        foreach (var printing in page.Data)
+        {
+            Printings.Add(new ScryfallTile(printing, small: true));
+        }
+
+        MorePrintingsButton.Visibility = page.HasMore ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void OnPrintingSelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateSelectedPrinting();
@@ -215,6 +230,7 @@ public sealed partial class ScryfallPickerDialog : ContentDialog
     private void ClearPrintings()
     {
         Printings.Clear();
+        MorePrintingsButton.Visibility = Visibility.Collapsed;
         UpdateSelectedPrinting();
     }
 

@@ -9,7 +9,6 @@
     DefaultButton="Primary"
     IsPrimaryButtonEnabled="False"
     IsSecondaryButtonEnabled="False"
-    PrimaryButtonClick="OnPrimaryButtonClick"
     SecondaryButtonClick="OnSecondaryButtonClick"
     CornerRadius="8">
 
@@ -41,7 +40,7 @@
                 <GridView.ItemTemplate>
                     <DataTemplate x:DataType="views:ScryfallTile">
                         <Grid Width="146" Height="204" CornerRadius="7">
-                            <Image Source="{x:Bind Image, Mode=OneWay}" Stretch="UniformToFill" />
+                            <Image Source="{x:Bind Image, Mode=OneWay}" Stretch="Uniform" />
                             <!-- Only double-faced cards have a second image to flip to. -->
                             <Button Width="30" Height="30" Padding="0" Margin="4"
                                     HorizontalAlignment="Right" VerticalAlignment="Top"
@@ -69,28 +68,36 @@
             <ProgressRing x:Name="Progress" Width="32" Height="32" IsHitTestVisible="False" />
         </Grid>
 
-        <!-- Printings of the selected card, newest first. -->
-        <ListView x:Name="PrintingsStrip" Grid.Row="2" Height="150"
-                  ItemsSource="{x:Bind Printings}"
-                  SelectionMode="Single"
-                  SelectionChanged="OnPrintingSelectionChanged"
-                  ScrollViewer.HorizontalScrollMode="Enabled"
-                  ScrollViewer.HorizontalScrollBarVisibility="Auto"
-                  ScrollViewer.VerticalScrollMode="Disabled"
-                  ScrollViewer.VerticalScrollBarVisibility="Disabled">
-            <ListView.ItemsPanel>
-                <ItemsPanelTemplate>
-                    <ItemsStackPanel Orientation="Horizontal" />
-                </ItemsPanelTemplate>
-            </ListView.ItemsPanel>
-            <ListView.ItemTemplate>
-                <DataTemplate x:DataType="views:ScryfallTile">
-                    <Grid Width="94" Height="131" CornerRadius="5">
-                        <Image Source="{x:Bind Image, Mode=OneWay}" Stretch="UniformToFill" />
-                    </Grid>
-                </DataTemplate>
-            </ListView.ItemTemplate>
-        </ListView>
+        <!-- Printings of the selected card, newest first; "More printings" pages past the first 175. -->
+        <Grid Grid.Row="2" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <ListView x:Name="PrintingsStrip" Height="150"
+                      ItemsSource="{x:Bind Printings}"
+                      SelectionMode="Single"
+                      SelectionChanged="OnPrintingSelectionChanged"
+                      ScrollViewer.HorizontalScrollMode="Enabled"
+                      ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                      ScrollViewer.VerticalScrollMode="Disabled"
+                      ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                <ListView.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <ItemsStackPanel Orientation="Horizontal" />
+                    </ItemsPanelTemplate>
+                </ListView.ItemsPanel>
+                <ListView.ItemTemplate>
+                    <DataTemplate x:DataType="views:ScryfallTile">
+                        <Grid Width="94" Height="131" CornerRadius="5">
+                            <Image Source="{x:Bind Image, Mode=OneWay}" Stretch="Uniform" />
+                        </Grid>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+            <Button x:Name="MorePrintingsButton" Grid.Column="1" Content="More printings"
+                    VerticalAlignment="Center" Visibility="Collapsed" Click="OnMorePrintingsClicked" />
+        </Grid>
 
         <TextBlock x:Name="PrintingCaption" Grid.Row="3" Opacity="0.8" TextWrapping="Wrap"
                    Text="Select a card to see its printings." />

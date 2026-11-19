@@ -146,9 +146,9 @@ public sealed partial class CardDetailsDialog : ContentDialog
             {
                 var name = ScryfallClient.LookupName(card.Slot.FrontName);
                 printing = name.Length == 0 ? null : await viewModel.Scryfall.GetNamedFuzzyAsync(name);
-                if (printing is not null && Guid.TryParse(printing.Id, out var matched))
+                if (printing is not null)
                 {
-                    card.SetScryfallBinding(matched.ToString("D"));
+                    card.SetScryfallBinding(printing.Id);
                 }
             }
         }
@@ -169,24 +169,10 @@ public sealed partial class CardDetailsDialog : ContentDialog
         }
 
         ScryfallFaces.ItemsSource = ScryfallCardText.Faces(printing).Select(face => new CardDetailFace(face)).ToList();
-        var rows = new List<CardDetailRow>();
-        if (!string.IsNullOrWhiteSpace(printing.SetName))
-        {
-            rows.Add(new CardDetailRow("Set", $"{printing.SetName} ({printing.Set?.ToUpperInvariant()})"));
-        }
-        if (!string.IsNullOrWhiteSpace(printing.CollectorNumber))
-        {
-            rows.Add(new CardDetailRow("Collector Number", printing.CollectorNumber));
-        }
-        if (ScryfallCardText.Rarity(printing) is { } rarity)
-        {
-            rows.Add(new CardDetailRow("Rarity", rarity));
-        }
-        if (!string.IsNullOrWhiteSpace(printing.Artist))
-        {
-            rows.Add(new CardDetailRow("Artist", printing.Artist));
-        }
-        ScryfallRows.ItemsSource = rows;
+        var caption = ScryfallCardText.PrintingCaption(printing);
+        ScryfallRows.ItemsSource = caption.Length == 0
+            ? new List<CardDetailRow>()
+            : new List<CardDetailRow> { new("Printing", caption) };
 
         if (Uri.TryCreate(printing.ScryfallUri, UriKind.Absolute, out var page) && page.Scheme == Uri.UriSchemeHttps)
         {

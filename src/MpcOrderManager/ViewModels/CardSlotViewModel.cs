@@ -177,12 +177,13 @@ public sealed partial class CardSlotViewModel : ObservableObject
     /// </summary>
     public void SetScryfallBinding(string? scryfallId)
     {
-        if (Slot.ScryfallId == scryfallId)
+        var previous = Slot.ScryfallId;
+        Slot.ScryfallId = scryfallId;
+        if (Slot.ScryfallId == previous)
         {
             return;
         }
 
-        Slot.ScryfallId = scryfallId;
         OnPropertyChanged(nameof(Slot));
     }
 
@@ -261,6 +262,12 @@ public sealed partial class CardSlotViewModel : ObservableObject
             }
 
             IsLoading = false;
+            return;
+        }
+
+        // A front with no Drive id and no custom image has nothing to fetch (ADR 0002).
+        if (!ShowingBack && !Slot.HasFrontDriveId)
+        {
             return;
         }
 

@@ -54,9 +54,10 @@
                           IsLoading="{x:Bind Face.IsLoading, Mode=OneWay}"
                           IsFailed="{x:Bind Face.ImageFailed, Mode=OneWay}" />
 
-        <!-- Scryfall's image of the bound printing (front face); shown once the lookup succeeds. -->
+        <!-- Scryfall's image of the bound printing (front face); shown once the lookup succeeds.
+             Raw Image, not CardImage: Scryfall art has no MPC print bleed to crop (AGENTS.md). -->
         <Image x:Name="ScryfallImage" Grid.Column="1" Width="240" VerticalAlignment="Top"
-               Visibility="Collapsed" />
+               Stretch="Uniform" Visibility="Collapsed" />
 
         <!-- Metadata. Label/value rows on alternating backgrounds, matching mpcfill.com's own dialog. -->
         <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto" MaxHeight="440">

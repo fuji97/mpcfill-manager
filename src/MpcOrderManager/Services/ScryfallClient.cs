@@ -11,7 +11,6 @@ public sealed record ScryfallImageUris
 {
     [JsonPropertyName("small")] public string? Small { get; init; }
     [JsonPropertyName("normal")] public string? Normal { get; init; }
-    [JsonPropertyName("large")] public string? Large { get; init; }
     [JsonPropertyName("png")] public string? Png { get; init; }
 }
 
@@ -34,7 +33,6 @@ public sealed record ScryfallCard
     [JsonPropertyName("id")] public string Id { get; init; } = string.Empty;
     [JsonPropertyName("oracle_id")] public string? OracleId { get; init; }
     [JsonPropertyName("name")] public string Name { get; init; } = string.Empty;
-    [JsonPropertyName("layout")] public string? Layout { get; init; }
     [JsonPropertyName("mana_cost")] public string? ManaCost { get; init; }
     [JsonPropertyName("type_line")] public string? TypeLine { get; init; }
     [JsonPropertyName("oracle_text")] public string? OracleText { get; init; }
@@ -66,18 +64,14 @@ public sealed record ScryfallSearchPage
     [JsonPropertyName("data")] public IReadOnlyList<ScryfallCard> Data { get; init; } = [];
     [JsonPropertyName("has_more")] public bool HasMore { get; init; }
     [JsonPropertyName("next_page")] public string? NextPage { get; init; }
-    [JsonPropertyName("total_cards")] public int TotalCards { get; init; }
 }
 
 /// <summary>One <c>/cards/collection</c> identifier; build with the factory methods.</summary>
 public sealed record ScryfallIdentifier
 {
-    [JsonPropertyName("id")] public string? Id { get; init; }
     [JsonPropertyName("name")] public string? Name { get; init; }
     [JsonPropertyName("set")] public string? Set { get; init; }
     [JsonPropertyName("collector_number")] public string? CollectorNumber { get; init; }
-
-    public static ScryfallIdentifier ById(string id) => new() { Id = id };
 
     public static ScryfallIdentifier ByName(string name) => new() { Name = name };
 
@@ -88,8 +82,6 @@ public sealed record ScryfallIdentifier
     /// identity, never by position.</summary>
     public bool Matches(ScryfallCard card)
     {
-        if (Id is not null)
-            return string.Equals(card.Id, Id, StringComparison.OrdinalIgnoreCase);
         if (Set is not null)
             return string.Equals(card.Set, Set, StringComparison.OrdinalIgnoreCase)
                 && string.Equals(card.CollectorNumber, CollectorNumber, StringComparison.OrdinalIgnoreCase);
@@ -120,7 +112,7 @@ public sealed partial class ScryfallClient : IDisposable
     public const string BaseUrl = "https://api.scryfall.com/";
     public const int CollectionBatchSize = 75;
     public static readonly TimeSpan SearchInterval = TimeSpan.FromMilliseconds(500);
-    public static readonly TimeSpan OtherInterval = TimeSpan.FromMilliseconds(100);
+    public static readonly TimeSpan CardByIdInterval = TimeSpan.FromMilliseconds(100);
     public static readonly TimeSpan RateLimitedWait = TimeSpan.FromSeconds(30);
 
     public static readonly string UserAgent =
@@ -133,7 +125,7 @@ public sealed partial class ScryfallClient : IDisposable
 
     private readonly HttpClient _http;
     private readonly RequestRateLimiter _searchLimiter;
-    private readonly RequestRateLimiter _otherLimiter;
+    private readonly RequestRateLimiter _cardByIdLimiter;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
 
     public ScryfallClient(
@@ -150,7 +142,7 @@ public sealed partial class ScryfallClient : IDisposable
         };
         _http.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
         _searchLimiter = new RequestRateLimiter(1, SearchInterval, time);
-        _otherLimiter = new RequestRateLimiter(1, OtherInterval, time);
+        _cardByIdLimiter = new RequestRateLimiter(1, CardByIdInterval, time);
     }
 
     /// <summary>First page of a Scryfall-syntax search; no match is an empty page, not an error.</summary>
@@ -179,7 +171,7 @@ public sealed partial class ScryfallClient : IDisposable
     {
         if (!Guid.TryParse(id, out var guid))
             throw new ArgumentException($"\"{id}\" is not a Scryfall id.", nameof(id));
-        return SendAsync<ScryfallCard>(HttpMethod.Get, $"{BaseUrl}cards/{guid:D}", null, _otherLimiter, cancellationToken);
+        return SendAsync<ScryfallCard>(HttpMethod.Get, $"{BaseUrl}cards/{guid:D}", null, _cardByIdLimiter, cancellationToken);
     }
 
     /// <summary>

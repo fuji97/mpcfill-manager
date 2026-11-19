@@ -46,9 +46,14 @@ public sealed class CardSlot
 
     /// <summary>
     /// Scryfall binding: the Scryfall printing id (lower-case GUID) this card is, or null when
-    /// unbound. Persisted only in <c>.mpcproj</c>, never in order XML.
+    /// unbound. Persisted only in <c>.mpcproj</c>, never in order XML. The setter normalises any
+    /// GUID form to lower-case "D" and stores null for anything that is not a GUID.
     /// </summary>
-    public string? ScryfallId { get; set; }
+    public string? ScryfallId
+    {
+        get;
+        set => field = Guid.TryParse(value, out var id) ? id.ToString("D") : null;
+    }
 
     public bool HasCustomBack => !string.IsNullOrWhiteSpace(BackId);
 

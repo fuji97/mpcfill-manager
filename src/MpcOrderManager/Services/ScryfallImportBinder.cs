@@ -17,11 +17,8 @@ public static class ScryfallImportBinder
         foreach (var line in resolved)
         {
             var source = line.Source;
-            if (Guid.TryParse(source.ScryfallId, out var pinned))
-            {
-                line.Slot.ScryfallId = pinned.ToString("D");
-            }
-            else if (source.CardType != "CARDBACK" && source.FrontQuery.Length > 0)
+            line.Slot.ScryfallId = source.ScryfallId; // a deck-site Scryfall id binds with no lookup
+            if (line.Slot.ScryfallId is null && source.CardType != "CARDBACK" && source.FrontQuery.Length > 0)
             {
                 lookups.Add((line, source is { SetCode: { } set, CollectorNumber: { } number }
                     ? ScryfallIdentifier.ByPrinting(set, number)
@@ -48,9 +45,9 @@ public static class ScryfallImportBinder
 
         foreach (var (line, identifier) in lookups)
         {
-            if (found.TryGetValue(identifier, out var card) && Guid.TryParse(card.Id, out var id))
+            if (found.TryGetValue(identifier, out var card))
             {
-                line.Slot.ScryfallId = id.ToString("D");
+                line.Slot.ScryfallId = card.Id;
             }
         }
     }

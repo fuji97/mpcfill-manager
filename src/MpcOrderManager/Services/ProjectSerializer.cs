@@ -239,10 +239,9 @@ public static class ProjectSerializer
         foreach (var binding in root.Element("scryfallBindings")?.Elements("slot") ?? [])
         {
             if (int.TryParse(binding.Attribute("index")?.Value, out var index)
-                && index >= 0 && index < order.Slots.Count
-                && Guid.TryParse(binding.Attribute("id")?.Value, out var scryfallId))
+                && index >= 0 && index < order.Slots.Count)
             {
-                order.Slots[index].ScryfallId = scryfallId.ToString("D");
+                order.Slots[index].ScryfallId = binding.Attribute("id")?.Value;
             }
         }
 
