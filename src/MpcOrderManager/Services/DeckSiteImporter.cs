@@ -336,7 +336,7 @@ public static partial class DeckSiteImporter
     private static async Task<string> FetchScryfallAsync(HttpClient http, string deckId, CancellationToken ct)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.scryfall.com/decks/{deckId}/export/text");
-        request.Headers.UserAgent.ParseAdd("MpcOrderManager/1.0");
+        request.Headers.UserAgent.ParseAdd(ScryfallClient.UserAgent);
         request.Headers.Accept.ParseAdd("application/json");
 
         using var response = await http.SendAsync(request, ct).ConfigureAwait(false);

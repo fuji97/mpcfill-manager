@@ -171,6 +171,21 @@ public sealed partial class CardSlotViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Sets or clears the Scryfall binding. Every binding change goes through here so
+    /// MainViewModel marks the project dirty; the card's images are untouched.
+    /// </summary>
+    public void SetScryfallBinding(string? scryfallId)
+    {
+        if (Slot.ScryfallId == scryfallId)
+        {
+            return;
+        }
+
+        Slot.ScryfallId = scryfallId;
+        OnPropertyChanged(nameof(Slot));
+    }
+
     public void UpdateIndex(int index)
     {
         SlotIndex = index;

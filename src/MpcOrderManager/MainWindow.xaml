@@ -74,6 +74,12 @@
                     </Button>
                     <Button Width="28" Height="28" Padding="0" CornerRadius="14"
                             Background="Transparent" BorderThickness="0"
+                            Tapped="OnAddFromScryfallTapped"
+                            ToolTipService.ToolTip="Add a card from Scryfall">
+                        <FontIcon Glyph="&#xE721;" FontSize="13" />
+                    </Button>
+                    <Button Width="28" Height="28" Padding="0" CornerRadius="14"
+                            Background="Transparent" BorderThickness="0"
                             Tapped="OnRenameGroupTapped"
                             ToolTipService.ToolTip="Rename this group">
                         <FontIcon Glyph="&#xE70F;" FontSize="13" />
@@ -408,6 +414,12 @@
                                                 <MenuFlyoutItem Text="Show details" Click="OnShowCardDetails">
                                                     <MenuFlyoutItem.Icon>
                                                         <FontIcon Glyph="&#xE946;" />
+                                                    </MenuFlyoutItem.Icon>
+                                                </MenuFlyoutItem>
+                                                <!-- Binds the right-clicked card, or the whole selection. -->
+                                                <MenuFlyoutItem Text="Bind to Scryfall…" Click="OnBindToScryfall">
+                                                    <MenuFlyoutItem.Icon>
+                                                        <FontIcon Glyph="&#xE71B;" />
                                                     </MenuFlyoutItem.Icon>
                                                 </MenuFlyoutItem>
                                                 <!-- Updates the front when the tile shows its front, or the

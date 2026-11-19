@@ -1,3 +1,4 @@
+using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -12,6 +13,15 @@ public sealed class CardDetailRow(string label, string value)
 {
     public string Label => label;
     public string Value => value;
+}
+
+/// <summary>One Scryfall face's text, as the details template binds it.</summary>
+public sealed class CardDetailFace(ScryfallFaceText face)
+{
+    public string Title => face.Title;
+    public string TypeLine => face.TypeLine ?? string.Empty;
+    public string OracleText => face.OracleText ?? string.Empty;
+    public string Stats => face.Stats ?? string.Empty;
 }
 
 /// <summary>The card face shown on the dialog's left side, loaded at print resolution.</summary>
@@ -51,6 +61,7 @@ public sealed partial class CardDetailsDialog : ContentDialog
         Rows = BuildRows(viewModel, card);
 
         Loaded += async (_, _) => await LoadImageAsync();
+        Loaded += async (_, _) => await LoadScryfallAsync(viewModel, card);
     }
 
     public string CardTitle { get; }
@@ -62,7 +73,9 @@ public sealed partial class CardDetailsDialog : ContentDialog
     private static List<CardDetailRow> BuildRows(MainViewModel viewModel, CardSlotViewModel card)
     {
         var rows = new List<CardDetailRow>();
-        var info = viewModel.GetCardInfo(card.CurrentImageId);
+        // A placeholder-free front (ADR 0002) has no Drive id, so no MPC metadata either.
+        var driveFace = card.ShowingBack || card.Slot.HasFrontDriveId;
+        var info = driveFace ? viewModel.GetCardInfo(card.CurrentImageId) : null;
 
         if (!string.IsNullOrWhiteSpace(info?.SourceName))
         {
@@ -79,7 +92,10 @@ public sealed partial class CardDetailsDialog : ContentDialog
             rows.Add(new CardDetailRow("Class", info.CardType));
         }
 
-        rows.Add(new CardDetailRow("Identifier", card.CurrentImageId));
+        if (driveFace)
+        {
+            rows.Add(new CardDetailRow("Identifier", card.CurrentImageId));
+        }
 
         if (!string.IsNullOrWhiteSpace(info?.Language))
         {
@@ -111,6 +127,77 @@ public sealed partial class CardDetailsDialog : ContentDialog
     {
         double mb = bytes / 1024.0 / 1024.0;
         return mb >= 0.1 ? $"{mb:0.##} MB" : $"{bytes / 1024.0:0.##} KB";
+    }
+
+    /// <summary>
+    /// Shows the card's Scryfall printing. An unbound card is matched by fuzzy name and the match
+    /// saved as its binding (which marks the project dirty); any failure leaves the section hidden.
+    /// </summary>
+    private async Task LoadScryfallAsync(MainViewModel viewModel, CardSlotViewModel card)
+    {
+        ScryfallCard? printing;
+        try
+        {
+            if (card.Slot.ScryfallId is { } id)
+            {
+                printing = await viewModel.Scryfall.GetCardAsync(id);
+            }
+            else
+            {
+                var name = ScryfallClient.LookupName(card.Slot.FrontName);
+                printing = name.Length == 0 ? null : await viewModel.Scryfall.GetNamedFuzzyAsync(name);
+                if (printing is not null && Guid.TryParse(printing.Id, out var matched))
+                {
+                    card.SetScryfallBinding(matched.ToString("D"));
+                }
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or ArgumentException)
+        {
+            return;
+        }
+
+        if (printing is null)
+        {
+            return;
+        }
+
+        if (Uri.TryCreate(printing.FrontImageUris?.Normal, UriKind.Absolute, out var image))
+        {
+            ScryfallImage.Source = new BitmapImage(image);
+            ScryfallImage.Visibility = Visibility.Visible;
+        }
+
+        ScryfallFaces.ItemsSource = ScryfallCardText.Faces(printing).Select(face => new CardDetailFace(face)).ToList();
+        var rows = new List<CardDetailRow>();
+        if (!string.IsNullOrWhiteSpace(printing.SetName))
+        {
+            rows.Add(new CardDetailRow("Set", $"{printing.SetName} ({printing.Set?.ToUpperInvariant()})"));
+        }
+        if (!string.IsNullOrWhiteSpace(printing.CollectorNumber))
+        {
+            rows.Add(new CardDetailRow("Collector Number", printing.CollectorNumber));
+        }
+        if (ScryfallCardText.Rarity(printing) is { } rarity)
+        {
+            rows.Add(new CardDetailRow("Rarity", rarity));
+        }
+        if (!string.IsNullOrWhiteSpace(printing.Artist))
+        {
+            rows.Add(new CardDetailRow("Artist", printing.Artist));
+        }
+        ScryfallRows.ItemsSource = rows;
+
+        if (Uri.TryCreate(printing.ScryfallUri, UriKind.Absolute, out var page) && page.Scheme == Uri.UriSchemeHttps)
+        {
+            ScryfallLink.NavigateUri = page;
+        }
+        else
+        {
+            ScryfallLink.Visibility = Visibility.Collapsed;
+        }
+
+        ScryfallSection.Visibility = Visibility.Visible;
     }
 
     private async Task LoadImageAsync()

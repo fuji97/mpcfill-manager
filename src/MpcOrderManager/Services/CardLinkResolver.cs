@@ -56,7 +56,7 @@ public static partial class CardLinkResolver
     public static async Task<string> ResolveNameAsync(HttpClient http, CardLink link, CancellationToken ct = default)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.scryfall.com/{link.ScryfallApiPath}");
-        request.Headers.UserAgent.ParseAdd("MpcOrderManager/1.0");
+        request.Headers.UserAgent.ParseAdd(ScryfallClient.UserAgent);
         request.Headers.Accept.ParseAdd("application/json");
 
         using var response = await http.SendAsync(request, ct).ConfigureAwait(false);

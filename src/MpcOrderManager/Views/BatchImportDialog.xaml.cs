@@ -186,6 +186,13 @@ public sealed partial class BatchImportDialog : ContentDialog
             .ResolveAsync(parseResult.Lines, _viewModel.CurrentSearchFilters, groupName, SearchProgress(), RateLimitWait())
             .ConfigureAwait(true);
 
+        if (resolveResult.Resolved.Count > 0)
+        {
+            ShowStatus(InfoBarSeverity.Informational, "Linking cards to Scryfall…",
+                $"Looking up {resolveResult.Resolved.Count} card(s) on Scryfall.");
+            await ScryfallImportBinder.BindAsync(_viewModel.Scryfall, resolveResult.Resolved).ConfigureAwait(true);
+        }
+
         GroupName = groupName;
         ResolvedSlots = resolveResult.Resolved.Select(r => r.Slot).ToList();
         IsPrimaryButtonEnabled = ResolvedSlots.Count > 0;
@@ -235,7 +242,8 @@ public sealed partial class BatchImportDialog : ContentDialog
         }
 
         var result = await LinkImporter
-            .ImportAsync(_viewModel.Api, _viewModel.CurrentSearchFilters, lines, groupName, SearchProgress(), RateLimitWait())
+            .ImportAsync(_viewModel.Api, _viewModel.CurrentSearchFilters, lines, groupName, SearchProgress(), RateLimitWait(),
+                scryfall: _viewModel.Scryfall)
             .ConfigureAwait(true);
         warnings.AddRange(result.Warnings);
         var slots = result.Slots;

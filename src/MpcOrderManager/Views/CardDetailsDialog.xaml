@@ -19,11 +19,28 @@
     -->
     <ContentDialog.Resources>
         <x:Double x:Key="ContentDialogMinWidth">800</x:Double>
-        <x:Double x:Key="ContentDialogMaxWidth">960</x:Double>
+        <x:Double x:Key="ContentDialogMaxWidth">1200</x:Double>
+
+        <DataTemplate x:Key="DetailRowTemplate" x:DataType="local:CardDetailRow">
+            <Grid Padding="10,8" ColumnSpacing="16"
+                  Background="{ThemeResource LayerFillColorDefaultBrush}"
+                  CornerRadius="4">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="140" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="{x:Bind Label}" FontWeight="SemiBold" FontSize="13"
+                           VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Text="{x:Bind Value}" FontSize="13"
+                           TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                           VerticalAlignment="Center" />
+            </Grid>
+        </DataTemplate>
     </ContentDialog.Resources>
 
     <Grid ColumnSpacing="24">
         <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
             <ColumnDefinition Width="Auto" />
             <ColumnDefinition Width="*" MinWidth="360" />
         </Grid.ColumnDefinitions>
@@ -37,30 +54,40 @@
                           IsLoading="{x:Bind Face.IsLoading, Mode=OneWay}"
                           IsFailed="{x:Bind Face.ImageFailed, Mode=OneWay}" />
 
+        <!-- Scryfall's image of the bound printing (front face); shown once the lookup succeeds. -->
+        <Image x:Name="ScryfallImage" Grid.Column="1" Width="240" VerticalAlignment="Top"
+               Visibility="Collapsed" />
+
         <!-- Metadata. Label/value rows on alternating backgrounds, matching mpcfill.com's own dialog. -->
-        <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" MaxHeight="440">
+        <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto" MaxHeight="440">
             <StackPanel Spacing="10">
                 <TextBlock Text="{x:Bind CardTitle}" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" />
 
-                <ItemsControl ItemsSource="{x:Bind Rows}">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="local:CardDetailRow">
-                            <Grid Padding="10,8" ColumnSpacing="16"
-                                  Background="{ThemeResource LayerFillColorDefaultBrush}"
-                                  CornerRadius="4">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="140" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="{x:Bind Label}" FontWeight="SemiBold" FontSize="13"
-                                           VerticalAlignment="Center" />
-                                <TextBlock Grid.Column="1" Text="{x:Bind Value}" FontSize="13"
-                                           TextWrapping="Wrap" IsTextSelectionEnabled="True"
-                                           VerticalAlignment="Center" />
-                            </Grid>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                <ItemsControl ItemsSource="{x:Bind Rows}" ItemTemplate="{StaticResource DetailRowTemplate}" />
+
+                <!-- Filled from the card's Scryfall binding; any lookup failure leaves it hidden. -->
+                <StackPanel x:Name="ScryfallSection" Spacing="10" Visibility="Collapsed">
+                    <TextBlock Text="Scryfall" FontSize="16" FontWeight="SemiBold" Margin="0,8,0,0" />
+                    <ItemsControl x:Name="ScryfallFaces">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="local:CardDetailFace">
+                                <StackPanel Spacing="4" Padding="10,8" Margin="0,0,0,6" CornerRadius="4"
+                                            Background="{ThemeResource LayerFillColorDefaultBrush}">
+                                    <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" FontSize="14"
+                                               TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                                    <TextBlock Text="{x:Bind TypeLine}" FontSize="13" Opacity="0.8"
+                                               TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                                    <TextBlock Text="{x:Bind OracleText}" FontSize="13"
+                                               TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                                    <TextBlock Text="{x:Bind Stats}" FontSize="13" FontWeight="SemiBold"
+                                               IsTextSelectionEnabled="True" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <ItemsControl x:Name="ScryfallRows" ItemTemplate="{StaticResource DetailRowTemplate}" />
+                    <HyperlinkButton x:Name="ScryfallLink" Content="Open on Scryfall" />
+                </StackPanel>
             </StackPanel>
         </ScrollViewer>
     </Grid>

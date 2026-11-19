@@ -166,7 +166,7 @@ ratio), persisted as `cardSizeStep` in `%LocalAppData%/MpcOrderManager/app-setti
 and on size change. The GridView is exactly that many columns wide and the Expander wraps it, so
 headers align and nothing overflows horizontally.
 
-The group header content (name, count, add/rename/delete) is one shared `GroupHeaderTemplate` in
+The group header content (name, count, back, add, add from Scryfall, rename/delete) is one shared `GroupHeaderTemplate` in
 `RootGrid.Resources`, used by each Expander header (behind its drag handle) and by the sticky
 `StickyGroupHeader` overlay at the top of row 2. `UpdateStickyGroupHeader` runs on the list
 ScrollViewer's `ViewChanged` and on `GroupedCards` changes, and shows the first expanded group whose
@@ -234,7 +234,8 @@ details" opens `CardDetailsDialog` (`Views/CardDetailsDialog.xaml{.cs}`), which 
 metadata table and separately calls `ImageCache.GetFullImageAsync` for a print-resolution preview
 (not the grid's 400px thumbnail). If a card hasn't been looked up yet (or the API doesn't recognise
 its id), `GetCardInfo` returns null and the dialog just omits those rows — it never triggers a
-lookup itself. A plain click on an already-selected tile, or a double-click, opens "Update image…"
+lookup itself. A placeholder-free front (ADR 0002) shows no MPC rows or identifier at all, and the
+tile menu hides "Remove custom image" for it, since there is no Drive image to revert to. A plain click on an already-selected tile, or a double-click, opens "Update image…"
 instead (`MainWindow.UpdateImageAsync`); one `_isShowingCardDialog` guard keeps the tap and the
 double-tap that follows it from opening two dialogs.
 
@@ -273,6 +274,22 @@ cards unbound and never fail the import. `DeckSiteImporter` therefore returns
 `BatchImportParser.ParseText`), and `LinkImporter` applies the 612-card cap once over all URLs.
 `ScryfallClient.LookupName` turns an MPC image name into a fuzzy-lookup name (drops the image
 extension and trailing `(…)`/`[…]` groups).
+
+UI: `MainViewModel.Scryfall` is the one shared client (so pacing is app-wide), and the pre-existing
+raw Scryfall calls (`CardLinkResolver`, `DeckSiteImporter`'s Scryfall deck export) send the same
+`ScryfallClient.UserAgent`. Every binding change goes through `CardSlotViewModel.SetScryfallBinding`,
+which raises `PropertyChanged(nameof(Slot))` so the project is marked dirty; changing a card's art
+keeps its binding. `Views/ScryfallPickerDialog` is the picker (debounced search, one tile per card
+with a DFC flip button, printings strip newest first with its set/number/rarity/artist caption,
+error state with Retry). It runs in bind mode from the tile menu's "Bind to Scryfall…" (binds the
+right-clicked card or the selection) and in add mode from the header's Scryfall button: "Find MPC
+art" opens `ImageSearchDialog` seeded with `FrontFaceName` and binds the new card; "Use Scryfall
+image" downloads the PNG to `%LocalAppData%/MpcOrderManager/scryfall/<id>.png` and adds a
+placeholder-free front via `CardSlot.ApplyScryfallImage`. `CardDetailsDialog` shows a Scryfall
+section (image, both faces' text via `ScryfallCardText`, set/number/rarity/artist, "Open on
+Scryfall"); on an unbound card it fuzzy-matches `LookupName(FrontName)` and saves the match as the
+binding. Any lookup failure hides the section. Batch import (text/CSV via
+`ScryfallImportBinder`, links via `LinkImporter`'s `scryfall:` argument) and dropped links bind too.
 
 ### Search filters (`ImageSearchDialog`) and the mpcfill.com filter API
 

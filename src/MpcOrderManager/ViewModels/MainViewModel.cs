@@ -12,6 +12,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 {
     private readonly ImageCache _imageCache = new();
     private readonly MpcFillApiClient _api = new();
+    private readonly ScryfallClient _scryfall = new();
     private readonly SearchFiltersStore _searchFiltersStore;
     private readonly AppSettingsStore _appSettingsStore;
     private AppSettings _appSettings;
@@ -145,6 +146,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>Shared client instance, exposed so batch import can build its own resolver against it.</summary>
     public MpcFillApiClient Api => _api;
+
+    /// <summary>Shared Scryfall client, so every caller shares its request pacing.</summary>
+    public ScryfallClient Scryfall => _scryfall;
 
     /// <summary>
     /// Metadata for a Drive id as last reported by mpcfill.com, or null if it hasn't been
@@ -1397,5 +1401,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _validationCts?.Dispose();
         _imageCache.Dispose();
         _api.Dispose();
+        _scryfall.Dispose();
     }
 }
