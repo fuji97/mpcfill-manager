@@ -5,11 +5,27 @@ namespace MpcOrderManager.Services;
 
 /// <summary>
 /// App-wide preferences shared by every project. <c>DefaultCardBack</c> is the back every newly
-/// created group starts with (null: none).
+/// created group starts with (null: none). <c>RecentProjects</c> lists the last opened or saved
+/// project files, newest first (null: none).
 /// </summary>
-public sealed record AppSettings(int CardSizeStep = CardTileLayout.DefaultSizeStep, CardBack? DefaultCardBack = null)
+public sealed record AppSettings(
+    int CardSizeStep = CardTileLayout.DefaultSizeStep,
+    CardBack? DefaultCardBack = null,
+    IReadOnlyList<string>? RecentProjects = null)
 {
+    public const int MaxRecentProjects = 5;
+
     public static AppSettings Default { get; } = new();
+
+    /// <summary>Puts <paramref name="path"/> first, dropping any earlier entry for it and the oldest beyond the cap.</summary>
+    public static IReadOnlyList<string> AddRecentProject(IReadOnlyList<string>? recent, string path)
+    {
+        var full = Path.GetFullPath(path);
+        return [full, .. RemoveRecentProject(recent, full).Take(MaxRecentProjects - 1)];
+    }
+
+    public static IReadOnlyList<string> RemoveRecentProject(IReadOnlyList<string>? recent, string path) =>
+        (recent ?? []).Where(p => !string.Equals(p, path, StringComparison.OrdinalIgnoreCase)).ToList();
 }
 
 /// <summary>Persists <see cref="AppSettings"/> independently of any order or project file.</summary>

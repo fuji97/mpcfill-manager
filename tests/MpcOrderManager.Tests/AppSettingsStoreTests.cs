@@ -60,6 +60,44 @@ public sealed class AppSettingsStoreTests : IDisposable
     }
 
     [Fact]
+    public void SaveThenLoad_RoundTripsRecentProjects()
+    {
+        var store = new AppSettingsStore(SettingsPath);
+
+        store.Save(new AppSettings(RecentProjects: [@"C:\a.mpcproj"]));
+
+        Assert.Equal([@"C:\a.mpcproj"], store.Load().RecentProjects);
+        Assert.Contains("\"recentProjects\"", File.ReadAllText(SettingsPath));
+    }
+
+    [Fact]
+    public void Load_FileWithoutRecentProjects_ReturnsNull()
+    {
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(SettingsPath, "{}");
+
+        Assert.Null(new AppSettingsStore(SettingsPath).Load().RecentProjects);
+    }
+
+    [Fact]
+    public void AddRecentProject_MovesExistingToFrontCaseInsensitiveAndCapsAtFive()
+    {
+        string[] paths = [@"C:\a.mpcproj", @"C:\b.mpcproj", @"C:\c.mpcproj", @"C:\d.mpcproj", @"C:\e.mpcproj"];
+
+        var moved = AppSettings.AddRecentProject(paths, @"C:\C.MPCPROJ");
+
+        Assert.Equal(5, moved.Count);
+        Assert.Equal(@"C:\C.MPCPROJ", moved[0]);
+        Assert.Single(moved, p => string.Equals(p, @"C:\c.mpcproj", StringComparison.OrdinalIgnoreCase));
+
+        var capped = AppSettings.AddRecentProject(paths, @"C:\f.mpcproj");
+
+        Assert.Equal(5, capped.Count);
+        Assert.Equal(@"C:\f.mpcproj", capped[0]);
+        Assert.DoesNotContain(@"C:\e.mpcproj", capped);
+    }
+
+    [Fact]
     public void CopyCardbackImage_CopiesIntoCardbacksFolderUnderAFreshName()
     {
         Directory.CreateDirectory(_directory);
