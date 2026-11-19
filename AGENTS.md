@@ -92,8 +92,9 @@ override (`OrderMerger.Merge`); there is no conflict dialog any more. On export,
 `WithResolvedBacks()` makes the back used by the most cards `<cardback>` (tie: the back whose first
 card comes first) and gives every other card an explicit `<backs>` entry (`Local File` for a custom
 image). `CardbackIntegrityTests` asserts this across the whole sample corpus — treat it as a
-load-bearing invariant, not an incidental test. Known limit: an *empty* back cannot be an override,
-so such cards print the winning back, as backless orders always did.
+load-bearing invariant, not an incidental test. Known XML limit: an *empty* back cannot be a
+per-card override, so a backless card exported beside a winning `<cardback>` prints that back,
+as backless orders always did.
 
 Merging **keeps duplicates**: two 100-card orders always merge to 200 cards.
 
@@ -466,7 +467,7 @@ and synchronously in `Closed`; an empty working set with no project path deletes
 instead. Writes run on the thread pool, chained so they land in call order, from a
 `BuildProject()` snapshot with cloned slots. No write happens until the previous session has
 been restored, otherwise an early close or edit would overwrite it. New Project calls
-`MainViewModel.Reset()` (cards, explicit groups, back, stock/foil, dirty flag), so the empty
+`MainViewModel.Reset()` (cards, explicit groups, group backs, stock/foil, dirty flag), so the empty
 working set deletes the session.
 
 Running instances share the session folder, so only the one holding `session.lock`
@@ -487,7 +488,9 @@ group backs (`SetGroupBack`), group create/rename/delete/reorder, and `CardSlotV
 `PropertyChanged(nameof(Slot))` for this purpose. A new way to change saved content must call
 `MarkDirty()` or raise that notification. The one exception is `ApplyProject`: it suppresses
 `MarkDirty()` while loading and then assigns `IsDirty` directly, `false` for Open Project and
-the saved flag for session restore. A successful save and `Reset()` clear it, autosave
+the saved flag for session restore. Lookup-derived name backfills after load
+(`RestoreCustomCardbackNamesAsync`) are also exempt from `MarkDirty()`: they are not user edits.
+A successful save and `Reset()` clear it, autosave
 never does. The window command title bar shows it as `ProjectNameText` = file name (or
 `Untitled`) plus ` •` while dirty; there is no window-title asterisk and no close prompt.
 

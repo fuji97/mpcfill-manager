@@ -1406,7 +1406,8 @@ public sealed partial class MainWindow : Window
         // A plain Drive pick replaces any previous custom back, like SetFrontImageId does for fronts.
         if (dialog.PendingCustomImagePath is not { } localPath)
         {
-            return new CardBack(selectedId);
+            var info = await ViewModel.LookupCardInfoAsync(selectedId);
+            return new CardBack(selectedId, info?.OrderName, info?.SearchQ);
         }
 
         var placeholderName = (await ViewModel.LookupCardInfoAsync(selectedId))?.Name;
