@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.5.0](https://github.com/fuji97/mpcfill-manager/compare/v0.4.0...v0.5.0) (2026-11-19)
+
+
+### Features
+
+* open a .mpcproj dropped on the window ([#49](https://github.com/fuji97/mpcfill-manager/issues/49)) ([27c5fe6](https://github.com/fuji97/mpcfill-manager/commit/27c5fe69578e7b3593aa6a975e639dece5d4f9cc))
+* **project:** add Open recent submenu to the File menu ([#50](https://github.com/fuji97/mpcfill-manager/issues/50)) ([1a0b378](https://github.com/fuji97/mpcfill-manager/commit/1a0b3782b157280fd22aadb3e71f0a2d7960b66e))
+* **project:** add undo and redo for project edits ([#51](https://github.com/fuji97/mpcfill-manager/issues/51)) ([c3480ac](https://github.com/fuji97/mpcfill-manager/commit/c3480ac29e5a9736ce9ca7733d3b675833e61884))
+* **search:** confirm picker tile on click, double-click or Enter ([#46](https://github.com/fuji97/mpcfill-manager/issues/46)) ([2de306c](https://github.com/fuji97/mpcfill-manager/commit/2de306c3ce50a83f12e369acf1c73a99e13a12a2))
+
+
+### Bug Fixes
+
+* **search:** restore saved catalogue filters on startup ([#48](https://github.com/fuji97/mpcfill-manager/issues/48)) ([6eee41a](https://github.com/fuji97/mpcfill-manager/commit/6eee41a7bf65a00fd260b27b2980689b5cbe9254))
+
 ## [0.4.0](https://github.com/fuji97/mpcfill-manager/compare/v0.3.0...v0.4.0) (2026-11-19)
 
 
