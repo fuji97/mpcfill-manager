@@ -143,7 +143,11 @@ public sealed partial class ScryfallClient : IDisposable
     {
         _delay = delay ?? ((wait, ct) => Task.Delay(wait, ct));
         _http = new HttpClient(new RateLimitRetryHandler(
-            handler ?? new SocketsHttpHandler(), delay: _delay, fallbackDelay: RateLimitedWait));
+            handler ?? new SocketsHttpHandler(), delay: _delay, fallbackDelay: RateLimitedWait))
+        {
+            // RateLimitRetryHandler times each attempt; a client-wide timeout would also cover its waits.
+            Timeout = System.Threading.Timeout.InfiniteTimeSpan,
+        };
         _http.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
         _searchLimiter = new RequestRateLimiter(1, SearchInterval, time);
         _otherLimiter = new RequestRateLimiter(1, OtherInterval, time);

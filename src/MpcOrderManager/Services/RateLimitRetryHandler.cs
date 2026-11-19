@@ -15,6 +15,10 @@ public sealed record RateLimitRetryPolicy(int MaxRetries, TimeSpan MaxRetryDelay
     /// <paramref name="waiting"/> hears every wait so the UI can say why it paused.</summary>
     public static RateLimitRetryPolicy Import(IProgress<TimeSpan>? waiting = null) =>
         new(8, TimeSpan.FromSeconds(60), waiting);
+
+    /// <summary>Status line for a <see cref="Waiting"/> report, shared by every import surface.</summary>
+    public static string WaitingMessage(TimeSpan wait) =>
+        $"Waiting for mpcfill rate limit… retrying in {Math.Ceiling(wait.TotalSeconds)} s.";
 }
 
 /// <summary>
@@ -28,6 +32,7 @@ public sealed class RateLimitRetryHandler(
     HttpMessageHandler innerHandler,
     TimeSpan? minimumDelay = null,
     Func<TimeSpan, CancellationToken, Task>? delay = null,
+    TimeSpan? attemptTimeout = null,
     TimeSpan? fallbackDelay = null)
     : DelegatingHandler(innerHandler)
 {
@@ -42,6 +47,13 @@ public sealed class RateLimitRetryHandler(
     /// </summary>
     public static readonly TimeSpan DefaultMinimumDelay = TimeSpan.FromSeconds(1);
 
+    /// <summary>
+    /// Budget for one send. Enforced here rather than by <see cref="HttpClient.Timeout"/>, whose
+    /// single token would also have to cover every retry wait and pacer delay of an import.
+    /// </summary>
+    public static readonly TimeSpan DefaultAttemptTimeout = TimeSpan.FromSeconds(60);
+
+    private readonly TimeSpan _attemptTimeout = attemptTimeout ?? DefaultAttemptTimeout;
     private readonly TimeSpan _minimumDelay = minimumDelay ?? DefaultMinimumDelay;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay = delay ?? ((wait, ct) => Task.Delay(wait, ct));
     private readonly TimeSpan _fallbackDelay = fallbackDelay ?? DefaultRetryDelay;
@@ -53,7 +65,7 @@ public sealed class RateLimitRetryHandler(
 
         for (var attempt = 0; ; attempt++)
         {
-            var response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            var response = await SendAttemptAsync(request, cancellationToken).ConfigureAwait(false);
             if (response.StatusCode != HttpStatusCode.TooManyRequests || attempt == policy.MaxRetries)
                 return response;
 
@@ -67,6 +79,35 @@ public sealed class RateLimitRetryHandler(
             response.Dispose();
             policy.Waiting?.Report(wait);
             await _delay(wait, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<HttpResponseMessage> SendAttemptAsync(
+        HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        using var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        attempt.CancelAfter(_attemptTimeout);
+        try
+        {
+            var response = await base.SendAsync(request, attempt.Token).ConfigureAwait(false);
+            try
+            {
+                // The client no longer has an overall timeout, so the body read must fit this attempt too.
+                await response.Content.LoadIntoBufferAsync(attempt.Token).ConfigureAwait(false);
+            }
+            catch
+            {
+                response.Dispose();
+                throw;
+            }
+            return response;
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            // HttpRequestException is what every caller already reports as "could not reach".
+            throw new HttpRequestException(
+                $"{request.RequestUri?.Host} did not answer within {_attemptTimeout.TotalSeconds:0} s.",
+                new TimeoutException(ex.Message, ex));
         }
     }
 

@@ -90,7 +90,8 @@ public sealed class MpcFillApiClient(HttpClient? httpClient = null) : IDisposabl
     private readonly HttpClient _http = httpClient
         ?? new HttpClient(new RateLimitRetryHandler(new MpcFillRequestPacer(new SocketsHttpHandler())))
         {
-            Timeout = TimeSpan.FromSeconds(60),
+            // RateLimitRetryHandler times each attempt; a client-wide timeout would also cover its waits.
+            Timeout = System.Threading.Timeout.InfiniteTimeSpan,
         };
     private readonly bool _ownsHttp = httpClient is null;
 

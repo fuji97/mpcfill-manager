@@ -1820,8 +1820,7 @@ public sealed partial class MainWindow : Window
         {
             var result = await LinkImporter.ImportAsync(
                 ViewModel.Api, ViewModel.CurrentSearchFilters, links, groupName,
-                rateLimitWait: new Progress<TimeSpan>(wait =>
-                    ViewModel.Status = $"Waiting for mpcfill rate limit… retrying in {Math.Ceiling(wait.TotalSeconds)} s."));
+                rateLimitWait: new Progress<TimeSpan>(wait => ViewModel.Status = RateLimitRetryPolicy.WaitingMessage(wait)));
             if (result.Slots.Count > 0)
             {
                 ViewModel.ImportBatch(groupName, result.Slots);

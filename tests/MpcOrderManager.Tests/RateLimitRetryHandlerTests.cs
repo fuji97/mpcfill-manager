@@ -152,4 +152,60 @@ public class RateLimitRetryHandlerTests
         Assert.Equal(Enumerable.Repeat(TimeSpan.FromSeconds(10), 8), waiting.Reports);
         Assert.Equal(waiting.Reports, _waits);
     }
+
+    /// <summary>Never answers until its token is cancelled.</summary>
+    private sealed class HangingHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            throw new InvalidOperationException("unreachable");
+        }
+    }
+
+    [Fact]
+    public async Task ImportPolicy_RetryWaitsDoNotCountAgainstTheAttemptTimeout()
+    {
+        var stub = new StubHandler(n => n <= 7
+            ? TooManyRequests(TimeSpan.FromSeconds(50))
+            : new HttpResponseMessage(HttpStatusCode.OK));
+        // Seven real 50 ms waits add up to well over the 100 ms per-attempt budget.
+        using var client = new HttpClient(new RateLimitRetryHandler(
+            stub, TimeSpan.Zero, (_, ct) => Task.Delay(TimeSpan.FromMilliseconds(50), ct), TimeSpan.FromMilliseconds(100)))
+        {
+            Timeout = Timeout.InfiniteTimeSpan,
+        };
+
+        using var response = await client.SendAsync(Search(RateLimitRetryPolicy.Import()));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(8, stub.Bodies.Count);
+    }
+
+    [Fact]
+    public async Task AttemptBeyondTheTimeout_ThrowsHttpRequestExceptionWrappingTimeout()
+    {
+        using var client = new HttpClient(new RateLimitRetryHandler(
+            new HangingHandler(), attemptTimeout: TimeSpan.FromMilliseconds(50)))
+        {
+            Timeout = Timeout.InfiniteTimeSpan,
+        };
+
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() => client.SendAsync(Search()));
+
+        Assert.IsType<TimeoutException>(ex.InnerException);
+    }
+
+    [Fact]
+    public async Task CallerCancellation_StillThrowsOperationCanceled()
+    {
+        using var client = new HttpClient(new RateLimitRetryHandler(new HangingHandler()))
+        {
+            Timeout = Timeout.InfiniteTimeSpan,
+        };
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.SendAsync(Search(), cts.Token));
+    }
 }
