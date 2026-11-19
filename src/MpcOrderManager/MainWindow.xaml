@@ -144,6 +144,10 @@
                                     ToolTipService.ToolTip="Open a .mpcproj project file, replacing the cards currently loaded">
                         <MenuFlyoutItem.Icon><SymbolIcon Symbol="Folder" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
+                    <MenuFlyoutSubItem x:Name="OpenRecentItem" Text="Open recent"
+                                       IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}">
+                        <MenuFlyoutSubItem.Icon><SymbolIcon Symbol="Clock" /></MenuFlyoutSubItem.Icon>
+                    </MenuFlyoutSubItem>
                     <MenuFlyoutItem Text="Save project" Click="OnSaveProject"
                                     IsEnabled="{x:Bind ViewModel.CanSaveProject, Mode=OneWay}"
                                     KeyboardAcceleratorTextOverride="Ctrl+S"

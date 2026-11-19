@@ -48,6 +48,10 @@ _Avoid_: print mode, duplex mode
 Putting sheets already printed with fronts back into the printer so their backs print.
 _Avoid_: reload, reinsert
 
+**Recent project**:
+A project file the user recently opened or saved, offered in the File menu for reopening; at most five, shared by all projects.
+_Avoid_: session (that is the restored working project), history
+
 **Scryfall binding**:
 The link from a card to one Scryfall printing, used to show the card's game details and, for a Scryfall image, as its identity in place of a placeholder.
 _Avoid_: Scryfall link (clashes with card link), Scryfall match

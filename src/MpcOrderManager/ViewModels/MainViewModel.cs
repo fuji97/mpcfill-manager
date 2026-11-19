@@ -223,6 +223,21 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         return previous;
     }
 
+    public IReadOnlyList<string> RecentProjects => _appSettings.RecentProjects ?? [];
+
+    public void AddRecentProject(string path) =>
+        UpdateRecentProjects(recent => AppSettings.AddRecentProject(recent, path));
+
+    public void RemoveRecentProject(string path) =>
+        UpdateRecentProjects(recent => AppSettings.RemoveRecentProject(recent, path));
+
+    // Re-read from disk first: running instances share app-settings.json and must not drop each other's entries.
+    private void UpdateRecentProjects(Func<IReadOnlyList<string>?, IReadOnlyList<string>> change)
+    {
+        _appSettings = _appSettings with { RecentProjects = change(_appSettingsStore.Load().RecentProjects) };
+        _appSettingsStore.Save(_appSettings);
+    }
+
     /// <summary>Groups whose back prints the same image as <paramref name="back"/>, in group order.</summary>
     public List<string> GroupsUsing(CardBack back) => GroupNames.Where(group => GroupBack(group).IsSameAs(back)).ToList();
 

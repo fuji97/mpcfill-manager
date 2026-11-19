@@ -81,6 +81,7 @@ public sealed partial class MainWindow : Window
         ViewModel.CardLayout.PropertyChanged += (_, _) => QueueStickyGroupHeaderUpdate();
         ViewModel.GroupedCards.CollectionChanged += (_, _) => WatchGroupsForStickyHeader();
         WatchGroupsForStickyHeader();
+        FillRecentProjectsMenu();
     }
 
     private readonly HashSet<CardGroupViewModel> _stickyWatchedGroups = [];
@@ -861,6 +862,7 @@ public sealed partial class MainWindow : Window
         {
             await ViewModel.SaveProjectAsync(path);
             SetProjectFilePath(path);
+            RememberRecentProject(path);
         }
         catch (Exception ex)
         {
@@ -901,11 +903,51 @@ public sealed partial class MainWindow : Window
         {
             await ViewModel.LoadProjectAsync(path);
             SetProjectFilePath(path);
+            RememberRecentProject(path);
         }
         catch (Exception ex)
         {
             await ShowMessageAsync("Open project failed", ex.Message);
         }
+    }
+
+    private void RememberRecentProject(string path)
+    {
+        ViewModel.AddRecentProject(path);
+        FillRecentProjectsMenu();
+    }
+
+    private void FillRecentProjectsMenu()
+    {
+        OpenRecentItem.Items.Clear();
+        if (ViewModel.RecentProjects.Count == 0)
+        {
+            OpenRecentItem.Items.Add(new MenuFlyoutItem { Text = "No recent projects", IsEnabled = false });
+            return;
+        }
+
+        foreach (var path in ViewModel.RecentProjects)
+        {
+            var item = new MenuFlyoutItem { Text = Path.GetFileName(path), Tag = path };
+            ToolTipService.SetToolTip(item, path);
+            item.Click += OnOpenRecentProject;
+            OpenRecentItem.Items.Add(item);
+        }
+    }
+
+    private async void OnOpenRecentProject(object sender, RoutedEventArgs e)
+    {
+        var path = (string)((MenuFlyoutItem)sender).Tag;
+        if (!File.Exists(path))
+        {
+            ViewModel.RemoveRecentProject(path);
+            FillRecentProjectsMenu();
+            await ShowMessageAsync("Open project failed", $"{path} no longer exists. It has been removed from recent projects.");
+            return;
+        }
+
+        if (ViewModel.HasCards && !await ConfirmReplaceProjectAsync()) return;
+        await LoadProjectFileAsync(path);
     }
 
     private async Task<bool> ConfirmReplaceProjectAsync()
