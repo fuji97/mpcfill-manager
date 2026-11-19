@@ -107,6 +107,13 @@ order-wide print settings, catalogue/card-view controls, quick search, summary, 
 status. These names intentionally distinguish window chrome from controls that operate on the
 currently open order.
 
+`AppWindow.TitleBar.Height`/`RightInset` are physical pixels; `UpdateTitleBarMetrics` divides them
+by `XamlRoot.RasterizationScale` (re-run on `XamlRoot.Changed` for monitor moves) before sizing the
+DIP-based `TopBar`/`CaptionButtonSpacer`, or the bar doubles in height at 200% scale. The
+window-wide shortcuts live in `RootGrid.KeyboardAccelerators` with
+`KeyboardAcceleratorPlacementMode="Hidden"`; without it WinUI shows the first one's "Ctrl+N"
+tooltip over the whole window. Menu items show shortcuts via `KeyboardAcceleratorTextOverride`.
+
 ### The grid never binds directly to `Cards`
 
 `MainWindow.xaml`'s `GridView` binds to `MainViewModel.DisplayedCards`, a second
@@ -193,13 +200,28 @@ https://drive.google.com/thumbnail?sz=w400-h400&id={ID}
 Batch at 100 ids (~0.5s); a single ~800-id request is too slow.
 
 mpcfill.com sits behind a Cloudflare rate limit: roughly 7–11 requests in ~10–15 s answer `429`
-(`error code: 1015`, `Retry-After: 10`). The client's own `HttpClient` is built on
-`RateLimitRetryHandler`, which waits and resends up to 3 times, so bursts slow down instead of
-failing. Two live-verified details: a retry that lands on the edge of the window can get another
-`429` with `Retry-After: 0`, so the handler enforces a 1 s minimum delay; and a `Retry-After`
-above 30 s is returned immediately. `SearchAsync(query, cardTypes, …)` sends every card type in
-**one** `editorSearch` POST (one `queries` entry per type), so a search costs one request, not
-three. Many *different* query texts in one POST is still unverified.
+(`error code: 1015`, `Retry-After: 10`). The client's own `HttpClient` is built as
+`RateLimitRetryHandler(MpcFillRequestPacer(SocketsHttpHandler))`:
+- `MpcFillRequestPacer` lets at most 6 requests to `mpcfill.com` start per rolling 10 s, so the
+  limit is rarely hit at all (retries are paced too). Other hosts sharing the client — deck sites
+  and card links fetched by `LinkImporter` through `MpcFillApiClient.Http` — are not paced.
+- `RateLimitRetryHandler` waits and resends on `429`. Its `RateLimitRetryPolicy` rides on the
+  request (`RateLimitRetryHandler.PolicyOption`): `Default` retries 3 times and returns a
+  `Retry-After` above 30 s immediately, so interactive dialogs never freeze; `Import(waiting)`
+  (batch import) retries 8 times, honours up to 60 s, and reports each wait so the import UI can
+  show "Waiting for mpcfill rate limit…". Live-verified: a retry on the edge of the window can get
+  another `429` with `Retry-After: 0`, so the handler enforces a 1 s minimum delay.
+
+`/2/editorSearch/` takes many `{query, cardType}` entries in one POST (server cap 300) and keys the
+response by the literal query text, then card type. `SearchAsync(query, cardTypes, …)` sends every
+card type of one query in one POST; `SearchManyAsync` (batch import via `BatchImportResolver`)
+sends 50 distinct (query, type) pairs per POST, so a 100-card deck costs two search requests.
+
+`BatchImportParser.ParseText` also accepts Moxfield/MTGA deck exports: a leading BOM, section
+headers (`Commander`/`Companion`/`Deck`/`Main`/`Mainboard` imported; `Sideboard`/`Maybeboard`/
+`Considering`/`Tokens` skipped, like Moxfield URL import), `*F*`/`*E*` markers and a trailing
+` (SET) NUMBER` are stripped from the search text. Set code and collector number are kept on
+`PendingImportLine.SetCode`/`CollectorNumber` for a later Scryfall binding.
 
 A Drive image picked in `ImageSearchDialog` (Add card, Update image) is named from
 `MpcCardInfo.OrderName` (`"{name}.{extension}"`, as order XML stores it) and `SearchQ` via

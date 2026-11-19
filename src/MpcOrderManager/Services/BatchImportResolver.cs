@@ -13,22 +13,18 @@ public sealed record BatchResolveResult(
 /// <summary>
 /// Resolves parsed batch-import lines into <see cref="CardSlot"/>s by searching mpcfill.com,
 /// deduping identical (query, cardType) pairs so e.g. "20x Lightning Bolt" only searches once.
-/// Uses the single-type <see cref="MpcFillApiClient.SearchAsync(string, string, SearchFilters?, CancellationToken)"/>
-/// with bounded concurrency. Several card types for ONE query text in one POST is verified and used by
-/// the <c>SearchAsync(query, cardTypes)</c> overload; many DIFFERENT query texts in one POST is still
-/// unverified and not attempted here.
+/// All pairs go through <see cref="MpcFillApiClient.SearchManyAsync"/> (many query texts per
+/// POST) under <see cref="RateLimitRetryPolicy.Import"/>, so a long list slows down under the
+/// rate limit instead of failing.
 /// </summary>
 public sealed class BatchImportResolver(MpcFillApiClient api)
 {
-    // Mirrors ImageCache's own concurrency cap — mpcfill.com is a shared resource and a
-    // large paste shouldn't open hundreds of simultaneous requests against it.
-    private const int MaxConcurrentSearches = 8;
-
     public async Task<BatchResolveResult> ResolveAsync(
         IReadOnlyList<PendingImportLine> lines,
         SearchFilters filters,
         string sourceFile,
         IProgress<(int Done, int Total)>? progress = null,
+        IProgress<TimeSpan>? rateLimitWait = null,
         CancellationToken cancellationToken = default)
     {
         var queryKeys = new HashSet<(string Query, string CardType)>();
@@ -45,58 +41,33 @@ public sealed class BatchImportResolver(MpcFillApiClient api)
             }
         }
 
-        var searchResults = new Dictionary<(string Query, string CardType), string?>();
-        var semaphore = new SemaphoreSlim(MaxConcurrentSearches, MaxConcurrentSearches);
-        var done = 0;
-        var total = queryKeys.Count;
-
-        var searchTasks = queryKeys.Select(async key =>
-        {
-            await semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try
-            {
-                var ids = await api.SearchAsync(key.Query, key.CardType, filters, cancellationToken)
-                    .ConfigureAwait(false);
-
-                lock (searchResults)
-                {
-                    searchResults[key] = ids.Count > 0 ? ids[0] : null;
-                }
-            }
-            finally
-            {
-                semaphore.Release();
-                var completed = Interlocked.Increment(ref done);
-                progress?.Report((completed, total));
-            }
-        });
-
-        await Task.WhenAll(searchTasks).ConfigureAwait(false);
+        var searchResults = await api.SearchManyAsync(
+            queryKeys,
+            filters,
+            RateLimitRetryPolicy.Import(rateLimitWait),
+            progress,
+            cancellationToken).ConfigureAwait(false);
+        string? TopResult((string, string) key) =>
+            searchResults.TryGetValue(key, out var ids) && ids.Count > 0 ? ids[0] : null;
 
         var resolved = new List<ResolvedImportLine>();
         var unresolved = new List<UnresolvedImportLine>();
 
         foreach (var line in lines)
         {
-            string? frontId = line.FrontId;
+            var frontId = line.FrontId ?? TopResult((line.FrontQuery, line.CardType));
             if (frontId is null)
             {
-                if (!searchResults.TryGetValue((line.FrontQuery, line.CardType), out frontId)
-                    || frontId is null)
-                {
-                    unresolved.Add(new UnresolvedImportLine(line, $"No results for \"{line.FrontQuery}\"."));
-                    continue;
-                }
+                unresolved.Add(new UnresolvedImportLine(line, $"No results for \"{line.FrontQuery}\"."));
+                continue;
             }
 
-            string? backId = line.BackId;
-            if (backId is null && line.BackQuery is { Length: > 0 } backQuery)
+            var backId = line.BackId;
+            if (backId is null && line.BackQuery is { Length: > 0 } backQuery
+                && (backId = TopResult((backQuery, "CARD"))) is null)
             {
-                if (!searchResults.TryGetValue((backQuery, "CARD"), out backId) || backId is null)
-                {
-                    unresolved.Add(new UnresolvedImportLine(line, $"No results for back \"{backQuery}\"."));
-                    continue;
-                }
+                unresolved.Add(new UnresolvedImportLine(line, $"No results for back \"{backQuery}\"."));
+                continue;
             }
 
             for (var i = 0; i < line.Quantity; i++)

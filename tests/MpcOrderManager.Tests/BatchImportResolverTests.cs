@@ -178,4 +178,82 @@ public class BatchImportResolverTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => resolver.ResolveAsync(lines, SearchFilters.Default, "batch", cancellationToken: cts.Token));
     }
+
+    private sealed class RecordingProgress<T> : IProgress<T>
+    {
+        public List<T> Reports { get; } = [];
+
+        public void Report(T value) => Reports.Add(value);
+    }
+
+    /// <summary>Answers every query in the request body with one id, "{cardType}:{query}".</summary>
+    private static HttpResponseMessage EchoSearch(string body)
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse(body);
+        var results = new Dictionary<string, Dictionary<string, List<string>>>();
+        foreach (var q in doc.RootElement.GetProperty("queries").EnumerateArray())
+        {
+            var query = q.GetProperty("query").GetString()!;
+            var cardType = q.GetProperty("cardType").GetString()!;
+            if (!results.TryGetValue(query, out var byType))
+                results[query] = byType = new();
+            byType[cardType] = [$"{cardType}:{query}"];
+        }
+
+        return Json(new { results });
+    }
+
+    [Fact]
+    public async Task ResolveAsync_ManyDistinctNames_ResolveEachLineFromChunkedPosts()
+    {
+        var handler = new FakeHandler();
+        handler.Respond = req => req.RequestUri!.AbsolutePath switch
+        {
+            "/2/sources/" => SourcesResponse(),
+            "/2/editorSearch/" => EchoSearch(handler.Requests[^1].Body!),
+            _ => throw new InvalidOperationException($"Unexpected request: {req.RequestUri}"),
+        };
+        using var client = MakeClient(handler);
+        var lines = Enumerable.Range(0, 60)
+            .Select(i => new PendingImportLine(1, $"card {i}", null, null, null, i % 2 == 0 ? "CARD" : "TOKEN", i + 1))
+            .Append(new PendingImportLine(1, "card 0", null, "back", null, "CARD", 61))
+            .ToList();
+
+        var result = await new BatchImportResolver(client).ResolveAsync(lines, SearchFilters.Default, "batch");
+
+        Assert.Empty(result.Unresolved);
+        Assert.All(result.Resolved, r => Assert.Equal($"{r.Source.CardType}:{r.Source.FrontQuery}", r.Slot.FrontId));
+        Assert.Equal("CARD:back", result.Resolved[^1].Slot.BackId);
+        Assert.Equal(2, handler.Requests.Count(r => r.Path == "/2/editorSearch/"));
+    }
+
+    [Fact]
+    public async Task ResolveAsync_LongRetryAfter_IsWaitedOutAndReported()
+    {
+        var searches = 0;
+        var handler = new FakeHandler();
+        handler.Respond = req => req.RequestUri!.AbsolutePath switch
+        {
+            "/2/sources/" => SourcesResponse(),
+            "/2/editorSearch/" when ++searches == 1 => new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+            {
+                Headers = { RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(45)) },
+            },
+            "/2/editorSearch/" => EditorSearchResponse("island", "CARD", "island-id"),
+            _ => throw new InvalidOperationException($"Unexpected request: {req.RequestUri}"),
+        };
+        // The default policy hands a 45 s Retry-After straight back; import must wait it out.
+        using var client = new MpcFillApiClient(new HttpClient(
+            new RateLimitRetryHandler(handler, TimeSpan.Zero, (_, _) => Task.CompletedTask)));
+        var waits = new RecordingProgress<TimeSpan>();
+
+        var result = await new BatchImportResolver(client).ResolveAsync(
+            [new PendingImportLine(1, "island", null, null, null, "CARD", 1)],
+            SearchFilters.Default,
+            "batch",
+            rateLimitWait: waits);
+
+        Assert.Equal("island-id", Assert.Single(result.Resolved).Slot.FrontId);
+        Assert.Equal(TimeSpan.FromSeconds(45), Assert.Single(waits.Reports));
+    }
 }
