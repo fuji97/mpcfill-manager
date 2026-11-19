@@ -16,25 +16,25 @@ public sealed class SearchFiltersStore
             FileName);
     }
 
-    /// <summary>Returns saved filters, or the catalogue defaults when no valid local cache exists.</summary>
-    public SearchFilters Load()
+    /// <summary>Returns the saved filters, or null when no valid local file exists.</summary>
+    public SearchFilters? Load()
     {
         try
         {
             var saved = JsonSerializer.Deserialize<SearchFilters>(File.ReadAllText(_path));
-            return saved is null ? SearchFilters.Default : Normalize(saved);
+            return saved is null ? null : Normalize(saved);
         }
         catch (IOException)
         {
-            return SearchFilters.Default;
+            return null;
         }
         catch (UnauthorizedAccessException)
         {
-            return SearchFilters.Default;
+            return null;
         }
         catch (JsonException)
         {
-            return SearchFilters.Default;
+            return null;
         }
     }
 

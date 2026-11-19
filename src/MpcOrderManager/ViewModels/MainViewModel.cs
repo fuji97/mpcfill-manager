@@ -68,6 +68,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _quickSearchDebounceTimer.Interval = TimeSpan.FromMilliseconds(250);
         _quickSearchDebounceTimer.Tick += OnQuickSearchDebounceTimerTick;
         _searchFiltersStore = searchFiltersStore ?? new SearchFiltersStore();
+        var savedFilters = _searchFiltersStore.Load();
+        _currentSearchFilters = savedFilters ?? SearchFilters.Default;
+        // A saved file exists only after an Apply, so restored filters are already applied.
+        HasAppliedGlobalFilters = savedFilters is not null;
         _appSettingsStore = appSettingsStore ?? new AppSettingsStore();
         _appSettings = _appSettingsStore.Load();
         CardLayout = new CardLayoutViewModel(_appSettings.CardSizeStep);
@@ -605,7 +609,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         MissingCount = 0;
         InvalidCardCount = 0;
         HasMissingGroupBack = false;
-        HasAppliedGlobalFilters = false;
         QuickSearchText = string.Empty;
         ShowOnlyCustomBacks = false;
         ShowOnlyInvalidCards = false;
