@@ -38,7 +38,7 @@ public sealed partial class CardbackPreview : ObservableObject
     partial void OnImageFailedChanged(bool value) => OnPropertyChanged(nameof(FailedVisibility));
 }
 
-/// <summary>Shows the order's default card back and offers a replacement picker.</summary>
+/// <summary>Shows the app-wide default card back and offers a replacement picker.</summary>
 public sealed partial class CardbackPreviewDialog : ContentDialog
 {
     private readonly ImageCache _cache;
@@ -51,8 +51,8 @@ public sealed partial class CardbackPreviewDialog : ContentDialog
         _cache = viewModel.ImageCache;
         Backs = BuildBacks(viewModel);
         Summary = Backs.Count == 0
-            ? "No default card back is set. Choose one from the mpcfill.com catalogue."
-            : "This is the default card back used by this order.";
+            ? "No default card back is set. Every new group starts with the default card back; choose one from the mpcfill.com catalogue."
+            : "Every new group starts with this card back. Changing it never changes existing groups unless you choose to apply it.";
 
         Loaded += async (_, _) => await LoadPreviewsAsync(DispatcherQueue);
     }
@@ -65,16 +65,15 @@ public sealed partial class CardbackPreviewDialog : ContentDialog
     {
         var backs = new List<CardbackPreview>();
 
-        var globalId = viewModel.CardbackId;
-        if (!string.IsNullOrWhiteSpace(globalId))
+        var back = viewModel.DefaultCardBack;
+        if (!back.IsEmpty)
         {
-            // Every slot without an explicit override prints the global back.
-            var usingGlobal = viewModel.Cards.Count(c => !c.Slot.HasBackOverride);
+            var groups = viewModel.GroupsUsing(back).Count;
             backs.Add(new CardbackPreview(
-                globalId,
-                "Default card back",
-                $"Used by {usingGlobal} of {viewModel.Cards.Count} card(s)",
-                viewModel.CustomCardbackImagePath));
+                back.Id ?? string.Empty,
+                string.IsNullOrWhiteSpace(back.Name) ? "Default card back" : back.Name,
+                $"Used by {groups} group(s) in this project",
+                back.CustomImagePath));
         }
 
         return backs;

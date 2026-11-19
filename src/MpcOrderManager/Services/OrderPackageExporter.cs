@@ -23,6 +23,7 @@ public sealed class CustomImageExportPlan
     public string FileNameFor(CardSlot slot) => _names[slot.CustomFrontImagePath!];
     public string FileNameForCustomBack(CardSlot slot) => _names[slot.CustomBackImagePath!];
     public string FileNameFor(MpcOrder order) => _names[order.CustomCardbackImagePath!];
+    public string FileNameFor(CardBack back) => _names[back.CustomImagePath!];
 }
 
 /// <summary>Writes a complete, self-consistent mpc-autofill package.</summary>
@@ -40,6 +41,8 @@ public sealed class OrderPackageExporter
     public Task<Result> ExportAsync(MpcOrder order, string destinationDirectory,
         IProgress<Progress>? progress = null, CancellationToken cancellationToken = default)
     {
+        // Resolved first so the plan, XML and validation all see the same per-card backs.
+        order = order.WithResolvedBacks();
         var plan = CreatePlan(order);
         Preflight(plan);
         var destination = Path.GetFullPath(destinationDirectory);
@@ -109,6 +112,8 @@ public sealed class OrderPackageExporter
         foreach (var slot in order.Slots.Where(s => s.HasCustomBackImage))
             Add(slot.CustomBackImagePath!, OrderXmlSerializer.LocalBackFileName(slot));
         if (order.HasCustomCardback) Add(order.CustomCardbackImagePath!, OrderXmlSerializer.LocalFileName(order));
+        foreach (var back in order.GroupBacks.Values.Where(b => b.HasCustomImage))
+            Add(back.CustomImagePath!, OrderXmlSerializer.LocalFileName(back));
         return new CustomImageExportPlan(names, items);
     }
 

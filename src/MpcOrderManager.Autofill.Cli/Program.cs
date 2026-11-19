@@ -92,10 +92,8 @@ sealed class ConsoleAutofillImageSource(ImageCache cache, string orderDirectory)
                 return packagedBack;
         }
 
-        if (slot?.HasCustomFrontImage == true && string.Equals(slot.FrontId, imageId, StringComparison.Ordinal))
-            return slot.CustomFrontImagePath;
-        if (slot is null && order.HasCustomCardback && string.Equals(order.CardbackId, imageId, StringComparison.Ordinal))
-            return order.CustomCardbackImagePath;
+        if (AutofillPreflight.LocalImagePath(slot, order, imageId) is { } localPath)
+            return localPath;
         return await cache.GetFullImageAsync(imageId, cancellationToken).ConfigureAwait(false);
     }
 

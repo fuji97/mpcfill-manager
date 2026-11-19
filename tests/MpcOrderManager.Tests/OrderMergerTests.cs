@@ -25,7 +25,7 @@ public class OrderMergerTests
         var a = MakeOrder("a", "BACK1", "X", "Y");
         var b = MakeOrder("b", "BACK1", "Y", "Z");   // Y appears in both
 
-        var merged = OrderMerger.Merge([a, b], "BACK1");
+        var merged = OrderMerger.Merge([a, b], CardBack.None);
 
         // Per the chosen policy, duplicates are preserved as separate physical cards.
         Assert.Equal(4, merged.Quantity);
@@ -38,7 +38,7 @@ public class OrderMergerTests
     {
         var merged = OrderMerger.Merge(
             [MakeOrder("a", "BACK1", "X", "Y"), MakeOrder("b", "BACK1", "Z")],
-            "BACK1");
+            CardBack.None);
 
         var built = OrderXmlSerializer.Build(merged);
         var slots = built.Root!.Element("fronts")!.Elements("card")
@@ -51,42 +51,20 @@ public class OrderMergerTests
     }
 
     [Fact]
-    public void FindCardbackOptions_DetectsConflictAndReportsFiles()
+    public void Merge_EachFileBecomesAGroupWithItsOwnBack()
     {
-        var options = OrderMerger.FindCardbackOptions(
-        [
-            MakeOrder("a", "BACK1", "X"),
-            MakeOrder("b", "BACK2", "Y"),
-            MakeOrder("c", "BACK1", "Z"),
-        ]);
-
-        Assert.Equal(2, options.Count);
-        var back1 = options.Single(o => o.CardbackId == "BACK1");
-        Assert.Equal(["a", "c"], back1.UsedByFiles);
-    }
-
-    [Fact]
-    public void FindCardbackOptions_SingleBack_MeansNoConflict()
-    {
-        var options = OrderMerger.FindCardbackOptions(
-            [MakeOrder("a", "BACK1", "X"), MakeOrder("b", "BACK1", "Y")]);
-
-        Assert.Single(options);
-    }
-
-    [Fact]
-    public void Merge_PinsOriginalBack_WhenGlobalCardbackChanges()
-    {
-        // b's cards relied on BACK2; merging under BACK1 must not silently reskin them.
         var merged = OrderMerger.Merge(
             [MakeOrder("a", "BACK1", "X"), MakeOrder("b", "BACK2", "Y")],
-            chosenCardbackId: "BACK1");
+            CardBack.None);
 
-        Assert.False(merged.Slots[0].HasCustomBack);          // already matches the global back
-        Assert.Equal("BACK2", merged.Slots[1].BackId);         // preserved explicitly
+        Assert.Equal("BACK1", merged.GroupBack("a").Id);
+        Assert.Equal("BACK2", merged.GroupBack("b").Id);
+        Assert.All(merged.Slots, s => Assert.False(s.HasBackOverride));
+        Assert.True(merged.GlobalBack.IsEmpty);
 
-        // And it must survive serialisation as a real <backs> entry.
+        // And the export writes the other group's back as a real <backs> entry.
         var rebuilt = OrderXmlSerializer.Parse(OrderXmlSerializer.Build(merged), "m");
+        Assert.Equal("BACK1", rebuilt.CardbackId);
         Assert.Equal("BACK2", rebuilt.Slots[1].BackId);
     }
 
@@ -97,7 +75,7 @@ public class OrderMergerTests
         a.Slots[0].BackId = "CUSTOM";
         a.Slots[0].BackName = "Custom.png";
 
-        var merged = OrderMerger.Merge([a], "BACK1");
+        var merged = OrderMerger.Merge([a], CardBack.None);
 
         Assert.Equal("CUSTOM", merged.Slots[0].BackId);
     }
@@ -108,7 +86,7 @@ public class OrderMergerTests
         var a = MakeOrder("a", "BACK1", "X");
         a.Details.Stock = "(S30) Standard Smooth";
 
-        var merged = OrderMerger.Merge([a], "BACK1",
+        var merged = OrderMerger.Merge([a], CardBack.None,
             new OrderDetails { Stock = "(S33) Superior Smooth", Foil = true });
 
         Assert.Equal("(S33) Superior Smooth", merged.Details.Stock);
@@ -123,7 +101,7 @@ public class OrderMergerTests
         var orders = RealOrderFiles.All().Select(OrderXmlSerializer.Load).ToList();
         var expected = orders.Sum(o => o.Quantity);
 
-        var merged = OrderMerger.Merge(orders, orders[0].CardbackId);
+        var merged = OrderMerger.Merge(orders, orders.Select(o => o.GlobalBack).First(b => !b.IsEmpty));
 
         Assert.Equal(expected, merged.Quantity);
 
@@ -133,7 +111,7 @@ public class OrderMergerTests
         for (var i = 0; i < expected; i++)
         {
             Assert.Equal(merged.Slots[i].FrontId, rebuilt.Slots[i].FrontId);
-            Assert.Equal(merged.Slots[i].BackId, rebuilt.Slots[i].BackId);
+            Assert.Equal(merged.EffectiveBack(merged.Slots[i]).Key, rebuilt.EffectiveBack(rebuilt.Slots[i]).Key);
         }
     }
 
@@ -142,36 +120,19 @@ public class OrderMergerTests
     {
         var a = new MpcOrder { CardbackId = "BACK1", CardbackName = "Back One", CardbackQuery = "back1 query" };
         a.SourceFiles.Add("a.xml");
-        a.Slots.Add(new CardSlot { FrontId = "F1", FrontName = "F1.png" });
+        a.Slots.Add(new CardSlot { FrontId = "F1", FrontName = "F1.png", SourceFile = "Deck" });
 
         var b = new MpcOrder { CardbackId = "BACK2", CardbackName = "Back Two", CardbackQuery = "back2 query" };
         b.SourceFiles.Add("b.xml");
-        b.Slots.Add(new CardSlot { FrontId = "F2", FrontName = "F2.png" });
+        b.Slots.Add(new CardSlot { FrontId = "F2", FrontName = "F2.png", SourceFile = "Deck" });
 
-        var merged = OrderMerger.Merge([a, b], "BACK1");
+        var merged = OrderMerger.Merge([a, b], CardBack.None);
 
-        // The slot from order b (which used a different cardback) must carry the source's
-        // BackName and BackQuery so the per-slot override stays identifiable.
+        // b opened into the same group with a different back: its card back override must carry
+        // the source's BackName and BackQuery so it stays identifiable.
+        Assert.Equal("Back One", merged.GroupBack("Deck").Name);
         Assert.Equal("BACK2", merged.Slots[1].BackId);
         Assert.Equal("Back Two", merged.Slots[1].BackName);
         Assert.Equal("back2 query", merged.Slots[1].BackQuery);
-    }
-
-    [Fact]
-    public void FindCardbackOptions_IncludesBacklessEntry_WhenAnyOrderHasNoCardback()
-    {
-        var a = new MpcOrder { CardbackId = "BACK1" };
-        a.SourceFiles.Add("a.xml");
-        a.Slots.Add(new CardSlot { FrontId = "F1", FrontName = "F1.png" });
-
-        var b = new MpcOrder(); // no CardbackId
-        b.SourceFiles.Add("b.xml");
-        b.Slots.Add(new CardSlot { FrontId = "F2", FrontName = "F2.png" });
-
-        var options = OrderMerger.FindCardbackOptions([a, b]);
-        Assert.Equal(2, options.Count);
-        Assert.Contains(options, o => o.CardbackId == "BACK1" && o.UsedByFiles.Contains("a.xml"));
-        var backless = Assert.Single(options, o => o.CardbackId == string.Empty);
-        Assert.Contains("b.xml", backless.UsedByFiles);
     }
 }

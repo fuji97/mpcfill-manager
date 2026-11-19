@@ -1,6 +1,7 @@
 using MpcOrderManager.Models;
 using MpcOrderManager.Services;
 using System.IO.Compression;
+using System.Xml.Linq;
 using Xunit;
 
 namespace MpcOrderManager.Tests;
@@ -74,7 +75,7 @@ public class ProjectSerializerTests : IDisposable
         var loaded = ProjectSerializer.Load(path, _root);
 
         Assert.Equal(3, loaded.Order.Slots.Count);
-        Assert.Equal("BACK1", loaded.Order.CardbackId);
+        Assert.Equal("BACK1", loaded.Order.GroupBack("").Id);
 
         var plain = loaded.Order.Slots[0];
         Assert.Equal("DRIVE1", plain.FrontId);
@@ -151,13 +152,13 @@ public class ProjectSerializerTests : IDisposable
         order.Slots.Add(Slot("DRIVE1", "Card A.png"));
         order.Slots.Add(Slot("DRIVE2", "Card B.png", backId: "OVERRIDE_BACK"));
 
-        var expected = order.Slots.Select(s => s.BackId ?? order.CardbackId ?? "").ToList();
+        var expected = order.Slots.Select(s => order.EffectiveBack(s).Key).ToList();
 
         var path = ProjectPath();
         ProjectSerializer.Save(new MpcProject { Order = order }, path);
         var loaded = ProjectSerializer.Load(path, _root);
 
-        var actual = loaded.Order.Slots.Select(s => s.BackId ?? loaded.Order.CardbackId ?? "").ToList();
+        var actual = loaded.Order.Slots.Select(s => loaded.Order.EffectiveBack(s).Key).ToList();
 
         Assert.Equal(expected, actual);
     }
@@ -242,9 +243,8 @@ public class ProjectSerializerTests : IDisposable
     }
 
     /// <summary>
-    /// A custom global back's image bytes and placeholder identity both survive a save/load
-    /// cycle — the image via images/, the placeholder name/query via the &lt;cardbackPlaceholder&gt;
-    /// sidecar, since plain &lt;cardback&gt; text has no room for them.
+    /// A custom group back's image bytes and placeholder identity both survive a save/load
+    /// cycle: the image via images/, the identity via the &lt;groupBacks&gt; sidecar.
     /// </summary>
     [Fact]
     public void RoundTrip_PreservesCustomCardbackImageAndPlaceholder()
@@ -261,13 +261,14 @@ public class ProjectSerializerTests : IDisposable
 
         var loaded = ProjectSerializer.Load(path, _root);
 
-        Assert.True(loaded.Order.HasCustomCardback);
-        Assert.Equal("BACKDRIVE", loaded.Order.CardbackId);
-        Assert.True(File.Exists(loaded.Order.CustomCardbackImagePath));
-        Assert.Equal(File.ReadAllBytes(backPath), File.ReadAllBytes(loaded.Order.CustomCardbackImagePath!));
-        Assert.NotEqual(backPath, loaded.Order.CustomCardbackImagePath);
-        Assert.Equal("Placeholder Back", loaded.Order.CardbackName);
-        Assert.Equal("placeholder query", loaded.Order.CardbackQuery);
+        var back = loaded.Order.GroupBack("");
+        Assert.True(back.HasCustomImage);
+        Assert.Equal("BACKDRIVE", back.Id);
+        Assert.True(File.Exists(back.CustomImagePath));
+        Assert.Equal(File.ReadAllBytes(backPath), File.ReadAllBytes(back.CustomImagePath!));
+        Assert.NotEqual(backPath, back.CustomImagePath);
+        Assert.Equal("Placeholder Back", back.Name);
+        Assert.Equal("placeholder query", back.Query);
     }
 
     /// <summary>The project must still load after the original custom cardback image is deleted from disk.</summary>
@@ -289,9 +290,10 @@ public class ProjectSerializerTests : IDisposable
 
         var loaded = ProjectSerializer.Load(path, _root);
 
-        Assert.True(loaded.Order.HasCustomCardback);
-        Assert.True(File.Exists(loaded.Order.CustomCardbackImagePath));
-        Assert.NotEmpty(File.ReadAllBytes(loaded.Order.CustomCardbackImagePath!));
+        var back = loaded.Order.GroupBack("");
+        Assert.True(back.HasCustomImage);
+        Assert.True(File.Exists(back.CustomImagePath));
+        Assert.NotEmpty(File.ReadAllBytes(back.CustomImagePath!));
     }
 
     /// <summary>A custom front and a distinctly-named custom cardback both survive the same round-trip intact.</summary>
@@ -311,9 +313,10 @@ public class ProjectSerializerTests : IDisposable
 
         var loaded = ProjectSerializer.Load(path, _root);
 
-        Assert.True(loaded.Order.HasCustomCardback);
-        Assert.NotEqual(loaded.Order.CustomCardbackImagePath, loaded.Order.Slots[0].CustomFrontImagePath);
-        Assert.Equal(File.ReadAllBytes(backPath), File.ReadAllBytes(loaded.Order.CustomCardbackImagePath!));
+        var back = loaded.Order.GroupBack("");
+        Assert.True(back.HasCustomImage);
+        Assert.NotEqual(back.CustomImagePath, loaded.Order.Slots[0].CustomFrontImagePath);
+        Assert.Equal(File.ReadAllBytes(backPath), File.ReadAllBytes(back.CustomImagePath!));
         Assert.Equal(File.ReadAllBytes(frontPath), File.ReadAllBytes(loaded.Order.Slots[0].CustomFrontImagePath!));
     }
 
@@ -328,9 +331,119 @@ public class ProjectSerializerTests : IDisposable
         ProjectSerializer.Save(new MpcProject { Order = order }, path);
         var loaded = ProjectSerializer.Load(path, _root);
 
-        Assert.Equal("BACK1", loaded.Order.CardbackId);
+        var back = loaded.Order.GroupBack("");
+        Assert.Equal("BACK1", back.Id);
+        Assert.False(back.HasCustomImage);
+        Assert.Null(back.Name);
+        Assert.Null(loaded.Order.CardbackId);
+    }
+
+    [Fact]
+    public void RoundTrip_GroupBacks_SurviveWithCustomImageAfterSourceIsDeleted()
+    {
+        var backPath = NewFile("group-back.png", "group-back-bytes");
+        var order = new MpcOrder();
+        order.GroupBacks["A"] = new CardBack("BACKDRIVE", "Placeholder Back", "placeholder query", backPath);
+        order.GroupBacks["B"] = new CardBack("BACK2");
+        order.Slots.Add(new CardSlot { FrontId = "DRIVE1", FrontName = "Card A.png", SourceFile = "A" });
+        order.Slots.Add(new CardSlot { FrontId = "DRIVE2", FrontName = "Card B.png", SourceFile = "B" });
+
+        var path = ProjectPath();
+        ProjectSerializer.Save(new MpcProject { Order = order, EmptyExplicitGroups = ["Empty"] }, path);
+        var expectedBytes = File.ReadAllBytes(backPath);
+        File.Delete(backPath);
+        var loaded = ProjectSerializer.Load(path, _root);
+
+        var a = loaded.Order.GroupBack("A");
+        Assert.Equal("BACKDRIVE", a.Id);
+        Assert.Equal("Placeholder Back", a.Name);
+        Assert.Equal("placeholder query", a.Query);
+        Assert.Equal(expectedBytes, File.ReadAllBytes(a.CustomImagePath!));
+        Assert.Equal(new CardBack("BACK2"), loaded.Order.GroupBack("B"));
+        Assert.True(loaded.Order.GroupBack("Empty").IsEmpty);
+        Assert.All(loaded.Order.Slots, s => Assert.False(s.HasBackOverride));
+    }
+
+    /// <summary>An override equal to its group back must stay an override, so moving the card keeps it.</summary>
+    [Fact]
+    public void RoundTrip_OverrideEqualToGroupBack_StaysAnOverride()
+    {
+        var order = new MpcOrder();
+        order.GroupBacks["A"] = new CardBack("BACK1");
+        order.Slots.Add(new CardSlot { FrontId = "DRIVE1", FrontName = "Card A.png", SourceFile = "A" });
+        order.Slots.Add(new CardSlot { FrontId = "DRIVE2", FrontName = "Card B.png", SourceFile = "A" });
+        order.Slots[0].SetBackOverride(new CardBack("BACK1"));
+
+        var path = ProjectPath();
+        ProjectSerializer.Save(new MpcProject { Order = order }, path);
+        var loaded = ProjectSerializer.Load(path, _root);
+
+        Assert.Equal("BACK1", loaded.Order.Slots[0].BackOverride?.Id);
+        Assert.False(loaded.Order.Slots[1].HasBackOverride);
+    }
+
+    [Fact]
+    public void Load_LegacyProject_GlobalBackBecomesEveryGroupsBack()
+    {
+        var order = new MpcOrder();
+        order.Slots.Add(new CardSlot { FrontId = "DRIVE1", FrontName = "Card A.png", SourceFile = "A" });
+        order.Slots.Add(new CardSlot { FrontId = "DRIVE2", FrontName = "Card B.png", SourceFile = "B", BackId = "BACK2" });
+        var path = ProjectPath();
+        ProjectSerializer.Save(new MpcProject { Order = order, EmptyExplicitGroups = ["Empty"] }, path);
+        MakeLegacy(path, "BACK1");
+
+        var loaded = ProjectSerializer.Load(path, _root);
+
+        Assert.Equal(["BACK1", "BACK1", "BACK1"], new[] { "A", "B", "Empty" }.Select(g => loaded.Order.GroupBack(g).Id));
+        Assert.Equal("BACK2", loaded.Order.Slots[1].BackOverride?.Id);
+        Assert.Null(loaded.Order.CardbackId);
+    }
+
+    [Fact]
+    public void Load_LegacyCustomCardback_BecomesGroupCustomBack()
+    {
+        var imagePath = NewFile("legacy-back.png", "legacy-back-bytes");
+        var order = new MpcOrder();
+        order.Slots.Add(new CardSlot { FrontId = "DRIVE1", FrontName = "Card A.png", SourceFile = "A" });
+        var path = ProjectPath();
+        ProjectSerializer.Save(new MpcProject { Order = order }, path);
+        MakeLegacy(path, "legacy-back.png",
+            new XElement("cardbackPlaceholder", new XAttribute("id", "BACKDRIVE"), new XAttribute("name", "Placeholder Back")),
+            imagePath);
+
+        var loaded = ProjectSerializer.Load(path, _root);
+
+        var back = loaded.Order.GroupBack("A");
+        Assert.Equal("BACKDRIVE", back.Id);
+        Assert.Equal("Placeholder Back", back.Name);
+        Assert.Equal(File.ReadAllBytes(imagePath), File.ReadAllBytes(back.CustomImagePath!));
         Assert.False(loaded.Order.HasCustomCardback);
-        Assert.Null(loaded.Order.CardbackName);
+    }
+
+    /// <summary>Rewrites a saved project into the pre-group-back format: a global &lt;cardback&gt; and no &lt;groupBacks&gt;.</summary>
+    private static void MakeLegacy(string path, string cardback, XElement? placeholder = null, string? embeddedImage = null)
+    {
+        using var archive = ZipFile.Open(path, ZipArchiveMode.Update);
+        var entry = archive.GetEntry(ProjectSerializer.ProjectFileName)!;
+        XDocument doc;
+        using (var stream = entry.Open())
+        {
+            doc = XDocument.Load(stream);
+        }
+
+        entry.Delete();
+        doc.Root!.Element("groupBacks")!.Remove();
+        doc.Root.Element("order")!.Add(new XElement("cardback", cardback));
+        if (placeholder is not null) doc.Root.Add(placeholder);
+        using (var stream = archive.CreateEntry(ProjectSerializer.ProjectFileName).Open())
+        {
+            doc.Save(stream);
+        }
+
+        if (embeddedImage is not null)
+        {
+            archive.CreateEntryFromFile(embeddedImage, "images/" + Path.GetFileName(embeddedImage));
+        }
     }
 
     [Fact]

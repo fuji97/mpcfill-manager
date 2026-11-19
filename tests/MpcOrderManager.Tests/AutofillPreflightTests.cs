@@ -38,6 +38,28 @@ public sealed class AutofillPreflightTests
     }
 
     [Fact]
+    public void BuildImageRequests_CustomCardBack_IsRequestedAndResolvedByItsFile()
+    {
+        const string backPath = @"C:\backs\mine.png";
+        var order = new MpcOrderManager.Models.MpcOrder { CardbackId = "GLOBAL" };
+        for (var i = 0; i < 3; i++)
+            order.Slots.Add(new() { FrontId = "front-" + i, FrontName = "Front " + i });
+        order.Slots[1].SetBackOverride(new("PLACEHOLDER", "Placeholder", null, backPath));
+        order.Slots[2].SetBackOverride(new("PLACEHOLDER", "Placeholder", null, backPath));
+
+        var requests = AutofillPreflight.BuildImageRequests(order);
+
+        // The placeholder id would fetch the wrong art from Drive.
+        Assert.DoesNotContain(requests, request => request.Id == "PLACEHOLDER");
+        var custom = Assert.Single(requests, request => request.Key == "back:" + backPath);
+        Assert.Equal([1, 2], custom.Slots);
+        Assert.Equal(backPath, AutofillPreflight.LocalImagePath(custom.Slot, order, custom.Id));
+        var global = Assert.Single(requests, request => request.Key == "back:GLOBAL");
+        Assert.Equal([0], global.Slots);
+        Assert.Null(AutofillPreflight.LocalImagePath(global.Slot, order, global.Id));
+    }
+
+    [Fact]
     public void LoadSkippingInvalidSlots_CompactsFrontsAndDropsOrphanedBacks()
     {
         const string xml = """

@@ -34,6 +34,14 @@ public static class AutofillPreflight
             Add("front:" + (slot.HasCustomFrontImage ? slot.CustomFrontImagePath : slot.FrontId),
                 slot, slot.FrontId, slot.FrontName, slotIndex);
 
+            if (slot.HasCustomBackImage)
+            {
+                // Keyed and identified by the file: the placeholder id would fetch the wrong art.
+                Add("back:" + slot.CustomBackImagePath, slot, slot.CustomBackImagePath!,
+                    slot.CustomBackName ?? slot.BackName, slotIndex);
+                continue;
+            }
+
             var backId = slot.BackId ?? order.CardbackId;
             var backName = slot.BackName ?? order.CardbackName;
             if (!string.IsNullOrWhiteSpace(backId))
@@ -54,6 +62,22 @@ public static class AutofillPreflight
             }
             request.Slots.Add(slotIndex);
         }
+    }
+
+    /// <summary>
+    /// The local file behind an image request, or null when it must come from Drive: a card's
+    /// custom back (requested by its path), its custom front (by placeholder id), or the order's
+    /// custom global back (requested without a slot).
+    /// </summary>
+    public static string? LocalImagePath(CardSlot? slot, MpcOrder order, string imageId)
+    {
+        if (slot?.HasCustomBackImage == true && string.Equals(slot.CustomBackImagePath, imageId, StringComparison.Ordinal))
+            return slot.CustomBackImagePath;
+        if (slot?.HasCustomFrontImage == true && string.Equals(slot.FrontId, imageId, StringComparison.Ordinal))
+            return slot.CustomFrontImagePath;
+        if (slot is null && order.HasCustomCardback && string.Equals(order.CardbackId, imageId, StringComparison.Ordinal))
+            return order.CustomCardbackImagePath;
+        return null;
     }
 
     private static void Validate(MpcOrder order, AutofillOptions options)

@@ -33,14 +33,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     // Partial properties (not fields) so the CsWinRT generators emit correct WinRT marshalling.
     [ObservableProperty] public partial string Status { get; set; } = "Open one or more MPC Autofill order XML files to begin.";
     [ObservableProperty] public partial bool IsBusy { get; set; }
-    [ObservableProperty] public partial string? CardbackId { get; set; }
-    [ObservableProperty] public partial string? CustomCardbackImagePath { get; set; }
-    [ObservableProperty] public partial string? CardbackName { get; set; }
-    [ObservableProperty] public partial string? CardbackQuery { get; set; }
     [ObservableProperty] public partial string Stock { get; set; } = OrderDetails.DefaultStock;
     [ObservableProperty] public partial bool Foil { get; set; }
     [ObservableProperty] public partial int MissingCount { get; set; }
-    [ObservableProperty] public partial bool HasMissingGlobalCardback { get; set; }
+    [ObservableProperty] public partial bool HasMissingGroupBack { get; set; }
     [ObservableProperty] public partial bool HasCards { get; set; }
     [ObservableProperty] public partial bool ShowOnlyCustomBacks { get; set; }
     [ObservableProperty] public partial bool ShowOnlyInvalidCards { get; set; }
@@ -80,8 +76,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             _appSettings = _appSettings with { CardSizeStep = CardLayout.SizeStep };
             _appSettingsStore.Save(_appSettings);
         };
-        Cards.CollectionChanged += (_, _) =>
+        Cards.CollectionChanged += (_, e) =>
         {
+            // A card arriving in a group with no back yet is a new user-created group (batch
+            // import, dropped links): it starts with the default card back.
+            if (e.NewItems is not null)
+            {
+                foreach (CardSlotViewModel card in e.NewItems)
+                {
+                    _groupBacks.TryAdd(card.SourceFile, DefaultCardBack);
+                }
+            }
+
             SynchronizeSelectionObservers();
             unchecked { _validationVersion++; }
             HasCards = Cards.Count > 0;
@@ -164,24 +170,53 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         return result.Found.TryGetValue(driveId, out var found) ? found : null;
     }
 
-    /// <summary>The order-level back can only be shown once a file has supplied one.</summary>
-    public bool HasCardback => !string.IsNullOrWhiteSpace(CardbackId);
+    // Each group's back, keyed like CardSlot.SourceFile. Never copied into CardSlot.BackId, so
+    // card back overrides stay distinguishable and a moved card adopts its new group's back.
+    private readonly Dictionary<string, CardBack> _groupBacks = new(StringComparer.Ordinal);
 
-    /// <summary>True when the global back is a user-supplied local image rather than a Drive id.</summary>
-    public bool HasCustomCardback => !string.IsNullOrWhiteSpace(CustomCardbackImagePath);
+    /// <summary>The back every newly created group starts with; app-wide, in app-settings.json.</summary>
+    public CardBack DefaultCardBack => _appSettings.DefaultCardBack ?? CardBack.None;
+
+    public CardBack GroupBack(string group) => _groupBacks.TryGetValue(group, out var back) ? back : DefaultCardBack;
+
+    /// <summary>Sets one group's back; card back overrides of its cards stay.</summary>
+    public void SetGroupBack(string group, CardBack back)
+    {
+        ApplyGroupBack(group, back);
+
+        MarkDirty();
+        unchecked { _validationVersion++; }
+        _ = ValidateAgainstApiAsync();
+    }
+
+    private void ApplyGroupBack(string group, CardBack back)
+    {
+        _groupBacks[group] = back;
+        if (_groupsBySourceFile.TryGetValue(group, out var groupVm))
+        {
+            groupVm.SetBack(back, _imageCache);
+        }
+    }
 
     /// <summary>
-    /// Points the global back at a local file and, together, the placeholder identity it
-    /// "pretends to be" — mirrors <see cref="CardSlotViewModel.SetCustomImageWithPlaceholder"/>
-    /// for the order-level back.
+    /// Replaces the default card back, copying a custom image into app data so it survives the
+    /// original file moving. Existing groups keep their back. Returns the previous default.
     /// </summary>
-    public void SetCustomCardback(string path, string placeholderId, string? placeholderName, string? placeholderQuery)
+    public CardBack SetDefaultCardBack(CardBack back)
     {
-        CustomCardbackImagePath = path;
-        CardbackId = placeholderId;
-        CardbackName = string.IsNullOrWhiteSpace(placeholderName) ? placeholderId : placeholderName;
-        CardbackQuery = placeholderQuery;
+        var previous = DefaultCardBack;
+        if (back.HasCustomImage)
+        {
+            back = back with { CustomImagePath = _appSettingsStore.CopyCardbackImage(back.CustomImagePath!) };
+        }
+
+        _appSettings = _appSettings with { DefaultCardBack = back };
+        _appSettingsStore.Save(_appSettings);
+        return previous;
     }
+
+    /// <summary>Groups whose back prints the same image as <paramref name="back"/>, in group order.</summary>
+    public List<string> GroupsUsing(CardBack back) => GroupNames.Where(group => GroupBack(group).IsSameAs(back)).ToList();
 
     /// <summary>Searches mpcfill.com's catalogue for alternate art. See <see cref="MpcFillApiClient.SearchAsync"/>.</summary>
     public Task<IReadOnlyList<string>> SearchImagesAsync(
@@ -250,7 +285,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public Visibility InvalidCardsVisibility => HasInvalidCards ? Visibility.Visible : Visibility.Collapsed;
 
-    public bool CanExport => HasCards && !HasMissingGlobalCardback && !IsBusy;
+    public bool CanExport => HasCards && !HasMissingGroupBack && !IsBusy;
 
     public bool CanEdit => !IsBusy;
 
@@ -265,8 +300,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>Text for the destructive selection action, including the current count.</summary>
     public string RemoveSelectedLabel => $"Remove {SelectedCardCount} selected";
 
-    public string MissingMessage => HasMissingGlobalCardback
-        ? $"{MissingCount} card image id(s) are not recognised by mpcfill.com. The global card back is missing and must be replaced before export."
+    public string MissingMessage => HasMissingGroupBack
+        ? $"{MissingCount} card image id(s) are not recognised by mpcfill.com. A group card back is missing and must be replaced before export."
         : $"{MissingCount} card image id(s) are not recognised by mpcfill.com — likely dead Google Drive links.";
 
     /// <summary>An order past 612 cards cannot be submitted as a single MPC project.</summary>
@@ -338,13 +373,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Loads orders and merges them. When the files disagree on the global cardback the
-    /// caller is asked to choose via <paramref name="resolveCardback"/>. A path present in
+    /// Loads orders and merges them into the working set. Each opened file becomes a group whose
+    /// back is the file's &lt;cardback&gt; (or the default card back); a file opened into an existing
+    /// group with another back pins its cards' own back as card back overrides. A path present in
     /// <paramref name="groupNames"/> loads into that group instead of one named after the file.
     /// </summary>
     public async Task LoadFilesAsync(
         IReadOnlyList<string> paths,
-        Func<IReadOnlyList<CardbackOption>, Task<CardbackOption?>> resolveCardback,
         IReadOnlyDictionary<string, string>? groupNames = null)
     {
         if (paths.Count == 0)
@@ -390,48 +425,24 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            // Include what is already on screen so opening more files adds to the order.
-            if (Cards.Count > 0)
+            // The current working set comes first, group backs of empty explicit groups included,
+            // so opening more files adds to it and same-named groups keep their back.
+            orders.Insert(0, BuildOrder());
+            var merged = OrderMerger.Merge(orders, DefaultCardBack, new OrderDetails { Stock = Stock, Foil = Foil });
+
+            _groupBacks.Clear();
+            foreach (var (group, back) in merged.GroupBacks)
             {
-                orders.Insert(0, BuildCurrentOrder());
+                _groupBacks[group] = back;
             }
 
-            var options = OrderMerger.FindCardbackOptions(orders);
-            var chosen = options.Count switch
-            {
-                0 => null,
-                1 => options[0],
-                _ => await resolveCardback(options).ConfigureAwait(true),
-            };
-
-            if (options.Count > 1 && chosen is null)
-            {
-                Status = "Merge cancelled.";
-                return;
-            }
-
-            MpcOrder merged;
-            try
-            {
-                merged = OrderMerger.Merge(orders, chosen, new OrderDetails { Stock = Stock, Foil = Foil });
-            }
-            catch (UnsupportedCardbackMergeException ex)
-            {
-                Status = $"Cannot merge: {ex.Message}";
-                return;
-            }
-
-            CardbackId = merged.CardbackId;
-            CustomCardbackImagePath = merged.CustomCardbackImagePath;
-            CardbackName = merged.CardbackName;
-            CardbackQuery = merged.CardbackQuery;
             ReplaceCards(merged.Slots);
 
             LoadedFiles.Clear();
             LoadedFiles.AddRange(merged.SourceFiles);
 
             // Newly opened paths, plus whatever was already tracked for cards carried over
-            // from the current screen (BuildCurrentOrder above has no path of its own to add).
+            // from the current screen (BuildOrder above has no path of its own to add).
             LoadedFilePaths.AddRange(paths.Select(path =>
                 groupNames is not null && groupNames.TryGetValue(path, out var groupName)
                     ? groupName
@@ -456,14 +467,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var cts = _validationCts = new CancellationTokenSource();
         var version = _validationVersion;
         var cards = Cards.ToList();
-        var cardbackId = CardbackId;
-        var hasCustomCardback = HasCustomCardback;
+        var groupBackIds = GroupNames.Select(GroupBack)
+            .Where(back => !back.HasCustomImage && !back.IsEmpty)
+            .Select(back => back.Id!.Trim())
+            .ToHashSet(StringComparer.Ordinal);
 
         try
         {
             var ids = cards.Where(c => !c.Slot.HasCustomFrontImage).Select(c => c.Slot.FrontId)
                 .Concat(cards.Where(c => c.Slot.BackId is not null && !c.Slot.HasCustomBackImage).Select(c => c.Slot.BackId!))
-                .Append(!hasCustomCardback && !string.IsNullOrWhiteSpace(cardbackId) ? cardbackId : null)
+                .Concat(groupBackIds)
                 .OfType<string>()
                 .Where(id => !string.IsNullOrWhiteSpace(id))
                 .Distinct(StringComparer.Ordinal)
@@ -482,7 +495,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     }
                     MissingCount = 0;
                     InvalidCardCount = 0;
-                    HasMissingGlobalCardback = false;
+                    HasMissingGroupBack = false;
                 }
                 return;
             }
@@ -517,11 +530,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 }
             }
 
-            HasMissingGlobalCardback = !hasCustomCardback
-                && !string.IsNullOrWhiteSpace(cardbackId)
-                && missing.Contains(cardbackId);
+            var missingGroupBacks = groupBackIds.Count(missing.Contains);
+            HasMissingGroupBack = missingGroupBacks > 0;
             MissingCount = cards.Sum(c => (c.IsMissingFromApi ? 1 : 0) + (c.IsBackMissingFromApi ? 1 : 0))
-                + (HasMissingGlobalCardback ? 1 : 0);
+                + missingGroupBacks;
             InvalidCardCount = HasAppliedGlobalFilters ? cards.Count(c => c.IsInvalid) : 0;
             RefreshDisplayedCards();
             if (MissingCount > 0)
@@ -562,7 +574,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// Resets the view model to the same state it has on startup — empty cards, no
-    /// global cardback, default stock/foil, no explicit groups, not dirty. Used by "New project"
+    /// group backs, default stock/foil, no explicit groups, not dirty. Used by "New project"
     /// so it does not inherit a previous project's global settings.
     /// </summary>
     public void Reset()
@@ -582,16 +594,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         LoadedFiles.Clear();
         LoadedFilePaths.Clear();
 
-        CardbackId = null;
-        CustomCardbackImagePath = null;
-        CardbackName = null;
-        CardbackQuery = null;
+        _groupBacks.Clear();
         Stock = OrderDetails.DefaultStock;
         Foil = false;
 
         MissingCount = 0;
         InvalidCardCount = 0;
-        HasMissingGlobalCardback = false;
+        HasMissingGroupBack = false;
         HasAppliedGlobalFilters = false;
         QuickSearchText = string.Empty;
         ShowOnlyCustomBacks = false;
@@ -617,6 +626,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         _explicitGroups.Add(name);
+        _groupBacks[name] = DefaultCardBack;
         _groupOrder.Add(name);
         RebuildGroups();
         MarkDirty();
@@ -635,6 +645,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         _explicitGroups.Remove(sourceFile);
+        _groupBacks.Remove(sourceFile);
         _groupOrder.Remove(sourceFile);
         LoadedFiles.Remove(sourceFile);
         LoadedFilePaths.Remove(sourceFile);
@@ -669,6 +680,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (_explicitGroups.Remove(oldName))
         {
             _explicitGroups.Add(newName);
+        }
+
+        if (_groupBacks.Remove(oldName, out var back))
+        {
+            _groupBacks[newName] = back;
         }
 
         var orderIndex = _groupOrder.IndexOf(oldName);
@@ -777,7 +793,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         PruneProvenance();
         // ApplyCardOrder raises no change when the flat order is already right, yet groups changed.
         RefreshDisplayedCards();
-        IsDirty = true;
+        MarkDirty();
         Status = $"Moved {toMove.Count} card(s) to \"{targetGroup}\".";
     }
 
@@ -828,7 +844,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     public MpcProject BuildProject()
     {
-        var order = BuildCurrentOrder();
+        var order = BuildOrder();
         for (var i = 0; i < order.Slots.Count; i++)
         {
             order.Slots[i] = order.Slots[i].Clone();
@@ -888,10 +904,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _applyingProject = true;
         try
         {
-            CardbackId = order.CardbackId;
-            CustomCardbackImagePath = order.CustomCardbackImagePath;
-            CardbackName = order.CardbackName;
-            CardbackQuery = order.CardbackQuery;
+            // Before ReplaceCards, so arriving cards find their group's back instead of the default.
+            _groupBacks.Clear();
+            foreach (var group in order.Slots.Select(s => s.SourceFile).Concat(project.EmptyExplicitGroups))
+            {
+                _groupBacks[group] = order.GroupBack(group);
+            }
+
             Stock = order.Details.Stock;
             Foil = order.Details.Foil;
 
@@ -925,7 +944,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public void ExportTo(string path)
     {
-        ThrowIfGlobalCardbackMissing();
+        ThrowIfGroupBackMissing();
         var order = BuildCurrentOrder();
         OrderXmlSerializer.Save(order, path, useCustomCardbackPlaceholderId: true);
         Status = $"Exported {order.Quantity} cards (bracket {BracketCalculator.ForQuantity(order.Quantity)}) to {Path.GetFileName(path)}.";
@@ -942,8 +961,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         IsBusy = true;
         try
         {
-            ThrowIfGlobalCardbackMissing();
-            await RestoreCustomCardbackNameAsync(cancellationToken);
+            ThrowIfGroupBackMissing();
+            await RestoreCustomCardbackNamesAsync(cancellationToken);
             var order = BuildCurrentOrder();
             var exporter = new OrderPackageExporter();
 
@@ -969,36 +988,43 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    private async Task RestoreCustomCardbackNameAsync(CancellationToken cancellationToken)
+    // A custom back whose placeholder has no catalogue name yet would export as "<id>.png".
+    private async Task RestoreCustomCardbackNamesAsync(CancellationToken cancellationToken)
     {
-        if (!HasCustomCardback || string.IsNullOrWhiteSpace(CardbackId)
-            || (!string.IsNullOrWhiteSpace(CardbackName) && !string.Equals(CardbackName, CardbackId, StringComparison.Ordinal)))
+        foreach (var group in GroupNames.ToList())
         {
-            return;
-        }
+            var back = GroupBack(group);
+            if (!back.HasCustomImage || string.IsNullOrWhiteSpace(back.Id)
+                || (!string.IsNullOrWhiteSpace(back.Name) && !string.Equals(back.Name, back.Id, StringComparison.Ordinal)))
+            {
+                continue;
+            }
 
-        var info = await LookupCardInfoAsync(CardbackId, cancellationToken);
-        if (!string.IsNullOrWhiteSpace(info?.Name))
-        {
-            CardbackName = info.Name;
+            var info = await LookupCardInfoAsync(back.Id, cancellationToken);
+            if (!string.IsNullOrWhiteSpace(info?.Name))
+            {
+                // Lookup-derived metadata backfilled after load: not a user edit, so not dirty.
+                ApplyGroupBack(group, back with { Name = info.Name });
+            }
         }
     }
 
-    public MpcOrder BuildCurrentOrder()
+    /// <summary>The working set with every group's back: what a project saves and opening files merges into.</summary>
+    private MpcOrder BuildOrder()
     {
-        var order = new MpcOrder
-        {
-            CardbackId = CardbackId,
-            CustomCardbackImagePath = CustomCardbackImagePath,
-            CardbackName = CardbackName,
-            CardbackQuery = CardbackQuery,
-            Details = { Stock = Stock, Foil = Foil },
-        };
-
+        var order = new MpcOrder { Details = { Stock = Stock, Foil = Foil } };
         order.SourceFiles.AddRange(LoadedFiles);
         order.Slots.AddRange(Cards.Select(c => c.Slot));
+        foreach (var group in Cards.Select(c => c.SourceFile).Concat(_explicitGroups).Distinct(StringComparer.Ordinal))
+        {
+            order.GroupBacks[group] = GroupBack(group);
+        }
+
         return order;
     }
+
+    /// <summary>The export view: group backs resolved to one &lt;cardback&gt; plus per-card overrides.</summary>
+    public MpcOrder BuildCurrentOrder() => BuildOrder().WithResolvedBacks();
 
     private void ReplaceCards(IEnumerable<CardSlot> slots)
     {
@@ -1124,6 +1150,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             _groupsBySourceFile[sourceFile] = groupVm;
         }
 
+        groupVm.SetBack(GroupBack(sourceFile), _imageCache);
         groupVm.Cards.Clear();
         foreach (var card in items)
         {
@@ -1294,6 +1321,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             LoadedFiles.RemoveAt(i);
             if (i < LoadedFilePaths.Count) LoadedFilePaths.RemoveAt(i);
         }
+
+        // A group that no longer exists drops its back, so a later group of that name starts fresh.
+        foreach (var group in _groupBacks.Keys.Where(g => !activeGroups.Contains(g) && !_explicitGroups.Contains(g)).ToList())
+        {
+            _groupBacks.Remove(group);
+        }
     }
     partial void OnStockChanged(string value)
     {
@@ -1301,22 +1334,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SummaryText));
     }
     partial void OnFoilChanged(bool value) => MarkDirty();
-    partial void OnCardbackIdChanged(string? value)
-    {
-        MarkDirty();
-        OnPropertyChanged(nameof(HasCardback));
-        unchecked { _validationVersion++; }
-        _ = ValidateAgainstApiAsync();
-    }
-    partial void OnCustomCardbackImagePathChanged(string? value)
-    {
-        MarkDirty();
-        OnPropertyChanged(nameof(HasCustomCardback));
-        unchecked { _validationVersion++; }
-        _ = ValidateAgainstApiAsync();
-    }
-
-
 
     partial void OnMissingCountChanged(int value)
     {
@@ -1352,7 +1369,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanSaveProject));
     }
 
-    partial void OnHasMissingGlobalCardbackChanged(bool value)
+    partial void OnHasMissingGroupBackChanged(bool value)
     {
         OnPropertyChanged(nameof(CanExport));
         OnPropertyChanged(nameof(HasMissing));
@@ -1367,10 +1384,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanSaveProject));
     }
 
-    private void ThrowIfGlobalCardbackMissing()
+    private void ThrowIfGroupBackMissing()
     {
-        if (HasMissingGlobalCardback)
-            throw new InvalidOperationException("The global cardback is missing from mpcfill.com. Choose a replacement before exporting.");
+        if (HasMissingGroupBack)
+            throw new InvalidOperationException("A group card back is missing from mpcfill.com. Choose a replacement before exporting.");
     }
 
     public void Dispose()
