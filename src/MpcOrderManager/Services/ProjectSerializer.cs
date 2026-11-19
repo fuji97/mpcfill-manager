@@ -176,21 +176,10 @@ public static class ProjectSerializer
                 continue;
             }
 
-            var archiveFileName = Path.GetFileName(fileName);
-            if (!extractedByFileName.TryGetValue(archiveFileName, out var extractedPath))
+            // An unreadable image was skipped at save time; leave the slot pointing at Drive.
+            if (ExtractEmbedded(fileName) is not { } extractedPath)
             {
-                var entry = archive.GetEntry($"{ImagesFolderName}/{archiveFileName}");
-                if (entry is null)
-                {
-                    // The image was unreadable at save time and got skipped; leave the slot
-                    // pointing at Drive rather than fabricate a path that doesn't exist.
-                    continue;
-                }
-
-                Directory.CreateDirectory(extractDirectory);
-                extractedPath = Path.Combine(extractDirectory, archiveFileName);
-                ExtractImage(entry, extractedPath);
-                extractedByFileName[archiveFileName] = extractedPath;
+                continue;
             }
 
             order.Slots[slotIndex].CustomFrontImagePath = extractedPath;
@@ -204,19 +193,9 @@ public static class ProjectSerializer
                 continue;
             }
 
-            var archiveFileName = Path.GetFileName(fileName);
-            if (!extractedByFileName.TryGetValue(archiveFileName, out var extractedPath))
+            if (ExtractEmbedded(fileName) is not { } extractedPath)
             {
-                var entry = archive.GetEntry($"{ImagesFolderName}/{archiveFileName}");
-                if (entry is null)
-                {
-                    continue;
-                }
-
-                Directory.CreateDirectory(extractDirectory);
-                extractedPath = Path.Combine(extractDirectory, archiveFileName);
-                ExtractImage(entry, extractedPath);
-                extractedByFileName[archiveFileName] = extractedPath;
+                continue;
             }
 
             order.Slots[slotIndex].CustomBackImagePath = extractedPath;
@@ -284,17 +263,9 @@ public static class ProjectSerializer
         // the signal used here is whether that exact text matches an image actually embedded in
         // this archive's images/ folder.
         if (!string.IsNullOrWhiteSpace(order.CardbackId)
-            && archive.GetEntry($"{ImagesFolderName}/{order.CardbackId}") is { } cardbackEntry)
+            && archive.GetEntry($"{ImagesFolderName}/{order.CardbackId}") is not null)
         {
-            if (!extractedByFileName.TryGetValue(order.CardbackId, out var extractedCardbackPath))
-            {
-                Directory.CreateDirectory(extractDirectory);
-                extractedCardbackPath = Path.Combine(extractDirectory, Path.GetFileName(cardbackEntry.FullName));
-                ExtractImage(cardbackEntry, extractedCardbackPath);
-                extractedByFileName[order.CardbackId] = extractedCardbackPath;
-            }
-
-            order.CustomCardbackImagePath = extractedCardbackPath;
+            order.CustomCardbackImagePath = ExtractEmbedded(order.CardbackId);
 
             var placeholder = root.Element("cardbackPlaceholder");
             // project.xml uses the embedded image filename in <cardback> so it can find the

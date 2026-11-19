@@ -186,15 +186,20 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>Sets one group's back; card back overrides of its cards stay.</summary>
     public void SetGroupBack(string group, CardBack back)
     {
+        ApplyGroupBack(group, back);
+
+        MarkDirty();
+        unchecked { _validationVersion++; }
+        _ = ValidateAgainstApiAsync();
+    }
+
+    private void ApplyGroupBack(string group, CardBack back)
+    {
         _groupBacks[group] = back;
         if (_groupsBySourceFile.TryGetValue(group, out var groupVm))
         {
             groupVm.SetBack(back, _imageCache);
         }
-
-        MarkDirty();
-        unchecked { _validationVersion++; }
-        _ = ValidateAgainstApiAsync();
     }
 
     /// <summary>
@@ -1002,7 +1007,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             var info = await LookupCardInfoAsync(back.Id, cancellationToken);
             if (!string.IsNullOrWhiteSpace(info?.Name))
             {
-                _groupBacks[group] = back with { Name = info.Name };
+                // Lookup-derived metadata backfilled after load: not a user edit, so not dirty.
+                ApplyGroupBack(group, back with { Name = info.Name });
             }
         }
     }
