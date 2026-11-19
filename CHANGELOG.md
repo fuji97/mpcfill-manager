@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.4.0](https://github.com/fuji97/mpcfill-manager/compare/v0.3.0...v0.4.0) (2026-11-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cardback:** card backs are per group; the global project back and the conflict dialog are removed, and new projects use the <groupBacks> format.
+
+### Features
+
+* **cardback:** move card backs to groups with an app-wide default ([#42](https://github.com/fuji97/mpcfill-manager/issues/42)) ([fed1322](https://github.com/fuji97/mpcfill-manager/commit/fed13225e60a1ef7193a1806ee0322f93984d89d))
+* **cards:** add card context actions, click-to-update, card sizes, and sticky group headers ([#41](https://github.com/fuji97/mpcfill-manager/issues/41)) ([f27fa3f](https://github.com/fuji97/mpcfill-manager/commit/f27fa3f59ccaaa2722356e7f73a0d4714f51669c))
+* **project:** restore the last session and mark unsaved changes ([#40](https://github.com/fuji97/mpcfill-manager/issues/40)) ([ea8d3e7](https://github.com/fuji97/mpcfill-manager/commit/ea8d3e71a4e4c7a258e63654bd08d21a906d9d4c))
+* **scryfall:** bind cards to Scryfall and add cards from it ([e8fcc56](https://github.com/fuji97/mpcfill-manager/commit/e8fcc563b2f419fbaf1b5dec7b0b2223da2245da))
+
+
+### Bug Fixes
+
+* **ui:** correct title bar scaling, hide accelerator tooltips, and repair deck import ([#39](https://github.com/fuji97/mpcfill-manager/issues/39)) ([e4c57a5](https://github.com/fuji97/mpcfill-manager/commit/e4c57a567d0214c52c7faab985eee3df268baf7a))
+
 ## [0.3.0](https://github.com/fuji97/mpcfill-manager/compare/v0.2.0...v0.3.0) (2026-11-16)
 
 
