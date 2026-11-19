@@ -215,14 +215,42 @@ public sealed partial class CardSlotViewModel : ObservableObject
 
     partial void OnShowingBackChanged(bool value)
     {
-        var customPath = value ? Slot.CustomBackImagePath : Slot.CustomFrontImagePath;
-        var customName = value ? Slot.CustomBackName : Slot.CustomFrontName;
-        DisplayName = PrettyName(!string.IsNullOrWhiteSpace(customPath)
-            ? customName ?? Path.GetFileName(customPath)
-            : value ? Slot.BackName : Slot.FrontName);
+        DisplayName = FaceDisplayName(value);
         OnPropertyChanged(nameof(CurrentImageId));
         OnPropertyChanged(nameof(FlipTooltip));
         Image = null;
+        _ = LoadImageAsync();
+    }
+
+    private string FaceDisplayName(bool back)
+    {
+        var customPath = back ? Slot.CustomBackImagePath : Slot.CustomFrontImagePath;
+        var customName = back ? Slot.CustomBackName : Slot.CustomFrontName;
+        return PrettyName(!string.IsNullOrWhiteSpace(customPath)
+            ? customName ?? Path.GetFileName(customPath)
+            : back ? Slot.BackName : Slot.FrontName);
+    }
+
+    /// <summary>Puts an undo/redo state's content back into this card; reloads the tile only if it changed.</summary>
+    public void RestoreSlot(CardSlot state)
+    {
+        if (Slot.HasSameContent(state))
+        {
+            return;
+        }
+
+        Slot.CopyFrom(state);
+        if (ShowingBack && !Slot.HasBackOverride)
+        {
+            ShowingBack = false; // its own handler reloads; the load below then no-ops
+        }
+
+        DisplayName = FaceDisplayName(ShowingBack);
+        OnPropertyChanged(string.Empty); // every Slot-derived property (SourceFile, FlipVisibility, CurrentImageId, …)
+        CancelLoad();
+        IsLoading = false;
+        Image = null;
+        ImageFailed = false;
         _ = LoadImageAsync();
     }
 

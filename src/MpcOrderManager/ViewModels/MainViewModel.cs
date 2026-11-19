@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -27,6 +28,23 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     // Set while a project/session is applied, so loading never marks it dirty.
     private bool _applyingProject;
     private int _changeCount;
+
+    // Undo/redo: snapshots of project content, one step per dispatcher turn of MarkDirty() calls (ADR 0003).
+    private sealed record HistoryState(
+        IReadOnlyList<(CardSlotViewModel Card, CardSlot Slot)> Cards,
+        IReadOnlyDictionary<string, CardBack> GroupBacks,
+        IReadOnlyList<string> ExplicitGroups,
+        IReadOnlyList<string> GroupOrder,
+        IReadOnlyList<string> LoadedFiles,
+        IReadOnlyList<string> LoadedFilePaths,
+        string Stock,
+        bool Foil);
+
+    private readonly UndoHistory<HistoryState> _history = new(50);
+    private HistoryState _historyBaseline = null!; // set by ResetHistory() at the end of the constructor
+    private HistoryState? _savedHistoryState;      // baseline matching the project file; null = none
+    private bool _historyCommitPending;
+    private bool _restoringHistory;
 
     /// <summary>Raised after every change to saved project content; drives the session autosave.</summary>
     public event EventHandler? ProjectChanged;
@@ -93,6 +111,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 }
             }
 
+            // History keeps removed tiles alive; they reload when realised again, as on scroll.
+            // Remove only: Move also fills OldItems.
+            if (e.Action == NotifyCollectionChangedAction.Remove && e.OldItems is not null)
+            {
+                foreach (CardSlotViewModel card in e.OldItems)
+                {
+                    card.Image = null;
+                }
+            }
+
             SynchronizeSelectionObservers();
             unchecked { _validationVersion++; }
             HasCards = Cards.Count > 0;
@@ -106,6 +134,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             NotifySelectionChanged();
             RefreshDisplayedCards();
         };
+        ResetHistory();
     }
 
     public ObservableCollection<CardSlotViewModel> Cards { get; } = [];
@@ -372,6 +401,111 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         unchecked { _changeCount++; }
         IsDirty = true;
         ProjectChanged?.Invoke(this, EventArgs.Empty);
+        if (_restoringHistory || _historyCommitPending) return;
+        _historyCommitPending = _dispatcher.TryEnqueue(DispatcherQueuePriority.Low, CommitHistoryStep);
+    }
+
+    private HistoryState CaptureHistoryState() => new(
+        Cards.Select(c => (c, c.Slot.Clone())).ToList(),
+        new Dictionary<string, CardBack>(_groupBacks, StringComparer.Ordinal),
+        _explicitGroups.ToList(),
+        _groupOrder.ToList(),
+        LoadedFiles.ToList(),
+        LoadedFilePaths.ToList(),
+        Stock,
+        Foil);
+
+    private void CommitHistoryStep()
+    {
+        if (!_historyCommitPending) return;
+        _historyCommitPending = false;
+        _history.Record(_historyBaseline);
+        _historyBaseline = CaptureHistoryState();
+        NotifyHistoryChanged();
+    }
+
+    private void FlushHistory()
+    {
+        if (_historyCommitPending) CommitHistoryStep();
+    }
+
+    // Clearing the pending flag also cancels a commit queued by earlier mutations: it finds the flag off.
+    private void ResetHistory()
+    {
+        _historyCommitPending = false;
+        _history.Clear();
+        _historyBaseline = CaptureHistoryState();
+        _savedHistoryState = IsDirty ? null : _historyBaseline;
+        NotifyHistoryChanged();
+    }
+
+    public bool CanUndo => !IsBusy && _history.CanUndo;
+
+    public bool CanRedo => !IsBusy && _history.CanRedo;
+
+    public void Undo() => StepHistory(undo: true);
+
+    public void Redo() => StepHistory(undo: false);
+
+    private void NotifyHistoryChanged()
+    {
+        OnPropertyChanged(nameof(CanUndo));
+        OnPropertyChanged(nameof(CanRedo));
+    }
+
+    private void StepHistory(bool undo)
+    {
+        FlushHistory();
+        if (IsBusy) return;
+
+        var target = undo ? _history.Undo(_historyBaseline) : _history.Redo(_historyBaseline);
+        if (target is null) return;
+
+        RestoreHistoryState(target);
+        _historyBaseline = target;
+        IsDirty = !ReferenceEquals(target, _savedHistoryState);
+        ProjectChanged?.Invoke(this, EventArgs.Empty); // after IsDirty, so the autosave sees the final flag
+        Status = undo ? "Undid the last change." : "Redid the change.";
+        NotifyHistoryChanged();
+    }
+
+    private void RestoreHistoryState(HistoryState s)
+    {
+        _restoringHistory = true;
+        try
+        {
+            // Before the card changes, so the Cards.CollectionChanged handler's _groupBacks.TryAdd adds nothing.
+            _groupBacks.Clear();
+            foreach (var (group, back) in s.GroupBacks) _groupBacks[group] = back;
+            _explicitGroups.Clear();
+            _explicitGroups.UnionWith(s.ExplicitGroups);
+            _groupOrder.Clear();
+            _groupOrder.AddRange(s.GroupOrder);
+            LoadedFiles.Clear();
+            LoadedFiles.AddRange(s.LoadedFiles);
+            LoadedFilePaths.Clear();
+            LoadedFilePaths.AddRange(s.LoadedFilePaths);
+            Stock = s.Stock;
+            Foil = s.Foil;
+
+            foreach (var (card, slot) in s.Cards) card.RestoreSlot(slot);
+            ApplyCardOrder(s.Cards.Select(e => e.Card).ToList());
+            for (var i = Cards.Count - 1; i >= s.Cards.Count; i--)
+            {
+                Cards[i].CancelLoad();
+                Cards.RemoveAt(i);
+            }
+
+            Reindex();
+            RefreshDisplayedCards(); // SourceFile-only changes raise no collection change
+            unchecked { _validationVersion++; }
+            _ = ValidateAgainstApiAsync();
+            MarkDirty(); // bumps _changeCount so an in-flight save cannot clear the flag
+        }
+        finally
+        {
+            _restoringHistory = false;
+        }
     }
 
     /// <summary>True when there are no cards and no user-created groups: nothing worth restoring.</summary>
@@ -631,6 +765,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         // Fresh state, no pending user changes.
         IsDirty = false;
         RebuildGroups();
+        ResetHistory();
         Status = "Open one or more MPC Autofill order XML files to begin.";
     }
 
@@ -851,12 +986,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     public async Task SaveProjectAsync(string path)
     {
+        FlushHistory();
         var project = BuildProject();
         var changeCount = _changeCount;
+        var savedState = _historyBaseline;
 
         await Task.Run(() => ProjectSerializer.Save(project, path)).ConfigureAwait(true);
         // An edit made while the file was being written is not in it, so it stays unsaved.
-        if (changeCount == _changeCount) IsDirty = false;
+        if (changeCount == _changeCount)
+        {
+            IsDirty = false;
+            _savedHistoryState = savedState;
+        }
         Status = $"Saved project with {project.Order.Quantity} cards to {Path.GetFileName(path)}.";
     }
 
@@ -961,6 +1102,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         IsDirty = isDirty;
+        ResetHistory();
         _ = ValidateAgainstApiAsync();
     }
 
@@ -1404,6 +1546,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanExport));
         OnPropertyChanged(nameof(CanEdit));
         OnPropertyChanged(nameof(CanSaveProject));
+        NotifyHistoryChanged();
     }
 
     private void ThrowIfGroupBackMissing()

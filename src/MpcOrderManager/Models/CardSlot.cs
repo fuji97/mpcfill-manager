@@ -121,19 +121,35 @@ public sealed class CardSlot
         ScryfallId = scryfallId;
     }
 
-    public CardSlot Clone() => new()
+    public CardSlot Clone()
     {
-        FrontId = FrontId,
-        FrontName = FrontName,
-        FrontQuery = FrontQuery,
-        BackId = BackId,
-        BackName = BackName,
-        BackQuery = BackQuery,
-        CustomBackImagePath = CustomBackImagePath,
-        CustomBackName = CustomBackName,
-        SourceFile = SourceFile,
-        CustomFrontImagePath = CustomFrontImagePath,
-        CustomFrontName = CustomFrontName,
-        ScryfallId = ScryfallId,
-    };
+        var copy = new CardSlot { FrontId = FrontId, FrontName = FrontName };
+        copy.CopyFrom(this);
+        return copy;
+    }
+
+    /// <summary>Overwrites every field with <paramref name="source"/>'s (undo/redo restores a slot in place).</summary>
+    public void CopyFrom(CardSlot source)
+    {
+        FrontId = source.FrontId;
+        FrontName = source.FrontName;
+        FrontQuery = source.FrontQuery;
+        BackId = source.BackId;
+        BackName = source.BackName;
+        BackQuery = source.BackQuery;
+        CustomBackImagePath = source.CustomBackImagePath;
+        CustomBackName = source.CustomBackName;
+        SourceFile = source.SourceFile;
+        CustomFrontImagePath = source.CustomFrontImagePath;
+        CustomFrontName = source.CustomFrontName;
+        ScryfallId = source.ScryfallId;
+    }
+
+    // Keep in sync with CopyFrom.
+    public bool HasSameContent(CardSlot other) =>
+        FrontId == other.FrontId && FrontName == other.FrontName && FrontQuery == other.FrontQuery
+        && BackId == other.BackId && BackName == other.BackName && BackQuery == other.BackQuery
+        && CustomBackImagePath == other.CustomBackImagePath && CustomBackName == other.CustomBackName
+        && SourceFile == other.SourceFile && CustomFrontImagePath == other.CustomFrontImagePath
+        && CustomFrontName == other.CustomFrontName && ScryfallId == other.ScryfallId;
 }
