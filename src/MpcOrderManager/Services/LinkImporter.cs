@@ -28,6 +28,8 @@ public static class LinkImporter
         SearchFilters filters,
         IReadOnlyList<string> urls,
         string groupName,
+        IProgress<(int Done, int Total)>? progress = null,
+        IProgress<TimeSpan>? rateLimitWait = null,
         CancellationToken ct = default)
     {
         var slots = new List<CardSlot>();
@@ -111,7 +113,7 @@ public static class LinkImporter
             if (parseResult.Lines.Count > 0)
             {
                 var resolveResult = await new BatchImportResolver(api)
-                    .ResolveAsync(parseResult.Lines, filters, groupName, cancellationToken: ct)
+                    .ResolveAsync(parseResult.Lines, filters, groupName, progress, rateLimitWait, ct)
                     .ConfigureAwait(false);
 
                 slots.AddRange(resolveResult.Resolved.Select(r => r.Slot));

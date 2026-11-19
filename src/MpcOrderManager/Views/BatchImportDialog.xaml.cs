@@ -157,6 +157,12 @@ public sealed partial class BatchImportDialog : ContentDialog
         _state.IsStatusOpen = true;
     }
 
+    private Progress<(int Done, int Total)> SearchProgress() => new(p =>
+        ShowStatus(InfoBarSeverity.Informational, "Finding card images", $"Searched {p.Done} of {p.Total} card name(s)."));
+
+    private Progress<TimeSpan> RateLimitWait() => new(wait =>
+        ShowStatus(InfoBarSeverity.Informational, "Finding card images", RateLimitRetryPolicy.WaitingMessage(wait)));
+
     private async Task ResolveTextOrCsvAsync(int mode, string groupName, List<string> warnings)
     {
         var input = CurrentInput;
@@ -177,7 +183,7 @@ public sealed partial class BatchImportDialog : ContentDialog
 
         var resolver = new BatchImportResolver(_viewModel.Api);
         var resolveResult = await resolver
-            .ResolveAsync(parseResult.Lines, _viewModel.CurrentSearchFilters, groupName)
+            .ResolveAsync(parseResult.Lines, _viewModel.CurrentSearchFilters, groupName, SearchProgress(), RateLimitWait())
             .ConfigureAwait(true);
 
         GroupName = groupName;
@@ -229,7 +235,7 @@ public sealed partial class BatchImportDialog : ContentDialog
         }
 
         var result = await LinkImporter
-            .ImportAsync(_viewModel.Api, _viewModel.CurrentSearchFilters, lines, groupName)
+            .ImportAsync(_viewModel.Api, _viewModel.CurrentSearchFilters, lines, groupName, SearchProgress(), RateLimitWait())
             .ConfigureAwait(true);
         warnings.AddRange(result.Warnings);
         var slots = result.Slots;

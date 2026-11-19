@@ -202,4 +202,96 @@ public class BatchImportParserTests
         Assert.Single(result.Warnings);
         Assert.Contains("project maximum", result.Warnings[0]);
     }
+
+    [Fact]
+    public void ParseText_MoxfieldPlainExport_StripsPrintingAndFinishMarkersAndSkipsSideboard()
+    {
+        var result = BatchImportParser.ParseText(
+            "1 Atraxa, Praetors' Voice (2X2) 190 *F*\n"
+            + "1 Sol Ring (C21) 263\n"
+            + "1 Command Tower (PLST) C21-263 *E*\n"
+            + "\n"
+            + "SIDEBOARD:\n"
+            + "1 Lightning Bolt (2XM) 117\n");
+
+        Assert.Equal(
+            [
+                ("Atraxa, Praetors' Voice", "2X2", "190"),
+                ("Sol Ring", "C21", "263"),
+                ("Command Tower", "PLST", "C21-263"),
+            ],
+            result.Lines.Select(l => (l.FrontQuery, l.SetCode, l.CollectorNumber)));
+        Assert.Empty(result.Warnings);
+    }
+
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public void ParseText_MtgaExport_ImportsCommanderAndDeckOnly(string newline)
+    {
+        var text = string.Join(newline,
+            "Commander",
+            "1 Atraxa, Praetors' Voice (2X2) 190",
+            "",
+            "Deck",
+            "1 Sol Ring (C21) 263",
+            "4 Island (UND) 89",
+            "",
+            "Sideboard",
+            "1 Lightning Bolt (2XM) 117");
+
+        var result = BatchImportParser.ParseText(text);
+
+        Assert.Equal(
+            [(1, "Atraxa, Praetors' Voice"), (1, "Sol Ring"), (4, "Island")],
+            result.Lines.Select(l => (l.Quantity, l.FrontQuery)));
+        Assert.All(result.Lines, l => Assert.Equal("CARD", l.CardType));
+        Assert.Empty(result.Warnings);
+    }
+
+    [Theory]
+    [InlineData("Sideboard (2)")]
+    [InlineData("maybeboard:")]
+    [InlineData("Considering")]
+    [InlineData("TOKENS (1):")]
+    public void ParseText_SkippedSectionHeaderVariants_SkipUntilAnIncludedHeader(string header)
+    {
+        var result = BatchImportParser.ParseText($"1 Sol Ring\n{header}\n1 Lightning Bolt\nMainboard\n1 Island");
+
+        Assert.Equal(["Sol Ring", "Island"], result.Lines.Select(l => l.FrontQuery));
+    }
+
+    [Fact]
+    public void ParseText_LeadingBom_DoesNotBreakFirstLineQuantity()
+    {
+        var result = BatchImportParser.ParseText("\uFEFF4 Island\r\n2 Forest");
+
+        Assert.Equal([(4, "Island"), (2, "Forest")], result.Lines.Select(l => (l.Quantity, l.FrontQuery)));
+    }
+
+    [Fact]
+    public void ParseText_ParenthesisedSuffixWithoutCollectorNumber_StaysInQuery()
+    {
+        var line = Assert.Single(BatchImportParser.ParseText("2 Sol Ring (Dom)").Lines);
+
+        Assert.Equal("Sol Ring (Dom)", line.FrontQuery);
+        Assert.Null(line.SetCode);
+        Assert.Null(line.CollectorNumber);
+    }
+
+    [Fact]
+    public void ParseText_TypePrefixWithPrinting_KeepsTypeAndStripsPrinting()
+    {
+        var line = Assert.Single(BatchImportParser.ParseText("3x token:Soldier (TMOM) 2").Lines);
+
+        Assert.Equal(("TOKEN", "Soldier", "TMOM", "2"), (line.CardType, line.FrontQuery, line.SetCode, line.CollectorNumber));
+    }
+
+    [Fact]
+    public void ParseText_HeaderWordFollowedByText_IsACardNotAHeader()
+    {
+        var result = BatchImportParser.ParseText("Sideboard: Lightning Bolt\n1 Island");
+
+        Assert.Equal(["Sideboard: Lightning Bolt", "Island"], result.Lines.Select(l => l.FrontQuery));
+    }
 }

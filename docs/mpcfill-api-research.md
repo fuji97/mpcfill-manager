@@ -98,7 +98,10 @@ id. No new caching or URL-building logic is needed — only the search call itse
 Constants confirmed from `frontend/src/common/constants.ts`:
 `MinimumDPI = 0`, `MaximumDPI = 1500`, `MaximumSize = 30` (MB).
 
-Max query count per request: `EDITOR_SEARCH_MAX_QUERIES` (server-enforced; send 1 for this feature).
+Max query count per request: `EDITOR_SEARCH_MAX_QUERIES = 300` (server-enforced; upstream
+`chilli-axe/mpc-autofill` commit `2223927`). The image search dialog sends 1 query; batch import
+(`MpcFillApiClient.SearchManyAsync`) packs up to 50 distinct queries per POST
+(`EditorSearchChunkSize`) to keep responses small and requests under the rate limit.
 
 ### Response (`EditorSearchResponse`)
 
@@ -210,7 +213,5 @@ result ranking rather than re-sorting client-side.
 - Whether `3/editorSearch/` (the newer route) differs in shape from `2/editorSearch/` — not
   checked; `2/` is documented here since it matches the schema files pulled and is the one referenced
   by name in existing `MpcFillApiClient.cs` comments (`/2/cards/`).
-- Exact value of `EDITOR_SEARCH_MAX_QUERIES` (server-side cap on `queries` dict size) — irrelevant
-  for this feature since only one query is ever sent per search.
 - CSRF: endpoints are decorated `@csrf_exempt` in Django, so no CSRF token dance is needed for a
   plain POST from a non-browser HTTP client (confirmed by reading `views.py` decorators).
