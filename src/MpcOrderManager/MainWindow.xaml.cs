@@ -159,15 +159,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        try
-        {
-            await ViewModel.LoadProjectAsync(path);
-            SetProjectFilePath(path);
-        }
-        catch (Exception ex)
-        {
-            await ShowMessageAsync("Open project failed", ex.Message);
-        }
+        await LoadProjectFileAsync(path);
     }
 
     private void SetProjectFilePath(string? path)
@@ -382,7 +374,7 @@ public sealed partial class MainWindow : Window
     private const string GroupDragPrefix = "MpcOrderManagerGroup:";
 
     /// <summary>
-    /// Accepts the drag only when it carries at least one .xml file or a supported card/deck/Drive link
+    /// Accepts the drag only when it carries a .mpcproj project, at least one .xml file, or a supported card/deck/Drive link
     /// (added to <see cref="DroppedCardsGroup"/>), so dropping anything else shows the "no" cursor.
     /// </summary>
     private async void OnDragOver(object sender, DragEventArgs e)
@@ -393,14 +385,16 @@ public sealed partial class MainWindow : Window
         {
             if (e.DataView.Contains(StandardDataFormats.StorageItems))
             {
-                var hasXml = (await e.DataView.GetStorageItemsAsync()).OfType<StorageFile>().Any(IsXml);
+                var files = (await e.DataView.GetStorageItemsAsync()).OfType<StorageFile>().ToList();
+                var hasProject = files.Any(IsProject);
+                var hasXml = files.Any(IsXml);
 
-                e.AcceptedOperation = hasXml ? DataPackageOperation.Copy : DataPackageOperation.None;
-                if (hasXml)
+                e.AcceptedOperation = hasProject || hasXml ? DataPackageOperation.Copy : DataPackageOperation.None;
+                if (hasProject || hasXml)
                 {
-                    e.DragUIOverride.Caption = "Load order XML";
+                    e.DragUIOverride.Caption = hasProject ? "Open project" : "Load order XML";
                     e.DragUIOverride.IsGlyphVisible = true;
-                    DropOverlayText.Text = "Drop order XML files to load them";
+                    DropOverlayText.Text = hasProject ? "Drop a .mpcproj file to open it" : "Drop order XML files to load them";
                     DropOverlay.Visibility = Visibility.Visible;
                 }
             }
@@ -461,14 +455,13 @@ public sealed partial class MainWindow : Window
         }
 
         var deferral = e.GetDeferral();
+        string? projectPath;
         List<string> paths;
         try
         {
-            paths = (await e.DataView.GetStorageItemsAsync())
-                .OfType<StorageFile>()
-                .Where(IsXml)
-                .Select(f => f.Path)
-                .ToList();
+            var files = (await e.DataView.GetStorageItemsAsync()).OfType<StorageFile>().ToList();
+            projectPath = files.FirstOrDefault(IsProject)?.Path;
+            paths = files.Where(IsXml).Select(f => f.Path).ToList();
         }
         catch (Exception ex)
         {
@@ -480,9 +473,17 @@ public sealed partial class MainWindow : Window
             deferral.Complete();
         }
 
+        if (projectPath is not null)
+        {
+            // A project replaces the working set, so it wins over any XML files dropped with it.
+            if (ViewModel.HasCards && !await ConfirmReplaceProjectAsync()) return;
+            await LoadProjectFileAsync(projectPath);
+            return;
+        }
+
         if (paths.Count == 0)
         {
-            ViewModel.Status = "Only .xml order files can be dropped.";
+            ViewModel.Status = "Only .xml order files or a .mpcproj project can be dropped.";
             return;
         }
 
@@ -521,6 +522,9 @@ public sealed partial class MainWindow : Window
 
     private static bool IsXml(StorageFile file) =>
         string.Equals(file.FileType, ".xml", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsProject(StorageFile file) =>
+        string.Equals(file.FileType, ".mpcproj", StringComparison.OrdinalIgnoreCase);
 
     private async void OnExport(object sender, RoutedEventArgs e)
     {
@@ -888,10 +892,15 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        await LoadProjectFileAsync(file.Path);
+    }
+
+    private async Task LoadProjectFileAsync(string path)
+    {
         try
         {
-            await ViewModel.LoadProjectAsync(file.Path);
-            SetProjectFilePath(file.Path);
+            await ViewModel.LoadProjectAsync(path);
+            SetProjectFilePath(path);
         }
         catch (Exception ex)
         {
