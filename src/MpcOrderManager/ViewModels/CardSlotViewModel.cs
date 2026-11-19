@@ -105,6 +105,8 @@ public sealed partial class CardSlotViewModel : ObservableObject
 
         OnPropertyChanged(nameof(HasCustomImage));
         OnPropertyChanged(nameof(CustomImageVisibility));
+        // Saved content changed; MainViewModel marks the project dirty on this.
+        OnPropertyChanged(nameof(Slot));
 
         // Force a reload so the tile shows the new source immediately.
         Image = null;
@@ -130,6 +132,7 @@ public sealed partial class CardSlotViewModel : ObservableObject
         OnPropertyChanged(nameof(HasCustomImage));
         OnPropertyChanged(nameof(CustomImageVisibility));
         OnPropertyChanged(nameof(CurrentImageId));
+        OnPropertyChanged(nameof(Slot));
 
         Image = null;
         ImageFailed = false;
@@ -154,6 +157,7 @@ public sealed partial class CardSlotViewModel : ObservableObject
         OnPropertyChanged(nameof(HasCustomBack));
         OnPropertyChanged(nameof(FlipVisibility));
         OnPropertyChanged(nameof(CurrentImageId));
+        OnPropertyChanged(nameof(Slot));
 
         if (ShowingBack)
         {

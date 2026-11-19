@@ -24,6 +24,13 @@ public sealed partial class MainWindow : Window
 {
     private string? _projectFilePath;
 
+    private readonly SessionStore _sessionStore = new();
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _sessionWriteTimer;
+
+    // Set once this instance owns the session and has restored it: an earlier autosave would
+    // overwrite or delete it, and an instance that does not own it never writes it.
+    private bool _sessionRestored;
+
     /// <summary>The last card explicitly clicked (not ctrl/shift), anchoring a shift-click range.</summary>
     private CardSlotViewModel? _selectionAnchor;
 
@@ -37,7 +44,32 @@ public sealed partial class MainWindow : Window
         // dialogs reuse MpcFillApiClient's cache (and any request already in flight), so their
         // tag/source controls can populate immediately instead of beginning network work on open.
         _ = ViewModel.PreloadFilterCatalogAsync();
-        Closed += (_, _) => ViewModel.Dispose();
+
+        _sessionWriteTimer = DispatcherQueue.CreateTimer();
+        _sessionWriteTimer.Interval = TimeSpan.FromSeconds(2);
+        _sessionWriteTimer.IsRepeating = false;
+        _sessionWriteTimer.Tick += (_, _) => WriteSessionInBackground();
+        // Debounced: each change restarts the 2 s wait.
+        ViewModel.ProjectChanged += (_, _) => { _sessionWriteTimer.Stop(); _sessionWriteTimer.Start(); };
+        ViewModel.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainViewModel.IsDirty)) UpdateProjectNameText();
+        };
+        Closed += (_, _) =>
+        {
+            _sessionWriteTimer.Stop();
+            try
+            {
+                QueueSessionWrite().GetAwaiter().GetResult();
+            }
+            catch (Exception ex)
+            {
+                App.LogException("Session save on close", ex);
+            }
+
+            _sessionStore.Dispose();
+            ViewModel.Dispose();
+        };
         Title = "MPC Order Manager";
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"));
         ConfigureTitleBar();
@@ -45,9 +77,53 @@ public sealed partial class MainWindow : Window
 
     public MainViewModel ViewModel { get; }
 
-    /// <summary>Loads a project passed to the executable by Windows' file association.</summary>
-    internal async Task OpenProjectFromCommandLineAsync(string path)
+    /// <summary>
+    /// Restores the last session, then opens a project passed by Windows' file association.
+    /// </summary>
+    internal async Task RestoreSessionAsync(string? commandLineProjectPath)
     {
+        // Another running instance owns the session; this one neither restores nor autosaves it.
+        if (_sessionStore.TryAcquireOwnership())
+        {
+            try
+            {
+                var session = await ViewModel.RestoreSessionAsync(_sessionStore, ex => App.LogException("Session restore", ex));
+                if (session is not null)
+                {
+                    SetProjectFilePath(session.ProjectPath);
+                }
+            }
+            catch (Exception ex)
+            {
+                App.LogException("Session restore", ex);
+            }
+            finally
+            {
+                _sessionRestored = true;
+            }
+        }
+
+        if (commandLineProjectPath is not null)
+        {
+            await OpenProjectFromCommandLineAsync(commandLineProjectPath);
+        }
+    }
+
+    /// <summary>Loads a project passed to the executable by Windows' file association.</summary>
+    private async Task OpenProjectFromCommandLineAsync(string path)
+    {
+        // Reopening the session's own project keeps the session, even if the file on disk changed.
+        if (_projectFilePath is not null
+            && string.Equals(Path.GetFullPath(_projectFilePath), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        if (ViewModel.IsDirty && !await ConfirmReplaceProjectAsync())
+        {
+            return;
+        }
+
         try
         {
             await ViewModel.LoadProjectAsync(path);
@@ -62,7 +138,41 @@ public sealed partial class MainWindow : Window
     private void SetProjectFilePath(string? path)
     {
         _projectFilePath = path;
-        ProjectNameText.Text = path is null ? string.Empty : System.IO.Path.GetFileName(path);
+        UpdateProjectNameText();
+        // Save/Open/New change the path or clear the dirty flag; persist that right away.
+        WriteSessionInBackground();
+    }
+
+    private void UpdateProjectNameText() =>
+        ProjectNameText.Text = (_projectFilePath is null ? "Untitled" : Path.GetFileName(_projectFilePath))
+            + (ViewModel.IsDirty ? " •" : string.Empty);
+
+    /// <summary>
+    /// Writes the working set to the session store, or deletes the session when there is nothing
+    /// to restore. Does nothing until this instance owns the session and has restored it.
+    /// </summary>
+    private Task QueueSessionWrite()
+    {
+        if (!_sessionRestored)
+        {
+            return Task.CompletedTask;
+        }
+
+        return ViewModel.IsEmpty && _projectFilePath is null
+            ? _sessionStore.ClearAsync()
+            : _sessionStore.SaveAsync(ViewModel.BuildProject(), _projectFilePath, ViewModel.IsDirty);
+    }
+
+    private async void WriteSessionInBackground()
+    {
+        try
+        {
+            await QueueSessionWrite();
+        }
+        catch (Exception ex)
+        {
+            App.LogException("Session autosave", ex);
+        }
     }
 
     private nint Hwnd => WinRT.Interop.WindowNative.GetWindowHandle(this);
@@ -729,22 +839,9 @@ public sealed partial class MainWindow : Window
 
     private async Task OpenProjectAsync()
     {
-        if (ViewModel.HasCards)
+        if (ViewModel.HasCards && !await ConfirmReplaceProjectAsync())
         {
-            var confirm = new ContentDialog
-            {
-                XamlRoot = Content.XamlRoot,
-                Title = "Open project?",
-                Content = $"This replaces the {ViewModel.Quantity} cards currently loaded with the contents of the project.",
-                PrimaryButtonText = "Open",
-                CloseButtonText = "Cancel",
-                DefaultButton = ContentDialogButton.Close,
-            };
-
-            if (await confirm.ShowAsync() != ContentDialogResult.Primary)
-            {
-                return;
-            }
+            return;
         }
 
         var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
@@ -767,6 +864,24 @@ public sealed partial class MainWindow : Window
         {
             await ShowMessageAsync("Open project failed", ex.Message);
         }
+    }
+
+    private async Task<bool> ConfirmReplaceProjectAsync()
+    {
+        var confirm = new ContentDialog
+        {
+            XamlRoot = Content.XamlRoot,
+            Title = "Open project?",
+            // A dirty restored session can hold only empty groups, so there may be no cards to count.
+            Content = ViewModel.HasCards
+                ? $"This replaces the {ViewModel.Quantity} cards currently loaded with the contents of the project."
+                : "This replaces the current project and its unsaved changes with the contents of the project.",
+            PrimaryButtonText = "Open",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+        };
+
+        return await confirm.ShowAsync() == ContentDialogResult.Primary;
     }
 
     private async void OnCreateGroup(object sender, RoutedEventArgs e) => await CreateGroupAsync();
@@ -1306,9 +1421,8 @@ public sealed partial class MainWindow : Window
 
         if (await dialog.ShowAsync() == ContentDialogResult.Primary)
         {
-            ViewModel.RemoveCards(ViewModel.Cards.ToList());
-            ViewModel.LoadedFiles.Clear();
-            ViewModel.LoadedFilePaths.Clear();
+            ViewModel.Reset();
+            // With nothing left and no path, this deletes the session files.
             SetProjectFilePath(null);
         }
     }

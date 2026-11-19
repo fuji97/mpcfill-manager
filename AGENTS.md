@@ -453,6 +453,41 @@ Opening a project **replaces** the current working set (unlike Open XML, which m
 whatever is already loaded) — confirmed via a dialog in `MainWindow.xaml.cs` when there are
 unsaved cards on screen already.
 
+### Session restore and unsaved changes
+
+`SessionStore` (UI-free, tested in `SessionStoreTests`) autosaves the working set to
+`%LocalAppData%/MpcOrderManager/session/`: `session.mpcproj` through `ProjectSerializer.Save`
+and `session.json` (`{ "projectPath", "isDirty" }`). `MainWindow` writes it 2 s after the last
+`MainViewModel.ProjectChanged` (debounced), right after Save/Open/New via `SetProjectFilePath`,
+and synchronously in `Closed`; an empty working set with no project path deletes both files
+instead. Writes run on the thread pool, chained so they land in call order, from a
+`BuildProject()` snapshot with cloned slots. No write happens until the previous session has
+been restored, otherwise an early close or edit would overwrite it. New Project calls
+`MainViewModel.Reset()` (cards, explicit groups, back, stock/foil, dirty flag), so the empty
+working set deletes the session.
+
+Running instances share the session folder, so only the one holding `session.lock`
+(`SessionStore.TryAcquireOwnership`, opened with `FileShare.None` and kept until `Closed`
+disposes the store) restores and autosaves; any other instance never reads or writes the
+session. Each restore extracts custom images into a new `session/images/<guid>` folder;
+`SessionStore.Load` first deletes the earlier folders, which nothing references yet and whose
+images `session.mpcproj` embeds anyway.
+
+`App.OnLaunched` always enqueues `MainWindow.RestoreSessionAsync`, which restores the session
+first and only then opens a command-line `.mpcproj`: the session's own project path keeps the
+session (even if the file changed on disk); a dirty session asks the Open Project confirmation.
+A session that fails to load is logged through `App.LogException`, renamed to
+`session-<yyyyMMdd-HHmmss>.corrupt.mpcproj`, and the app starts empty.
+
+`IsDirty` is set to true only through `MainViewModel.MarkDirty()`: card collection changes, stock/foil,
+global back, group create/rename/delete/reorder, and `CardSlotViewModel` edits, which raise
+`PropertyChanged(nameof(Slot))` for this purpose. A new way to change saved content must call
+`MarkDirty()` or raise that notification. The one exception is `ApplyProject`: it suppresses
+`MarkDirty()` while loading and then assigns `IsDirty` directly, `false` for Open Project and
+the saved flag for session restore. A successful save and `Reset()` clear it, autosave
+never does. The window command title bar shows it as `ProjectNameText` = file name (or
+`Untitled`) plus ` •` while dirty; there is no window-title asterisk and no close prompt.
+
 ### Card face rendering (`Views/CardImage.xaml`)
 
 Every place that shows a card face — the main grid, the image/cardback picker dialogs, the card

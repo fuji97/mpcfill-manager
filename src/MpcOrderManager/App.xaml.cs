@@ -48,11 +48,9 @@ public partial class App : Application
             .FirstOrDefault(path => string.Equals(
                 Path.GetExtension(path), ProjectFileAssociation.Extension, StringComparison.OrdinalIgnoreCase));
 
-        if (projectPath is not null)
-        {
-            MainWindow.DispatcherQueue.TryEnqueue(async () =>
-                await MainWindow.OpenProjectFromCommandLineAsync(projectPath));
-        }
+        // The session is restored first; a command-line project is opened on top of it.
+        MainWindow.DispatcherQueue.TryEnqueue(async () =>
+            await MainWindow.RestoreSessionAsync(projectPath));
     }
 
     /// <summary>
