@@ -561,4 +561,99 @@ public class ProjectSerializerTests : IDisposable
         Assert.Equal("Original Back Name.png", slot.BackName);
         Assert.Equal("back query", slot.BackQuery);
     }
+
+    private const string SolRingScryfallId = "0afa0e33-4804-4b00-b625-c2d6b61090fc";
+    private const string IslandScryfallId = "8e8e6a7c-6a9e-4c3e-9c6c-4f1f3a1b2c3d";
+
+    private static XDocument ReadProjectXml(string path)
+    {
+        using var archive = ZipFile.OpenRead(path);
+        using var stream = archive.GetEntry(ProjectSerializer.ProjectFileName)!.Open();
+        return XDocument.Load(stream);
+    }
+
+    [Fact]
+    public void RoundTrip_PreservesScryfallBinding_OnlyInTheProjectSidecar()
+    {
+        var order = new MpcOrder { CardbackId = "BACK1" };
+        order.Slots.Add(Slot("DRIVE1", "Sol Ring.png"));
+        order.Slots[0].ScryfallId = SolRingScryfallId;
+        order.Slots.Add(Slot("DRIVE2", "Island.png"));
+        var path = ProjectPath();
+
+        ProjectSerializer.Save(new MpcProject { Order = order }, path);
+        var loaded = ProjectSerializer.Load(path, _root);
+
+        Assert.Equal(SolRingScryfallId, loaded.Order.Slots[0].ScryfallId);
+        Assert.Null(loaded.Order.Slots[1].ScryfallId);
+        Assert.DoesNotContain(SolRingScryfallId, OrderXmlSerializer.Build(order).ToString());
+        Assert.DoesNotContain(SolRingScryfallId, ReadProjectXml(path).Root!.Element("order")!.ToString());
+    }
+
+    /// <summary>ADR 0002: a Scryfall-image front has no placeholder; it must still export as a
+    /// valid Local File entry and come back from .mpcproj without a fake Drive id.</summary>
+    [Fact]
+    public void PlaceholderFreeFront_ExportsAsLocalFile_AndReloadsWithoutAPlaceholder()
+    {
+        var scryfallImage = NewFile("scryfall.png", "scryfall");
+        var alter = NewFile("alter.png", "alter-bytes");
+        var order = new MpcOrder { CardbackId = "BACK1" };
+        var placeholderFree = new CardSlot { FrontId = "STALE", FrontName = "Stale.png" };
+        placeholderFree.ApplyScryfallImage(scryfallImage, SolRingScryfallId, "Sol Ring");
+        order.Slots.Add(placeholderFree);
+        // A bound custom front that does have a placeholder keeps its Drive identity.
+        var withPlaceholder = Slot("DRIVE9", "Island.png", customPath: alter);
+        withPlaceholder.ScryfallId = IslandScryfallId;
+        order.Slots.Add(withPlaceholder);
+
+        var exported = OrderXmlSerializer.Build(order);
+        var front = exported.Root!.Element("fronts")!.Elements("card").First();
+        Assert.Equal("cards/Sol Ring.png", front.Element("id")!.Value);
+        Assert.Equal(OrderXmlSerializer.LocalFileSourceType, front.Element("sourceType")!.Value);
+        Assert.Equal("Sol Ring.png", front.Element("name")!.Value);
+        Assert.DoesNotContain("STALE", exported.ToString());
+
+        var path = ProjectPath();
+        ProjectSerializer.Save(new MpcProject { Order = order }, path);
+        var loaded = ProjectSerializer.Load(path, _root);
+
+        var slot = loaded.Order.Slots[0];
+        Assert.True(slot.HasCustomFrontImage);
+        Assert.True(File.Exists(slot.CustomFrontImagePath));
+        Assert.False(slot.HasFrontDriveId);
+        Assert.Equal(SolRingScryfallId, slot.ScryfallId);
+        Assert.Equal("Sol Ring.png", slot.FrontName);
+        Assert.Equal("DRIVE9", loaded.Order.Slots[1].FrontId);
+        Assert.Equal(IslandScryfallId, loaded.Order.Slots[1].ScryfallId);
+        var reexported = OrderXmlSerializer.Build(loaded.Order).Root!.Element("fronts")!.Elements("card").First();
+        Assert.Equal("cards/Sol Ring.png", reexported.Element("id")!.Value);
+    }
+
+    [Fact]
+    public void Load_IgnoresMalformedScryfallBindings()
+    {
+        var order = new MpcOrder { CardbackId = "BACK1" };
+        order.Slots.Add(Slot("DRIVE1", "Sol Ring.png"));
+        var path = ProjectPath();
+        ProjectSerializer.Save(new MpcProject { Order = order }, path);
+        using (var archive = ZipFile.Open(path, ZipArchiveMode.Update))
+        {
+            var entry = archive.GetEntry(ProjectSerializer.ProjectFileName)!;
+            XDocument doc;
+            using (var stream = entry.Open())
+            {
+                doc = XDocument.Load(stream);
+            }
+            doc.Root!.Add(new XElement("scryfallBindings",
+                new XElement("slot", new XAttribute("index", 0), new XAttribute("id", "../../not-a-guid")),
+                new XElement("slot", new XAttribute("index", 5), new XAttribute("id", SolRingScryfallId))));
+            entry.Delete();
+            using var output = archive.CreateEntry(ProjectSerializer.ProjectFileName).Open();
+            doc.Save(output);
+        }
+
+        var loaded = ProjectSerializer.Load(path, _root);
+
+        Assert.Null(Assert.Single(loaded.Order.Slots).ScryfallId);
+    }
 }
