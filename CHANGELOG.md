@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.1](https://github.com/fuji97/mpcfill-manager/compare/v0.5.0...v0.5.1) (2026-11-20)
+
+
+### Bug Fixes
+
+* **import:** show import progress and keep group view state ([#54](https://github.com/fuji97/mpcfill-manager/issues/54)) ([8ce9aff](https://github.com/fuji97/mpcfill-manager/commit/8ce9affb399b514a3c9b6a60bf1c0f6ca6cf76c5))
+* **scryfall:** load Scryfall images through the app HttpClient and polish UI ([#52](https://github.com/fuji97/mpcfill-manager/issues/52)) ([5519c0e](https://github.com/fuji97/mpcfill-manager/commit/5519c0ec126293106fd69ee1360d97513fcfa448))
+
 ## [0.5.0](https://github.com/fuji97/mpcfill-manager/compare/v0.4.0...v0.5.0) (2026-11-19)
 
 
