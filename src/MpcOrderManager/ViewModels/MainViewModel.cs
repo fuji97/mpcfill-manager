@@ -98,6 +98,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _appSettingsStore = appSettingsStore ?? new AppSettingsStore();
         _appSettings = _appSettingsStore.Load();
         CardLayout = new CardLayoutViewModel(_appSettings.CardSizeStep);
+        _groups = new(card => card.SourceFile, key => new CardGroupViewModel(key, CardLayout), ShowGroup);
         CardLayout.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName != nameof(CardLayoutViewModel.SizeStep)) return;
@@ -126,20 +127,34 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 }
             }
 
-            SynchronizeSelectionObservers();
-            unchecked { _validationVersion++; }
-            HasCards = Cards.Count > 0;
-            MarkDirty();
-            OnPropertyChanged(nameof(Bracket));
-            OnPropertyChanged(nameof(Quantity));
-            OnPropertyChanged(nameof(SummaryText));
-            OnPropertyChanged(nameof(IsOversize));
-            OnPropertyChanged(nameof(OversizeVisibility));
-            OnPropertyChanged(nameof(OversizeMessage));
-            NotifySelectionChanged();
-            RefreshDisplayedCards();
+            if (_cardBatchDepth > 0)
+            {
+                _cardsChangedInBatch = true;
+                return;
+            }
+
+            OnCardsChanged();
         };
         ResetHistory();
+    }
+
+    private int _cardBatchDepth;
+    private bool _cardsChangedInBatch;
+
+    private void OnCardsChanged()
+    {
+        SynchronizeSelectionObservers();
+        unchecked { _validationVersion++; }
+        HasCards = Cards.Count > 0;
+        MarkDirty();
+        OnPropertyChanged(nameof(Bracket));
+        OnPropertyChanged(nameof(Quantity));
+        OnPropertyChanged(nameof(SummaryText));
+        OnPropertyChanged(nameof(IsOversize));
+        OnPropertyChanged(nameof(OversizeVisibility));
+        OnPropertyChanged(nameof(OversizeMessage));
+        NotifySelectionChanged();
+        RefreshDisplayedCards();
     }
 
     public ObservableCollection<CardSlotViewModel> Cards { get; } = [];
@@ -163,13 +178,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <see cref="CardSlot"/>.SourceFile across rebuilds so <see cref="CardGroupViewModel.IsExpanded"/>
     /// survives deletes, filter toggles, and loading more files.
     /// </summary>
-    public ObservableCollection<CardGroupViewModel> GroupedCards { get; } = [];
+    public ObservableCollection<CardGroupViewModel> GroupedCards => _groups.Groups;
 
-    private readonly Dictionary<string, CardGroupViewModel> _groupsBySourceFile = new(StringComparer.Ordinal);
+    private readonly GroupReconciler<CardSlotViewModel, CardGroupViewModel> _groups;
 
     /// <summary>
     /// Source-file names for groups the user created explicitly (via <see cref="CreateGroup"/>)
-    /// rather than by loading an XML. Kept separately from <see cref="_groupsBySourceFile"/>
+    /// rather than by loading an XML. Kept separately from <see cref="_groups"/>
     /// because <see cref="RebuildGroups"/> otherwise drops any group with zero cards in it — an
     /// explicit group must survive being empty until the user deletes it.
     /// </summary>
@@ -234,7 +249,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void ApplyGroupBack(string group, CardBack back)
     {
         _groupBacks[group] = back;
-        if (_groupsBySourceFile.TryGetValue(group, out var groupVm))
+        if (_groups.TryGet(group, out var groupVm))
         {
             ShowGroupBack(groupVm);
         }
@@ -260,7 +275,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         _appSettings = _appSettings with { DefaultCardBack = back };
         _appSettingsStore.Save(_appSettings);
-        foreach (var groupVm in _groupsBySourceFile.Values)
+        foreach (var groupVm in _groups.Known)
         {
             ShowGroupBack(groupVm); // the default-back indicator follows the new default
         }
@@ -505,12 +520,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             Foil = s.Foil;
 
             foreach (var (card, slot) in s.Cards) card.RestoreSlot(slot);
-            ApplyCardOrder(s.Cards.Select(e => e.Card).ToList());
-            for (var i = Cards.Count - 1; i >= s.Cards.Count; i--)
+            BatchCardChanges(() =>
             {
-                Cards[i].CancelLoad();
-                Cards.RemoveAt(i);
-            }
+                ApplyCardOrder(s.Cards.Select(e => e.Card).ToList());
+                for (var i = Cards.Count - 1; i >= s.Cards.Count; i--)
+                {
+                    Cards[i].CancelLoad();
+                    Cards.RemoveAt(i);
+                }
+            });
 
             Reindex();
             RefreshDisplayedCards(); // SourceFile-only changes raise no collection change
@@ -549,7 +567,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// Loads orders and merges them into the working set. Each opened file becomes a group whose
     /// back is the file's &lt;cardback&gt; (or the default card back); a file opened into an existing
     /// group with another back pins its cards' own back as card back overrides. A path present in
-    /// <paramref name="groupNames"/> loads into that group instead of one named after the file.
+    /// <paramref name="groupNames"/> loads into that group instead of one named after the file. Each target group
+    /// shows as a disabled importing header with a spinner until the load ends.
     /// </summary>
     public async Task LoadFilesAsync(
         IReadOnlyList<string> paths,
@@ -560,8 +579,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
+        var importing = paths.Select(path => ImportGroupName(path, groupNames)).Distinct(StringComparer.Ordinal).ToList();
         IsBusy = true;
-        IsLoadingCards = true;
+        Status = $"Importing {string.Join(", ", importing.Select(name => $"\"{name}\""))}…";
+        BeginImport(importing);
         try
         {
             var orders = new List<MpcOrder>();
@@ -601,6 +622,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
             // The current working set comes first, group backs of empty explicit groups included,
             // so opening more files adds to it and same-named groups keep their back.
+            var existingCount = Cards.Count;
             orders.Insert(0, BuildOrder());
             var merged = OrderMerger.Merge(orders, DefaultCardBack, new OrderDetails { Stock = Stock, Foil = Foil });
 
@@ -610,7 +632,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 _groupBacks[group] = back;
             }
 
-            ReplaceCards(merged.Slots);
+            // The working set merges first and unchanged, so its cards keep their view models (expansion,
+            // selection, thumbnails); only the merged-in slots after it become new cards.
+            BatchCardChanges(() =>
+            {
+                foreach (var slot in merged.Slots.Skip(existingCount)) Cards.Add(NewCard(slot));
+            });
 
             LoadedFiles.Clear();
             LoadedFiles.AddRange(merged.SourceFiles);
@@ -629,8 +656,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         finally
         {
+            EndImport(importing);
             IsBusy = false;
-            IsLoadingCards = false;
         }
     }
 
@@ -736,11 +763,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
     public void RemoveCards(IEnumerable<CardSlotViewModel> toRemove)
     {
-        foreach (var card in toRemove.ToList())
+        BatchCardChanges(() =>
         {
-            card.CancelLoad();
-            Cards.Remove(card);
-        }
+            foreach (var card in toRemove.ToList())
+            {
+                card.CancelLoad();
+                Cards.Remove(card);
+            }
+        });
 
         Reindex();
         PruneProvenance();
@@ -763,7 +793,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         DisplayedCards.Clear();
         _explicitGroups.Clear();
         _groupOrder.Clear();
-        _groupsBySourceFile.Clear();
+        _groups.Reset();
         _cardInfoById.Clear();
         _selectionObservedCards.Clear();
         LoadedFiles.Clear();
@@ -795,7 +825,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public bool CreateGroup(string name)
     {
         name = name.Trim();
-        if (name.Length == 0 || _groupsBySourceFile.ContainsKey(name) || _explicitGroups.Contains(name))
+        if (name.Length == 0 || _groups.TryGet(name, out _) || _explicitGroups.Contains(name))
         {
             return false;
         }
@@ -813,11 +843,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public void DeleteGroup(string sourceFile)
     {
         var toRemove = Cards.Where(c => c.SourceFile == sourceFile).ToList();
-        foreach (var card in toRemove)
+        BatchCardChanges(() =>
         {
-            card.CancelLoad();
-            Cards.Remove(card);
-        }
+            foreach (var card in toRemove)
+            {
+                card.CancelLoad();
+                Cards.Remove(card);
+            }
+        });
 
         _explicitGroups.Remove(sourceFile);
         _groupBacks.Remove(sourceFile);
@@ -834,15 +867,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>
     /// Renames a group, rewriting <see cref="CardSlot.SourceFile"/> on every card currently in it.
     /// Returns false if <paramref name="newName"/> is blank, unchanged, or already in use by
-    /// another group. Note: the old group's <see cref="CardGroupViewModel"/> (and its
-    /// <see cref="CardGroupViewModel.IsExpanded"/> state) is dropped and a fresh one created under
-    /// the new key by <see cref="RebuildGroups"/> — a rename does not preserve expand/collapse state.
+    /// another group. The group's <see cref="CardGroupViewModel"/> is kept under the new key, so a
+    /// rename preserves expand/collapse state.
     /// </summary>
     public bool RenameGroup(string oldName, string newName)
     {
         newName = newName.Trim();
         if (newName.Length == 0 || newName == oldName
-            || _groupsBySourceFile.ContainsKey(newName) || _explicitGroups.Contains(newName))
+            || _groups.TryGet(newName, out _) || _explicitGroups.Contains(newName))
         {
             return false;
         }
@@ -876,6 +908,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 LoadedFilePaths[loadedIndex] = newName;
         }
 
+        // shortcut: undoing a rename recreates that group expanded; carry group objects in history if that matters.
+        if (_groups.TryGet(oldName, out var renamed)) renamed.SourceFile = newName;
+        _groups.Rename(oldName, newName);
         RebuildGroups();
         MarkDirty();
         Status = $"Renamed group \"{oldName}\" to \"{newName}\".";
@@ -986,11 +1021,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
-        foreach (var slot in resolvedSlots)
+        BatchCardChanges(() =>
         {
-            slot.SourceFile = sourceFile;
-            Cards.Add(NewCard(slot));
-        }
+            foreach (var slot in resolvedSlots)
+            {
+                slot.SourceFile = sourceFile;
+                Cards.Add(NewCard(slot));
+            }
+        });
 
         Reindex();
         Status = $"Imported {resolvedSlots.Count} card(s) into \"{sourceFile}\".";
@@ -1009,14 +1047,28 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var changeCount = _changeCount;
         var savedState = _historyBaseline;
 
-        await Task.Run(() => ProjectSerializer.Save(project, path)).ConfigureAwait(true);
-        // An edit made while the file was being written is not in it, so it stays unsaved.
-        if (changeCount == _changeCount)
+        IsBusy = true;
+        Status = $"Saving {Path.GetFileName(path)}…";
+        try
         {
-            IsDirty = false;
-            _savedHistoryState = savedState;
+            await Task.Run(() => ProjectSerializer.Save(project, path)).ConfigureAwait(true);
+            // An edit made while the file was being written is not in it, so it stays unsaved.
+            if (changeCount == _changeCount)
+            {
+                IsDirty = false;
+                _savedHistoryState = savedState;
+            }
+            Status = $"Saved project with {project.Order.Quantity} cards to {Path.GetFileName(path)}.";
         }
-        Status = $"Saved project with {project.Order.Quantity} cards to {Path.GetFileName(path)}.";
+        catch
+        {
+            Status = $"Could not save {Path.GetFileName(path)}.";
+            throw;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
     }
 
     /// <summary>
@@ -1044,11 +1096,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         IsBusy = true;
         IsLoadingCards = true;
+        Status = $"Opening {Path.GetFileName(path)}…";
         try
         {
             var project = await Task.Run(() => ProjectSerializer.Load(path)).ConfigureAwait(true);
             ApplyProject(project, isDirty: false);
             Status = $"Loaded project with {project.Order.Quantity} cards from {Path.GetFileName(path)}.";
+        }
+        catch
+        {
+            Status = $"Could not open {Path.GetFileName(path)}.";
+            throw;
         }
         finally
         {
@@ -1063,6 +1121,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     public async Task<RestoredSession?> RestoreSessionAsync(SessionStore store, Action<Exception> logFailure)
     {
+        var previousStatus = Status;
+        Status = "Restoring the last session…";
         IsBusy = true;
         IsLoadingCards = true;
         try
@@ -1073,8 +1133,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 ApplyProject(session.Project, session.IsDirty);
                 Status = $"Restored the last session with {session.Project.Order.Quantity} cards.";
             }
+            else
+            {
+                Status = previousStatus;
+            }
 
             return session;
+        }
+        catch
+        {
+            Status = previousStatus;
+            throw;
         }
         finally
         {
@@ -1089,6 +1158,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _applyingProject = true;
         try
         {
+            // A replaced project must not inherit expansion state from same-named groups.
+            _groups.Reset();
             // Before ReplaceCards, so arriving cards find their group's back instead of the default.
             _groupBacks.Clear();
             foreach (var group in order.Slots.Select(s => s.SourceFile).Concat(project.EmptyExplicitGroups))
@@ -1219,12 +1290,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             card.CancelLoad();
         }
 
-        Cards.Clear();
-
-        foreach (var slot in slots)
+        BatchCardChanges(() =>
         {
-            Cards.Add(NewCard(slot));
-        }
+            Cards.Clear();
+
+            foreach (var slot in slots)
+            {
+                Cards.Add(NewCard(slot));
+            }
+        });
     }
 
     /// <summary>
@@ -1273,74 +1347,57 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     private void RebuildGroups()
     {
-        var groups = CardGrouping.GroupPreservingOrder(DisplayedCards, c => c.SourceFile);
-        var availableGroups = groups.ToDictionary(group => group.Key, group => group.Items, StringComparer.Ordinal);
-        foreach (var explicitKey in _explicitGroups)
-        {
-            availableGroups.TryAdd(explicitKey, []);
-        }
-
-        foreach (var key in availableGroups.Keys)
-        {
-            EnsureGroupIsOrdered(key);
-        }
-
-        var orderedGroups = _groupOrder
-            .Where(availableGroups.ContainsKey)
-            .Select(key => GetOrCreateGroupVm(key, availableGroups[key]))
-            .ToList();
-
-        // Do not clear and repopulate the bound collection. Besides creating unnecessary work,
-        // that briefly removes every Expander from the visual tree whenever cards refresh. That
-        // makes a header interaction look like its group disappeared, and can interrupt the
-        // Expander's own expand/collapse transition. Keep the same group view-model instances
-        // and reconcile their positions instead.
-        for (var index = 0; index < orderedGroups.Count; index++)
-        {
-            var group = orderedGroups[index];
-            if (index < GroupedCards.Count && ReferenceEquals(GroupedCards[index], group))
-            {
-                continue;
-            }
-
-            var currentIndex = GroupedCards.IndexOf(group);
-            if (currentIndex >= 0)
-            {
-                GroupedCards.Move(currentIndex, index);
-            }
-            else
-            {
-                GroupedCards.Insert(index, group);
-            }
-        }
-
-        while (GroupedCards.Count > orderedGroups.Count)
-        {
-            GroupedCards.RemoveAt(GroupedCards.Count - 1);
-        }
-
-        var activeKeys = orderedGroups.Select(group => group.SourceFile).ToHashSet(StringComparer.Ordinal);
-        foreach (var staleKey in _groupsBySourceFile.Keys.Where(k => !activeKeys.Contains(k)).ToList())
-        {
-            _groupsBySourceFile.Remove(staleKey);
-        }
-
+        _groups.Rebuild(Cards, DisplayedCards, _explicitGroups.Concat(_importingGroups), _groupOrder);
         OnPropertyChanged(nameof(EmptyStateVisibility));
     }
 
-    private CardGroupViewModel GetOrCreateGroupVm(string sourceFile, IReadOnlyList<CardSlotViewModel> items)
+    private void ShowGroup(CardGroupViewModel vm, IReadOnlyList<CardSlotViewModel> items)
     {
-        if (!_groupsBySourceFile.TryGetValue(sourceFile, out var groupVm))
+        ShowGroupBack(vm);
+        vm.IsImporting = _importingGroups.Contains(vm.SourceFile);
+        vm.SetCards(items);
+    }
+
+    private readonly HashSet<string> _importingGroups = new(StringComparer.Ordinal);
+
+    /// <summary>Raised when an import starts, with the group that shows it, so the view can scroll it into view.</summary>
+    public event EventHandler<CardGroupViewModel>? ImportStarted;
+
+    /// <summary>Shows each group as importing; a group that does not exist yet appears empty at the end.</summary>
+    public void BeginImport(IReadOnlyList<string> groups)
+    {
+        if (groups.Count == 0)
         {
-            groupVm = new CardGroupViewModel(sourceFile, CardLayout);
-            _groupsBySourceFile[sourceFile] = groupVm;
+            return;
         }
 
-        ShowGroupBack(groupVm);
-        groupVm.SetCards(items);
-
-        return groupVm;
+        _importingGroups.UnionWith(groups);
+        RebuildGroups();
+        if (_groups.TryGet(groups[0], out var first))
+        {
+            ImportStarted?.Invoke(this, first);
+        }
     }
+
+    /// <summary>Clears the importing state set by <see cref="BeginImport"/>; a group that never got cards disappears.</summary>
+    public void EndImport(IReadOnlyList<string> groups)
+    {
+        _importingGroups.ExceptWith(groups);
+        foreach (var group in groups)
+        {
+            if (!_explicitGroups.Contains(group) && !Cards.Any(card => card.SourceFile == group))
+            {
+                // failed import: a later group of that name lands at the end
+                _groupOrder.Remove(group);
+            }
+        }
+
+        RebuildGroups();
+    }
+
+    /// <summary>The group an order file loads into; matches <see cref="OrderXmlSerializer"/>'s group key.</summary>
+    private static string ImportGroupName(string path, IReadOnlyDictionary<string, string>? groupNames) =>
+        groupNames is not null && groupNames.TryGetValue(path, out var name) ? name : Path.GetFileNameWithoutExtension(path);
 
     /// <summary>Persists the order chosen by the category ListView's built-in drag-and-drop.</summary>
     public void ReorderGroups(IEnumerable<CardGroupViewModel> orderedGroups)
@@ -1425,16 +1482,34 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>Reorders <see cref="Cards"/> to <paramref name="desired"/>, inserting any card it doesn't hold yet.</summary>
     private void ApplyCardOrder(IReadOnlyList<CardSlotViewModel> desired)
     {
-        for (var target = 0; target < desired.Count; target++)
+        BatchCardChanges(() =>
         {
-            var current = Cards.IndexOf(desired[target]);
-            if (current < 0)
+            for (var target = 0; target < desired.Count; target++)
             {
-                Cards.Insert(target, desired[target]);
+                var current = Cards.IndexOf(desired[target]);
+                if (current < 0)
+                {
+                    Cards.Insert(target, desired[target]);
+                }
+                else if (current != target)
+                {
+                    Cards.Move(current, target);
+                }
             }
-            else if (current != target)
+        });
+    }
+
+    /// <summary>Runs several <see cref="Cards"/> changes with one refresh at the end instead of one per card.</summary>
+    private void BatchCardChanges(Action change)
+    {
+        _cardBatchDepth++;
+        try { change(); }
+        finally
+        {
+            if (--_cardBatchDepth == 0 && _cardsChangedInBatch)
             {
-                Cards.Move(current, target);
+                _cardsChangedInBatch = false;
+                OnCardsChanged();
             }
         }
     }

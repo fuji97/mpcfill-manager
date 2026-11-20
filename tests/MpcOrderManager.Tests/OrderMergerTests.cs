@@ -81,6 +81,24 @@ public class OrderMergerTests
     }
 
     [Fact]
+    public void Merge_KeepsTheFirstOrdersSlotsFirstAndUnchanged()
+    {
+        var a = MakeOrder("a", "BACK1", "X", "Y");
+        var b = MakeOrder("a", "BACK2", "Z"); // same group name, different back
+
+        var merged = OrderMerger.Merge([a, b], CardBack.None);
+
+        Assert.Equal(["X", "Y"], merged.Slots.Take(2).Select(s => s.FrontId));
+        Assert.All(merged.Slots.Take(2), s =>
+        {
+            Assert.Equal("a", s.SourceFile);
+            Assert.False(s.HasBackOverride);
+        });
+        Assert.Equal("Z", merged.Slots[2].FrontId);
+        Assert.Equal("BACK2", merged.Slots[2].BackId);
+    }
+
+    [Fact]
     public void Merge_UsesSuppliedDetails_OverSourceValues()
     {
         var a = MakeOrder("a", "BACK1", "X");
