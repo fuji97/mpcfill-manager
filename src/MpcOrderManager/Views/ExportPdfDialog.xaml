@@ -103,6 +103,9 @@
                                 <ComboBoxItem Content="4 marks — Cameo 5 Alpha" />
                             </ComboBox>
                         </controls:SettingsCard>
+                        <controls:SettingsCard x:Name="TestSheetCard" Header="Cut test sheet" Description="Prints one sheet with the registration marks and thin cut lines instead of card art, to check the cut with almost no ink." Visibility="Collapsed">
+                            <ToggleSwitch x:Name="TestSheetSwitch" Toggled="OnSettingChanged" AutomationProperties.Name="Cut test sheet" />
+                        </controls:SettingsCard>
                         <controls:SettingsCard x:Name="TemplatesCard" Header="Cutting templates" Visibility="Collapsed">
                             <HyperlinkButton Content="Silhouette Card Maker templates"
                                              NavigateUri="https://github.com/Alan-Cha/silhouette-card-maker/tree/main/cutting_templates" />

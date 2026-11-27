@@ -700,7 +700,7 @@ public sealed partial class MainWindow : Window
         var picker = new FileSavePicker
         {
             SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
-            SuggestedFileName = options.Type == PdfExportType.Silhouette ? "silhouette-cards" : "cards",
+            SuggestedFileName = options.TestSheet ? "silhouette-cut-test" : options.Type == PdfExportType.Silhouette ? "silhouette-cards" : "cards",
         };
         picker.FileTypeChoices.Add("PDF document", [".pdf"]);
         WinRT.Interop.InitializeWithWindow.Initialize(picker, Hwnd);
@@ -778,7 +778,7 @@ public sealed partial class MainWindow : Window
             });
 
             var progress = new Progress<string>(s => ViewModel.Status = s);
-            var jobName = options.Type == PdfExportType.Silhouette ? "Silhouette cards" : "Cards";
+            var jobName = options.TestSheet ? "Silhouette cut test" : options.Type == PdfExportType.Silhouette ? "Silhouette cards" : "Cards";
             var printedPages = result.Pages;
             if (options.Backs == PdfBackPlacement.AtEnd)
             {

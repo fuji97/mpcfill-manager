@@ -44,7 +44,8 @@ public sealed record PrintPdfOptions(
     bool BacksUpsideDown = false,
     bool ReverseBackOrder = false,
     PdfBackLayout BackLayout = PdfBackLayout.Mirrored,
-    ColorAdjustment? Color = null)
+    ColorAdjustment? Color = null,
+    bool TestSheet = false)
 {
     public bool IncludeBacks => Backs != PdfBackPlacement.None;
 
@@ -270,12 +271,15 @@ public sealed class SilhouettePdfExporter
             throw new ArgumentException("A PDF output path is required.", nameof(outputPath));
         if (!string.Equals(Path.GetExtension(outputPath), ".pdf", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("The export path must end in .pdf.", nameof(outputPath));
-        if (options.IncludeBacks && string.IsNullOrWhiteSpace(order.CardbackId) && !order.HasCustomCardback)
+        if (!options.TestSheet && options.IncludeBacks && string.IsNullOrWhiteSpace(order.CardbackId) && !order.HasCustomCardback)
             throw new InvalidOperationException("A global card back is required when back pages are included.");
 
-        var prepared = await PrepareImagesAsync(order, options.IncludeBacks, imageSource, progress, cancellationToken)
-            .ConfigureAwait(false);
         var layout = GetLayout(options);
+        // Cut test sheet: one full sheet of empty cells; no images are resolved.
+        IReadOnlyList<PreparedSlot> prepared = options.TestSheet
+            ? Enumerable.Repeat(new PreparedSlot(string.Empty, string.Empty), layout.CardsPerSheet).ToArray()
+            : await PrepareImagesAsync(order, options.IncludeBacks, imageSource, progress, cancellationToken)
+                .ConfigureAwait(false);
         var fullPath = Path.GetFullPath(outputPath);
         var directory = Path.GetDirectoryName(fullPath)
             ?? throw new ArgumentException("The PDF output path has no parent directory.", nameof(outputPath));
@@ -295,7 +299,7 @@ public sealed class SilhouettePdfExporter
                 File.Delete(temporaryPath);
         }
 
-        var sheets = (order.Quantity + layout.CardsPerSheet - 1) / layout.CardsPerSheet;
+        var sheets = (prepared.Count + layout.CardsPerSheet - 1) / layout.CardsPerSheet;
         return new PrintPdfResult(
             fullPath,
             sheets,
@@ -390,9 +394,11 @@ public sealed class SilhouettePdfExporter
         CancellationToken token)
     {
         using var document = new PdfDocument();
-        document.Info.Title = options.Type == PdfExportType.Silhouette
-            ? "Silhouette Card Maker compatible card sheets"
-            : "Printable card sheets";
+        document.Info.Title = options.TestSheet
+            ? "Silhouette cut test sheet"
+            : options.Type == PdfExportType.Silhouette
+                ? "Silhouette Card Maker compatible card sheets"
+                : "Printable card sheets";
         document.Info.Subject = options.Type == PdfExportType.Silhouette
             ? $"Use with {layout.CuttingTemplate}; print at actual size with long-edge duplex binding."
             : "Print at actual size; use long-edge duplex binding when backs are included.";
@@ -406,10 +412,11 @@ public sealed class SilhouettePdfExporter
 
         void DrawFront(PreparedSlot[] sheet) =>
             DrawPage(document, sheet.Select(slot => slot.FrontPath).ToArray(), layout, registration,
-                options.Type, isBack: false, upsideDown: false, mirror: false, images, token);
+                options.Type, isBack: false, upsideDown: false, mirror: false, options.TestSheet, images, token);
         void DrawBack(PreparedSlot[] sheet) =>
             DrawPage(document, sheet.Select(slot => slot.BackPath!).ToArray(), layout, registration,
-                options.Type, isBack: true, options.BacksUpsideDown, options.BackLayout == PdfBackLayout.Mirrored, images, token);
+                options.Type, isBack: true, options.BacksUpsideDown, options.BackLayout == PdfBackLayout.Mirrored,
+                options.TestSheet, images, token);
 
         switch (options.Backs)
         {
@@ -452,6 +459,7 @@ public sealed class SilhouettePdfExporter
         bool isBack,
         bool upsideDown,
         bool mirror,
+        bool testSheet,
         PdfImageCache images,
         CancellationToken token)
     {
@@ -467,13 +475,12 @@ public sealed class SilhouettePdfExporter
             token.ThrowIfCancellationRequested();
             var (column, row) = CardCell(index, layout, exportType, isBack && mirror);
 
-            DrawCard(
-                graphics,
-                images.Get(paths[index]),
-                layout.XPositionsPx[column],
-                layout.YPositionsPx[row],
-                layout,
-                rotate180: isBack && upsideDown);
+            var x = layout.XPositionsPx[column];
+            var y = layout.YPositionsPx[row];
+            if (testSheet)
+                DrawTestCell(graphics, x, y, layout, index, rotate180: isBack && upsideDown);
+            else
+                DrawCard(graphics, images.Get(paths[index]), x, y, layout, rotate180: isBack && upsideDown);
         }
     }
 
@@ -531,6 +538,44 @@ public sealed class SilhouettePdfExporter
                 fullHeight);
         }
 
+        graphics.Restore(state);
+    }
+
+    /// <summary>Thin-line stand-in for a card: trim outline, 2 mm reference frame, up arrow and a dot count of index + 1.</summary>
+    private static void DrawTestCell(XGraphics graphics, int xPx, int yPx, SilhouetteLayout layout, int index, bool rotate180)
+    {
+        var x = ToPoints(xPx);
+        var y = ToPoints(yPx);
+        var w = ToPoints(layout.CardWidthPx);
+        var h = ToPoints(layout.CardHeightPx);
+        var cx = x + w / 2;
+        var cy = y + h / 2;
+        var state = graphics.Save();
+        if (rotate180)
+        {
+            graphics.TranslateTransform(cx, cy);
+            graphics.RotateTransform(180);
+            graphics.TranslateTransform(-cx, -cy);
+        }
+
+        var pen = new XPen(XColors.Black, Millimeters(0.2));
+        graphics.DrawRectangle(pen, x, y, w, h);
+        var inset = Millimeters(2);
+        graphics.DrawRectangle(pen, x + inset, y + inset, w - 2 * inset, h - 2 * inset);
+        graphics.DrawPolygon(
+            XBrushes.Black,
+            [
+                new XPoint(cx, y + Millimeters(4)),
+                new XPoint(cx - Millimeters(2), y + Millimeters(8)),
+                new XPoint(cx + Millimeters(2), y + Millimeters(8)),
+            ],
+            XFillMode.Winding);
+
+        var dot = Millimeters(1);
+        var pitch = Millimeters(2);
+        var left = cx - ((index + 1) * pitch - (pitch - dot)) / 2;
+        for (var i = 0; i <= index; i++)
+            graphics.DrawEllipse(XBrushes.Black, left + i * pitch, cy - dot / 2, dot, dot);
         graphics.Restore(state);
     }
 

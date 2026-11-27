@@ -24,6 +24,10 @@ _Avoid_: color profile, color management
 A named, per-printer snapshot of the color correction mode, its in-app values, and the printer driver's settings.
 _Avoid_: color profile (that is an ICC file)
 
+**Cut test sheet**:
+One Silhouette sheet printed with the registration marks and thin cut lines in place of card art, used to check the cutter's alignment, and front/back alignment, before printing real cards.
+_Avoid_: test print, calibration sheet (calibration is the image-crop tool)
+
 **Default card back**:
 The back given to every newly created group; one per installation, shared by all projects.
 _Avoid_: global cardback, project cardback

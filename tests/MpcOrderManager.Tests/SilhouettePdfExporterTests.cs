@@ -280,6 +280,34 @@ public sealed class SilhouettePdfExporterTests : IDisposable
         Assert.Equal(expectRotation, HasHalfTurn(pdf.Pages[1]));
     }
 
+    [Fact]
+    public async Task CutTestSheetPrintsOneImageFreeSheetWithBacks()
+    {
+        var order = CreateOrder(20);
+        order.CardbackId = null;
+        var output = Path.Combine(_root, "cut-test.pdf");
+
+        var result = await new PdfExporter().ExportAsync(
+            order,
+            output,
+            new PrintPdfOptions(PdfExportType.Silhouette, Backs: PdfBackPlacement.Alternated, BacksUpsideDown: true, TestSheet: true),
+            new ThrowingImageSource());
+
+        Assert.Equal(1, result.Sheets);
+        Assert.Equal(2, result.Pages);
+        Assert.Equal("a4-standard-v5.studio3", result.CuttingTemplate);
+        using var pdf = PdfReader.Open(output, PdfDocumentOpenMode.Import);
+        Assert.Equal(2, pdf.PageCount);
+        foreach (var page in pdf.Pages.Cast<PdfSharp.Pdf.PdfPage>())
+        {
+            var xObjects = page.Resources.Elements.GetDictionary("/XObject");
+            Assert.True(xObjects is null || xObjects.Elements.Count == 0);
+        }
+
+        Assert.False(HasHalfTurn(pdf.Pages[0]));
+        Assert.True(HasHalfTurn(pdf.Pages[1]));
+    }
+
     private static readonly (string Label, Rgba Color)[] SequenceColors =
     [
         ("F1", new Rgba(220, 40, 40)),

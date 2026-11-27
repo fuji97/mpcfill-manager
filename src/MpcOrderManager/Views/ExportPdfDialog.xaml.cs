@@ -713,6 +713,7 @@ public sealed partial class ExportPdfDialog : ContentDialog
         var silhouetteOnly = silhouette ? Visibility.Visible : Visibility.Collapsed;
         SilhouettePaperCard.Visibility = silhouetteOnly;
         RegistrationCard.Visibility = silhouetteOnly;
+        TestSheetCard.Visibility = silhouetteOnly;
         TemplatesCard.Visibility = silhouetteOnly;
     }
 
@@ -745,7 +746,8 @@ public sealed partial class ExportPdfDialog : ContentDialog
         var sheet = SheetOptions();
         var silhouette = sheet.Type == PdfExportType.Silhouette;
         SheetSummary.Text = $"{(silhouette ? "Silhouette" : "Normal")} · {(sheet.PaperSize == SilhouettePaperSize.Letter ? "US Letter" : "A4")}"
-            + (silhouette && RegistrationBox.SelectedIndex == 1 ? " · 4 marks" : "");
+            + (silhouette && RegistrationBox.SelectedIndex == 1 ? " · 4 marks" : "")
+            + (sheet.TestSheet ? " · cut test" : "");
 
         var backs = (PdfBackPlacement)Math.Max(0, PdfBacksBox.SelectedIndex);
         BacksSummary.Text = backs == PdfBackPlacement.None
@@ -817,6 +819,7 @@ public sealed partial class ExportPdfDialog : ContentDialog
             var typeLabel = options.Type == PdfExportType.Silhouette ? "Silhouette" : "Normal";
             PreviewSummary.Text = $"{typeLabel} PDF · {layout.CardsPerSheet} cards per sheet · "
                 + $"{layout.PageWidthMm:0.#} × {layout.PageHeightMm:0.#} mm"
+                + (options.TestSheet ? " · cut test sheet" : "")
                 + options.Backs switch
                 {
                     PdfBackPlacement.Alternated => " · backs alternated",
@@ -866,7 +869,8 @@ public sealed partial class ExportPdfDialog : ContentDialog
                 : SilhouettePaperSize.A4,
             RegistrationBox.SelectedIndex == 1
                 ? SilhouetteRegistrationMarks.Four
-                : SilhouetteRegistrationMarks.Three);
+                : SilhouetteRegistrationMarks.Three,
+            TestSheet: silhouette && TestSheetSwitch.IsOn);
     }
 
     private PrintPdfOptions BuildOptions() => IsPrintSelected
