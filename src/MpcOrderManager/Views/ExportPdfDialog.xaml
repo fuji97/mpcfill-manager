@@ -4,6 +4,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:CommunityToolkit.WinUI.Controls"
+    xmlns:views="using:MpcOrderManager.Views"
     Title="Export PDF or print"
     PrimaryButtonText="Save PDF…"
     CloseButtonText="Cancel"
@@ -15,11 +16,14 @@
         <x:Double x:Key="ContentDialogMinWidth">980</x:Double>
         <x:Double x:Key="ContentDialogMaxWidth">1600</x:Double>
         <x:Double x:Key="ContentDialogMaxHeight">1200</x:Double>
+        <Style x:Key="BackDiagramCellStyle" TargetType="Border">
+            <Setter Property="Background" Value="{ThemeResource ControlFillColorSecondaryBrush}" />
+        </Style>
     </ContentDialog.Resources>
 
     <Grid x:Name="RootGrid" ColumnSpacing="24" RowSpacing="12">
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="400" />
+            <ColumnDefinition Width="*" />
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
         <Grid.RowDefinitions>
@@ -35,18 +39,36 @@
             <ProgressRing x:Name="PrinterProgress" IsActive="False" Width="20" Height="20" VerticalAlignment="Center" />
         </StackPanel>
 
-        <Grid Grid.Row="1" RowSpacing="10">
+        <Grid Grid.Row="1" RowSpacing="8">
             <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <Border Padding="18" CornerRadius="8"
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Spacing="2">
+                    <TextBlock x:Name="PreviewPageTitle" Text="Page preview" Style="{ThemeResource SubtitleTextBlockStyle}" />
+                    <TextBlock x:Name="PreviewSummary" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                </StackPanel>
+                <Button x:Name="PreviousPreviewPage" Content="‹" Grid.Column="1" Click="OnPreviousPreviewPage"
+                        Width="34" AutomationProperties.Name="Previous preview page" IsEnabled="False" />
+                <Button x:Name="NextPreviewPage" Content="›" Grid.Column="2" Click="OnNextPreviewPage"
+                        Width="34" AutomationProperties.Name="Next preview page" IsEnabled="False" />
+            </Grid>
+
+            <Border Grid.Row="1" Padding="12" CornerRadius="8"
                     Background="{ThemeResource LayerFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                 <Grid>
                     <Image x:Name="PreviewImage" Stretch="Uniform"
-                           AutomationProperties.Name="PDF first page preview" />
+                           AutomationProperties.Name="Focused print page preview" />
                     <StackPanel x:Name="PreviewLoadingPanel" HorizontalAlignment="Center"
                                 VerticalAlignment="Center" Spacing="12">
                         <ProgressRing x:Name="PreviewProgress" IsActive="True" Width="32" Height="32" />
@@ -57,8 +79,41 @@
                              VerticalAlignment="Center" />
                 </Grid>
             </Border>
-            <TextBlock x:Name="PreviewSummary" Grid.Row="1" Opacity="0.7"
-                       TextWrapping="Wrap" />
+            <ListView x:Name="PreviewPages" Grid.Row="2" Height="128" SelectionChanged="OnPreviewPageChanged"
+                      ScrollViewer.HorizontalScrollMode="Enabled" ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                      ScrollViewer.VerticalScrollMode="Disabled" ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                      AutomationProperties.Name="Page thumbnails">
+                <ListView.ItemsPanel>
+                    <ItemsPanelTemplate><ItemsStackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+                </ListView.ItemsPanel>
+                <ListView.ItemTemplate>
+                    <DataTemplate x:DataType="views:PrintPreviewPage">
+                        <StackPanel Width="92" Spacing="2" Margin="0,4"
+                                    AutomationProperties.Name="{x:Bind Title}">
+                            <Border Width="68" Height="64" Background="{ThemeResource LayerFillColorDefaultBrush}">
+                                <Image Source="{x:Bind Thumbnail, Mode=OneWay}" Stretch="Uniform" />
+                            </Border>
+                            <TextBlock Text="{x:Bind Label}" FontSize="12" HorizontalAlignment="Center" />
+                            <CheckBox Content="Include" MinWidth="0" MinHeight="24" HorizontalAlignment="Center"
+                                      FontSize="12" Padding="4,0,0,0" IsChecked="{x:Bind Included, Mode=OneWay}"
+                                      AutomationProperties.Name="{x:Bind IncludeLabel}" Click="OnPageIncluded" />
+                        </StackPanel>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+
+            <StackPanel Grid.Row="3" Spacing="4">
+                <Grid ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="PageRangeBox" Header="Pages" PlaceholderText="e.g. 1, 3–5"
+                             Text="All" TextChanged="OnPageRangeChanged" />
+                    <Button Grid.Column="1" Content="Select all" VerticalAlignment="Bottom" Click="OnSelectAllPages" />
+                </Grid>
+                <TextBlock x:Name="PageSelectionStatus" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" />
+            </StackPanel>
         </Grid>
 
         <ScrollViewer Grid.Row="1" Grid.Column="1" VerticalScrollBarVisibility="Auto" Padding="0,0,16,0">
@@ -113,6 +168,49 @@
                     </controls:SettingsExpander.Items>
                 </controls:SettingsExpander>
 
+                <controls:SettingsExpander x:Name="BackLayoutExpander" Header="Back layout &amp; orientation"
+                                           Expanded="OnSectionExpanded">
+                    <controls:SettingsExpander.Content>
+                        <TextBlock x:Name="BackLayoutSummary" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </controls:SettingsExpander.Content>
+                    <controls:SettingsExpander.Items>
+                        <controls:SettingsCard Header="Back layout" Description="Choose where each back lands. The numbered cards match the front."
+                                               ContentAlignment="Vertical" HorizontalContentAlignment="Stretch">
+                            <StackPanel Spacing="8">
+                                <Grid ColumnSpacing="20">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <ContentControl x:Name="FrontDiagram" IsTabStop="False" VerticalAlignment="Center" />
+                                    <RadioButtons x:Name="BackLayoutBox" Grid.Column="1" MaxColumns="2"
+                                                  SelectionChanged="OnBackGeometryChanged" AutomationProperties.Name="Back layout">
+                                        <RadioButton x:Name="MirroredOption" AutomationProperties.Name="Mirrored for long-edge printing" />
+                                        <RadioButton x:Name="LinearOption" AutomationProperties.Name="Same positions as front" />
+                                    </RadioButtons>
+                                </Grid>
+                                <TextBlock x:Name="BackLayoutHint" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                        </controls:SettingsCard>
+                        <controls:SettingsCard Header="Back orientation" Description="Turn the artwork without moving it to another cell."
+                                               ContentAlignment="Vertical" HorizontalContentAlignment="Stretch">
+                            <RadioButtons x:Name="BackOrientationBox" MaxColumns="2" SelectionChanged="OnBackGeometryChanged"
+                                          AutomationProperties.Name="Back orientation">
+                                <RadioButton x:Name="UprightOption" AutomationProperties.Name="Upright artwork" />
+                                <RadioButton x:Name="RotatedOption" AutomationProperties.Name="Artwork rotated 180 degrees" />
+                            </RadioButtons>
+                        </controls:SettingsCard>
+                        <controls:SettingsCard x:Name="PrintBackOrderCard" Header="Back pass order"
+                                               Description="Orders the backs sent for manual re-feed. This is separate from the printer driver’s reverse flag.">
+                            <ComboBox x:Name="PrintBackOrderBox" MinWidth="180" SelectedIndex="0"
+                                      SelectionChanged="OnSettingChanged" AutomationProperties.Name="Back pass order">
+                                <ComboBoxItem Content="Same as fronts" />
+                                <ComboBoxItem Content="Reversed from fronts" />
+                            </ComboBox>
+                        </controls:SettingsCard>
+                    </controls:SettingsExpander.Items>
+                </controls:SettingsExpander>
+
                 <StackPanel x:Name="PdfPanel" Spacing="4">
                     <controls:SettingsExpander x:Name="BacksExpander" Header="Backs" Expanded="OnSectionExpanded">
                     <controls:SettingsExpander.Content>
@@ -129,24 +227,7 @@
                                     <ComboBoxItem Content="At the end" />
                                 </ComboBox>
                             </controls:SettingsCard>
-                            <controls:SettingsCard x:Name="PdfBackLayoutCard" Header="Back layout"
-                                                   Description="Mirrored lines backs up for long-edge duplex.">
-                                <ComboBox x:Name="PdfBackLayoutBox" MinWidth="200" SelectedIndex="0"
-                                          SelectionChanged="OnSettingChanged"
-                                          AutomationProperties.Name="Back layout">
-                                    <ComboBoxItem Content="Mirrored (automatic duplex)" />
-                                    <ComboBoxItem Content="Linear (same position as front)" />
-                                </ComboBox>
-                            </controls:SettingsCard>
-                            <controls:SettingsCard x:Name="PdfBackOrientationCard" Header="Back orientation">
-                                <ComboBox x:Name="PdfBackOrientationBox" MinWidth="200" SelectedIndex="0"
-                                          SelectionChanged="OnSettingChanged"
-                                          AutomationProperties.Name="Back orientation">
-                                    <ComboBoxItem Content="Upright" />
-                                    <ComboBoxItem Content="Upside-down" />
-                                </ComboBox>
-                            </controls:SettingsCard>
-                            <controls:SettingsCard x:Name="PdfBackOrderCard" Header="Back order" Visibility="Collapsed">
+                            <controls:SettingsCard x:Name="PdfBackOrderCard" Header="Back page order" Visibility="Collapsed">
                                 <ComboBox x:Name="PdfBackOrderBox" MinWidth="200" SelectedIndex="0"
                                           SelectionChanged="OnSettingChanged"
                                           AutomationProperties.Name="Back order">
@@ -182,6 +263,11 @@
                                     <RadioButton x:Name="AutomaticFlow" Content="Automatic two-sided" />
                                     <RadioButton x:Name="ManualFlow" Content="Manual two-sided" />
                                 </RadioButtons>
+                            </controls:SettingsCard>
+                            <controls:SettingsCard x:Name="ReverseDriverCard" Header="Reverse page order"
+                                                   Description="Printer driver setting. It does not change the preview or the back pass setting.">
+                                <ComboBox x:Name="ReverseDriverBox" MinWidth="180" IsEnabled="False"
+                                          SelectionChanged="OnFeatureChanged" AutomationProperties.Name="Driver reverse page order" />
                             </controls:SettingsCard>
                         </controls:SettingsExpander.Items>
                     </controls:SettingsExpander>
@@ -339,30 +425,6 @@
                                    TextTrimming="CharacterEllipsis" MaxWidth="320" />
                     </controls:SettingsExpander.Content>
                         <controls:SettingsExpander.Items>
-                            <controls:SettingsCard x:Name="PrintBackLayoutCard" Header="Back layout">
-                                <ComboBox x:Name="PrintBackLayoutBox" MinWidth="200" SelectedIndex="0"
-                                          SelectionChanged="OnSettingChanged"
-                                          AutomationProperties.Name="Back layout when printing">
-                                    <ComboBoxItem Content="Mirrored (automatic duplex)" />
-                                    <ComboBoxItem Content="Linear (same position as front)" />
-                                </ComboBox>
-                            </controls:SettingsCard>
-                            <controls:SettingsCard x:Name="PrintBackOrientationCard" Header="Back orientation">
-                                <ComboBox x:Name="PrintBackOrientationBox" MinWidth="200" SelectedIndex="0"
-                                          SelectionChanged="OnSettingChanged"
-                                          AutomationProperties.Name="Back orientation when printing">
-                                    <ComboBoxItem Content="Upright" />
-                                    <ComboBoxItem Content="Upside-down" />
-                                </ComboBox>
-                            </controls:SettingsCard>
-                            <controls:SettingsCard x:Name="PrintBackOrderCard" Header="Back order">
-                                <ComboBox x:Name="PrintBackOrderBox" MinWidth="200" SelectedIndex="0"
-                                          SelectionChanged="OnSettingChanged"
-                                          AutomationProperties.Name="Back order when printing">
-                                    <ComboBoxItem Content="Same as fronts" />
-                                    <ComboBoxItem Content="Reversed" />
-                                </ComboBox>
-                            </controls:SettingsCard>
                             <controls:SettingsCard x:Name="PrinterPreferencesCard" Header="Printer preferences"
                                                    Description="The driver's own window. Paper size and orientation always come from the PDF; borderless is always off.">
                                 <Button x:Name="PrinterPreferencesButton" Content="Open…" IsEnabled="False"

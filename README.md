@@ -26,7 +26,7 @@ MPC Order Manager is a Windows desktop application for reviewing, editing, and c
 - Warn when an order exceeds MPC's 612-card project limit.
 - Save self-contained `.mpcproj` projects, including custom artwork and group definitions.
 - Export an MPC Autofill package containing `order.xml` and the required artwork.
-- Export normal or Silhouette Cameo-compatible PDF sheets with a first-page preview.
+- Preview every page of a normal or Silhouette Cameo-compatible layout, then print or save the pages you select.
 - Import supported decklists, CSV data, and Drive links through the application interface.
 
 ## Installation
@@ -100,7 +100,9 @@ The **Export PDF** command provides two formats:
 - **Normal PDF**: portrait A4 or Letter pages with a centered 3 × 3 card layout.
 - **Silhouette PDF**: Cameo-compatible layouts with registration marks, template-specific geometry, and long-edge duplex back alignment.
 
-Both formats use full-resolution card images, support global and per-card backs, and include custom local artwork. For Silhouette output, download the matching cutting template from [Silhouette Card Maker](https://github.com/Alan-Cha/silhouette-card-maker/tree/main/cutting_templates). Print at actual size (100%); select long-edge duplexing when back pages are included.
+Both formats use full-resolution card images, support global and per-card backs, and include custom local artwork. For Silhouette output, download the matching cutting template from [Silhouette Card Maker](https://github.com/Alan-Cha/silhouette-card-maker/tree/main/cutting_templates). When printing a saved PDF, use actual size (100%).
+
+Select pages from the thumbnails or enter a range such as `1, 3–5`. Saving a PDF keeps just those pages in preview order. Automatic two-sided printing requires both pages of every selected sheet. Manual two-sided printing lets you select backs alone and tells you which sheets to re-feed. **Back layout & orientation** shows where backs land and which way the art faces. **Reverse page order**, when available from your printer driver, is separate from the manual **Back pass order**.
 
 ## Project structure
 

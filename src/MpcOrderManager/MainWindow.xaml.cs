@@ -691,9 +691,10 @@ public sealed partial class MainWindow : Window
             return;
         }
         var options = dialog.Options;
+        var selectedPages = dialog.SelectedPages;
         if (dialog.IsPrintSelected)
         {
-            await PrintPdfAsync(order, source, options, dialog.PrinterName!, dialog.PrintTicket!);
+            await PrintPdfAsync(order, source, options, selectedPages, dialog.PrinterName!, dialog.PrintTicket!);
             return;
         }
 
@@ -722,11 +723,14 @@ public sealed partial class MainWindow : Window
                 file.Path,
                 options,
                 source,
-                progress);
+                progress,
+                pageNumbers: selectedPages);
 
             var typeLabel = options.Type == PdfExportType.Silhouette ? "Silhouette" : "normal";
             ViewModel.Status = $"Exported {result.Sheets} {typeLabel} PDF sheet(s) to {Path.GetFileName(result.Path)}.";
-            var duplexInstructions = options.Backs switch
+            var duplexInstructions = selectedPages.Count != PdfPageSelection.GetPages(order.Quantity, options).Count
+                ? "Print at actual size (100%). This PDF contains only the selected pages."
+                : options.Backs switch
             {
                 PdfBackPlacement.Alternated => options.BackLayout == PdfBackLayout.Linear
                     ? "Print at actual size (100%). Backs are not mirrored for duplex: each back is in the same position as its front."
@@ -756,7 +760,7 @@ public sealed partial class MainWindow : Window
 
     /// <summary>Exports the PDF to a temp folder and prints it through the driver settings chosen in the dialog.</summary>
     private async Task PrintPdfAsync(MpcOrder order, CachedAutofillImageSource source, PrintPdfOptions options,
-        string printer, string ticket)
+        IReadOnlySet<int> selectedPages, string printer, string ticket)
     {
         ViewModel.IsBusy = true;
         try
@@ -765,16 +769,29 @@ public sealed partial class MainWindow : Window
             var pdf = Path.Combine(temp.Path, "cards.pdf");
             var exportProgress = new Progress<SilhouettePdfProgress>(p =>
                 ViewModel.Status = $"Preparing print images… {p.CompletedImages}/{p.TotalImages} — {p.CurrentImage}");
-            var result = await new PdfExporter().ExportAsync(order, pdf, options, source, exportProgress);
+            var pages = PdfPageSelection.GetPages(order.Quantity, options);
+            if (options.Backs == PdfBackPlacement.Alternated &&
+                PdfPageSelection.MissingDuplexPages(pages, selectedPages).Count != 0)
+                throw new InvalidOperationException("Automatic two-sided printing requires both pages of each selected sheet.");
+            var result = await new PdfExporter().ExportAsync(order, pdf, options, source, exportProgress, pageNumbers: selectedPages);
 
             var layout = PdfExporter.GetLayout(options);
-            var devMode = await Task.Run(() =>
+            var (devMode, driverReverses) = await Task.Run(() =>
             {
                 var caps = PrintTicketXml.ParseCapabilities(PrinterDriver.GetCapabilities(printer, ticket));
                 var forced = PrintTicketXml.ForcedSelections(
                     options.PaperSize == SilhouettePaperSize.Letter, layout.PageWidthMm > layout.PageHeightMm, caps);
-                return PrinterDriver.ToDevMode(printer,
-                    PrinterDriver.MergeAndValidate(printer, ticket, PrintTicketXml.BuildDelta(forced)));
+                var validated = PrinterDriver.MergeAndValidate(printer, ticket, PrintTicketXml.BuildDelta(forced));
+                var selections = PrintTicketXml.ReadSelections(validated);
+                if (options.Backs == PdfBackPlacement.Alternated &&
+                    (!selections.TryGetValue(PrintTicketXml.Duplex, out var duplex) || duplex != PrintTicketXml.TwoSidedLongEdge))
+                    throw new InvalidOperationException("The driver turned off two-sided printing for these paper settings. No pages were sent.");
+
+                var reverseOrder = PrintTicketXml.ReversePageOrderFeature(caps);
+                bool? reversed = reverseOrder is not null && selections.TryGetValue(reverseOrder.Name, out var selectedOrder)
+                    ? selectedOrder == reverseOrder.Options[1].Name
+                    : null;
+                return (PrinterDriver.ToDevMode(printer, validated), reversed);
             });
 
             var progress = new Progress<string>(s => ViewModel.Status = s);
@@ -782,32 +799,19 @@ public sealed partial class MainWindow : Window
             var printedPages = result.Pages;
             if (options.Backs == PdfBackPlacement.AtEnd)
             {
-                await PdfPrinting.PrintAsync(pdf, printer, devMode, 0, result.Sheets, jobName + " (fronts)", progress);
-                var prompt = new ContentDialog
+                var frontSheets = pages.Where(page => !page.IsBack && selectedPages.Contains(page.Number))
+                    .Select(page => page.Sheet).ToHashSet();
+                var backSheets = pages.Where(page => page.IsBack && selectedPages.Contains(page.Number))
+                    .Select(page => page.Sheet).ToArray();
+                var frontCount = frontSheets.Count;
+                if (frontCount > 0)
+                    await PdfPrinting.PrintAsync(pdf, printer, devMode, 0, frontCount, jobName + " (fronts)", progress);
+                if (backSheets.Length > 0)
                 {
-                    XamlRoot = Content.XamlRoot,
-                    Title = "Re-feed the sheets",
-                    Content = new TextBlock
-                    {
-                        TextWrapping = TextWrapping.Wrap,
-                        Text = $"{result.Sheets} front sheet(s) were sent to {printer}. Wait until they have all come out, then put them back in for the backs:\n\n"
-                            + "• Keep the stack in the order it came out. Don't shuffle it or turn the whole stack around.\n\n"
-                            + "• In a cassette or tray: put the stack in as it came out, printed side up, so the blank side faces down.\n\n"
-                            + "• In a rear feed slot: take the top sheet, turn it over so the blank side faces up, and feed it. Repeat with the next sheet.\n\n"
-                            + "• The edge that came out of the printer first goes in first.\n\n"
-                            + "First time with this printer or paper? Re-feed one sheet, print, and check the alignment before the rest.",
-                    },
-                    PrimaryButtonText = "Print backs",
-                    CloseButtonText = "Cancel",
-                    DefaultButton = ContentDialogButton.Primary,
-                };
-                if (await prompt.ShowAsync() == ContentDialogResult.Primary)
-                {
-                    await PdfPrinting.PrintAsync(pdf, printer, devMode, result.Sheets, result.Sheets, jobName + " (backs)", progress);
-                }
-                else
-                {
-                    printedPages = result.Sheets;
+                    if (await ConfirmRefeedAsync(printer, frontSheets, backSheets, driverReverses))
+                        await PdfPrinting.PrintAsync(pdf, printer, devMode, frontCount, backSheets.Length, jobName + " (backs)", progress);
+                    else
+                        printedPages = frontCount;
                 }
             }
             else
@@ -825,6 +829,39 @@ public sealed partial class MainWindow : Window
         {
             ViewModel.IsBusy = false;
         }
+    }
+
+    private async Task<bool> ConfirmRefeedAsync(string printer, IReadOnlySet<int> frontSheets,
+        int[] backSheets, bool? driverReverses)
+    {
+        var order = driverReverses == true ? backSheets.Reverse() : backSheets;
+        var orderText = driverReverses is null && backSheets.Length > 1
+            ? $"Driver order is unknown. Use {string.Join(", ", backSheets)} if it prints in document order, "
+              + $"or {string.Join(", ", backSheets.Reverse())} if it reverses."
+            : $"Sheet feed order (first to last): {string.Join(", ", order)}.";
+        var earlier = backSheets.Where(sheet => !frontSheets.Contains(sheet)).Order().ToArray();
+        var text = (frontSheets.Count > 0
+                ? $"Wait for the {frontSheets.Count} front sheet(s) sent to {printer} to finish.\n\n"
+                : "No fronts were sent in this job.\n\n")
+            + orderText + "\n"
+            + (earlier.Length == 0 ? "" : $"Supply these previously printed sheets: {string.Join(", ", earlier)}.\n")
+            + "\nLoad only the listed sheets. Use printed-side up in a cassette, blank-side up in the rear feed, "
+            + "and feed the edge that came out first before the opposite edge. If you haven’t checked this printer and paper combination, "
+            + "cancel and select a single back page to test first.";
+        var prompt = new ContentDialog
+        {
+            XamlRoot = Content.XamlRoot,
+            Title = "Re-feed the sheets",
+            Content = new ScrollViewer
+            {
+                MaxHeight = 340,
+                Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap },
+            },
+            PrimaryButtonText = "Print backs",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        return await prompt.ShowAsync() == ContentDialogResult.Primary;
     }
 
     /// <summary>Uses the same explicit oversize acknowledgement for MPC project exports.</summary>

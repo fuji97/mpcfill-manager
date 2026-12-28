@@ -8,6 +8,14 @@ Desktop tool for assembling MPC Autofill orders and printing card sheets.
 How back cards on a back page are positioned relative to their fronts: Mirrored (positioned for automatic long-edge duplex) or Linear (same cell as the front).
 _Avoid_: duplex mode, flip mode
 
+**Back pass order**:
+The sequence of back pages in the second pass of manual two-sided printing. Distinct from the printer driver's reverse-order setting.
+_Avoid_: reverse print order
+
+**Back orientation**:
+Whether back artwork is upright or rotated 180° on its page. It does not change the cells occupied by the backs.
+_Avoid_: back layout, flip mode
+
 **Card back override**:
 A back chosen for one card that takes precedence over its group back.
 _Avoid_: custom back, per-slot back
@@ -47,6 +55,10 @@ _Avoid_: dummy card, stand-in
 **Print flow**:
 How a print job handles card backs: Fronts only, Automatic two-sided (the printer turns the sheet), or Manual two-sided (the user re-feeds the sheets).
 _Avoid_: print mode, duplex mode
+
+**Print page**:
+One rendered side of a sheet. Page numbers identify sides in preview order; a two-sided sheet has a front page and a back page.
+_Avoid_: sheet, card image
 
 **Re-feed**:
 Putting sheets already printed with fronts back into the printer so their backs print.

@@ -19,6 +19,9 @@ public static class PrintTicketXml
     private static readonly XName PageMediaSize = Psk + "PageMediaSize";
     private static readonly XName PageOrientation = Psk + "PageOrientation";
     private static readonly XName PageBorderless = Psk + "PageBorderless";
+    private static readonly XName JobPageOrder = Psk + "JobPageOrder";
+    private static readonly XName StandardPageOrder = Psk + "Standard";
+    private static readonly XName ReversePageOrder = Psk + "Reverse";
 
     // Paper size and orientation come from the PDF; the others rescale the page.
     private static readonly HashSet<XName> AppControlled =
@@ -60,6 +63,20 @@ public static class PrintTicketXml
 
     public static IReadOnlyList<PrinterFeature> UserEditable(IReadOnlyList<PrinterFeature> features) =>
         features.Where(f => f.Options.Count >= 2 && !AppControlled.Contains(f.Name)).ToList();
+
+    public static PrinterFeature? ReversePageOrderFeature(IReadOnlyList<PrinterFeature> capabilities)
+    {
+        foreach (var feature in capabilities)
+        {
+            if (feature.Name != JobPageOrder) continue;
+            var standard = feature.Options.FirstOrDefault(o => o.Name == StandardPageOrder);
+            var reverse = feature.Options.FirstOrDefault(o => o.Name == ReversePageOrder);
+            if (standard is not null && reverse is not null)
+                return feature with { Options = [standard, reverse] };
+        }
+
+        return null;
+    }
 
     public static IReadOnlyDictionary<XName, XName> ReadSelections(string ticketXml)
     {
