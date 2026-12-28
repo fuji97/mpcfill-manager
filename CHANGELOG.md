@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.0](https://github.com/fuji97/mpcfill-manager/compare/v0.5.1...v0.6.0) (2026-12-28)
+
+
+### Features
+
+* **pdf:** add Silhouette cut test sheets ([9e5f224](https://github.com/fuji97/mpcfill-manager/commit/9e5f22472941673b689623dc107032a3b2bb5a95))
+* **print:** preview and select print pages ([#56](https://github.com/fuji97/mpcfill-manager/issues/56)) ([74aa504](https://github.com/fuji97/mpcfill-manager/commit/74aa504a55b4f74c02c7a3cf4900cbd626f447b1))
+
 ## [0.5.1](https://github.com/fuji97/mpcfill-manager/compare/v0.5.0...v0.5.1) (2026-11-20)
 
 
