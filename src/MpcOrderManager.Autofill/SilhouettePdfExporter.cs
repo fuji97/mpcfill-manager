@@ -259,7 +259,8 @@ public sealed class SilhouettePdfExporter
         PrintPdfOptions options,
         IAutofillImageSource imageSource,
         IProgress<SilhouettePdfProgress>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IReadOnlySet<int>? pageNumbers = null)
     {
         ArgumentNullException.ThrowIfNull(order);
         ArgumentNullException.ThrowIfNull(options);
@@ -271,14 +272,22 @@ public sealed class SilhouettePdfExporter
             throw new ArgumentException("A PDF output path is required.", nameof(outputPath));
         if (!string.Equals(Path.GetExtension(outputPath), ".pdf", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("The export path must end in .pdf.", nameof(outputPath));
-        if (!options.TestSheet && options.IncludeBacks && string.IsNullOrWhiteSpace(order.CardbackId) && !order.HasCustomCardback)
-            throw new InvalidOperationException("A global card back is required when back pages are included.");
 
         var layout = GetLayout(options);
-        // Cut test sheet: one full sheet of empty cells; no images are resolved.
-        IReadOnlyList<PreparedSlot> prepared = options.TestSheet
-            ? Enumerable.Repeat(new PreparedSlot(string.Empty, string.Empty), layout.CardsPerSheet).ToArray()
-            : await PrepareImagesAsync(order, options.IncludeBacks, imageSource, progress, cancellationToken)
+        var pages = PdfPageSelection.GetPages(order.Quantity, options, layout.CardsPerSheet);
+        if (pageNumbers is not null)
+        {
+            if (pageNumbers.Count == 0 || pageNumbers.Any(number => number < 1 || number > pages.Count))
+                throw new ArgumentOutOfRangeException(nameof(pageNumbers), $"Select at least one PDF page from 1 to {pages.Count}.");
+            pages = pages.Where(page => pageNumbers.Contains(page.Number)).ToArray();
+        }
+        if (!options.TestSheet && string.IsNullOrWhiteSpace(order.CardbackId) && !order.HasCustomCardback && pages.Any(page => page.IsBack))
+            throw new InvalidOperationException("A global card back is required when back pages are included.");
+
+        // Cut test sheets draw empty cells without resolving any images.
+        var prepared = options.TestSheet
+            ? null
+            : await PrepareImagesAsync(order, pages, layout.CardsPerSheet, imageSource, progress, cancellationToken)
                 .ConfigureAwait(false);
         var fullPath = Path.GetFullPath(outputPath);
         var directory = Path.GetDirectoryName(fullPath)
@@ -289,7 +298,7 @@ public sealed class SilhouettePdfExporter
         try
         {
             await Task.Run(
-                () => WritePdf(prepared, temporaryPath, layout, options, cancellationToken),
+                () => WritePdf(pages, prepared, temporaryPath, layout, options, cancellationToken),
                 cancellationToken).ConfigureAwait(false);
             File.Move(temporaryPath, fullPath, overwrite: true);
         }
@@ -299,55 +308,35 @@ public sealed class SilhouettePdfExporter
                 File.Delete(temporaryPath);
         }
 
-        var sheets = (prepared.Count + layout.CardsPerSheet - 1) / layout.CardsPerSheet;
         return new PrintPdfResult(
             fullPath,
-            sheets,
-            sheets * (options.IncludeBacks ? 2 : 1),
+            pages.Select(page => page.Sheet).Distinct().Count(),
+            pages.Count,
             layout.CardsPerSheet,
             options.Type == PdfExportType.Silhouette ? layout.CuttingTemplate : null);
     }
 
-    private static async Task<IReadOnlyList<PreparedSlot>> PrepareImagesAsync(
+    private static async Task<string[][]> PrepareImagesAsync(
         MpcOrder order,
-        bool includeBacks,
+        IReadOnlyList<PrintPdfPage> pages,
+        int cardsPerSheet,
         IAutofillImageSource source,
         IProgress<SilhouettePdfProgress>? progress,
         CancellationToken token)
     {
         var references = new Dictionary<string, FaceReference>(StringComparer.Ordinal);
-        var slots = new List<(string Front, string? Back)>(order.Quantity);
-
-        foreach (var slot in order.Slots)
+        var paths = new string[pages.Count][];
+        for (var index = 0; index < pages.Count; index++)
         {
-            var front = AddReference(
-                slot.HasCustomFrontImage ? slot.CustomFrontImagePath : null,
-                slot,
-                slot.FrontId,
-                slot.FrontName);
-
-            string? back = null;
-            if (includeBacks)
+            token.ThrowIfCancellationRequested();
+            var page = pages[index];
+            var offset = (page.Sheet - 1) * cardsPerSheet;
+            var keys = paths[index] = new string[Math.Min(cardsPerSheet, order.Quantity - offset)];
+            for (var cell = 0; cell < keys.Length; cell++)
             {
-                if (slot.HasCustomBackImage)
-                {
-                    back = AddReference(slot.CustomBackImagePath, slot, slot.BackId ?? "local-back", slot.CustomBackName);
-                }
-                else if (!string.IsNullOrWhiteSpace(slot.BackId))
-                {
-                    back = AddReference(null, slot, slot.BackId, slot.BackName);
-                }
-                else
-                {
-                    back = AddReference(
-                        order.HasCustomCardback ? order.CustomCardbackImagePath : null,
-                        null,
-                        order.CardbackId!,
-                        order.CardbackName);
-                }
+                var slot = order.Slots[offset + cell];
+                keys[cell] = PageImageKey(slot, page.IsBack);
             }
-
-            slots.Add((front, back));
         }
 
         var resolved = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -372,9 +361,25 @@ public sealed class SilhouettePdfExporter
         });
         await Task.WhenAll(tasks).ConfigureAwait(false);
 
-        return slots.Select(slot => new PreparedSlot(
-            resolved[slot.Front],
-            slot.Back is null ? null : resolved[slot.Back])).ToArray();
+        foreach (var pagePaths in paths)
+        {
+            for (var cell = 0; cell < pagePaths.Length; cell++)
+                pagePaths[cell] = resolved[pagePaths[cell]];
+        }
+
+        return paths;
+
+        string PageImageKey(CardSlot slot, bool isBack)
+        {
+            if (!isBack)
+                return AddReference(slot.HasCustomFrontImage ? slot.CustomFrontImagePath : null, slot, slot.FrontId, slot.FrontName);
+            if (slot.HasCustomBackImage)
+                return AddReference(slot.CustomBackImagePath, slot, slot.BackId ?? "local-back", slot.CustomBackName);
+            if (!string.IsNullOrWhiteSpace(slot.BackId))
+                return AddReference(null, slot, slot.BackId, slot.BackName);
+
+            return AddReference(order.HasCustomCardback ? order.CustomCardbackImagePath : null, null, order.CardbackId!, order.CardbackName);
+        }
 
         string AddReference(string? localPath, CardSlot? slot, string id, string? name)
         {
@@ -387,7 +392,8 @@ public sealed class SilhouettePdfExporter
     }
 
     private static void WritePdf(
-        IReadOnlyList<PreparedSlot> slots,
+        IReadOnlyList<PrintPdfPage> pages,
+        string[][]? paths,
         string path,
         SilhouetteLayout layout,
         PrintPdfOptions options,
@@ -406,45 +412,11 @@ public sealed class SilhouettePdfExporter
         using var images = new PdfImageCache(options.Color);
 
         var registration = options.Type == PdfExportType.Silhouette ? options.RegistrationMarks : (SilhouetteRegistrationMarks?)null;
-        var sheets = new List<PreparedSlot[]>();
-        for (var offset = 0; offset < slots.Count; offset += layout.CardsPerSheet)
-            sheets.Add(slots.Skip(offset).Take(layout.CardsPerSheet).ToArray());
-
-        void DrawFront(PreparedSlot[] sheet) =>
-            DrawPage(document, sheet.Select(slot => slot.FrontPath).ToArray(), layout, registration,
-                options.Type, isBack: false, upsideDown: false, mirror: false, options.TestSheet, images, token);
-        void DrawBack(PreparedSlot[] sheet) =>
-            DrawPage(document, sheet.Select(slot => slot.BackPath!).ToArray(), layout, registration,
-                options.Type, isBack: true, options.BacksUpsideDown, options.BackLayout == PdfBackLayout.Mirrored,
-                options.TestSheet, images, token);
-
-        switch (options.Backs)
+        for (var index = 0; index < pages.Count; index++)
         {
-            case PdfBackPlacement.AtEnd:
-                foreach (var sheet in sheets)
-                {
-                    token.ThrowIfCancellationRequested();
-                    DrawFront(sheet);
-                }
-
-                var backs = options.ReverseBackOrder ? Enumerable.Reverse(sheets) : sheets;
-                foreach (var sheet in backs)
-                {
-                    token.ThrowIfCancellationRequested();
-                    DrawBack(sheet);
-                }
-
-                break;
-            default:
-                foreach (var sheet in sheets)
-                {
-                    token.ThrowIfCancellationRequested();
-                    DrawFront(sheet);
-                    if (options.Backs == PdfBackPlacement.Alternated)
-                        DrawBack(sheet);
-                }
-
-                break;
+            token.ThrowIfCancellationRequested();
+            DrawPage(document, paths?[index], layout, registration, options.Type,
+                pages[index].IsBack, options.BacksUpsideDown, options.BackLayout == PdfBackLayout.Mirrored, images, token);
         }
 
         document.Save(path);
@@ -452,14 +424,13 @@ public sealed class SilhouettePdfExporter
 
     private static void DrawPage(
         PdfDocument document,
-        IReadOnlyList<string> paths,
+        string[]? paths,
         SilhouetteLayout layout,
         SilhouetteRegistrationMarks? registration,
         PdfExportType exportType,
         bool isBack,
         bool upsideDown,
         bool mirror,
-        bool testSheet,
         PdfImageCache images,
         CancellationToken token)
     {
@@ -470,14 +441,15 @@ public sealed class SilhouettePdfExporter
         if (registration is { } marks)
             DrawRegistrationMarks(graphics, layout, marks);
 
-        for (var index = 0; index < paths.Count; index++)
+        var cells = paths?.Length ?? layout.CardsPerSheet;
+        for (var index = 0; index < cells; index++)
         {
             token.ThrowIfCancellationRequested();
             var (column, row) = CardCell(index, layout, exportType, isBack && mirror);
 
             var x = layout.XPositionsPx[column];
             var y = layout.YPositionsPx[row];
-            if (testSheet)
+            if (paths is null)
                 DrawTestCell(graphics, x, y, layout, index, rotate180: isBack && upsideDown);
             else
                 DrawCard(graphics, images.Get(paths[index]), x, y, layout, rotate180: isBack && upsideDown);
@@ -680,7 +652,6 @@ public sealed class SilhouettePdfExporter
     private sealed record PageDefinition(double WidthMm, double HeightMm, int Version, double RegistrationLengthMm);
     private sealed record LayoutFit(int Columns, int Rows, int MarginX, int MarginY, int UsableWidth, int UsableHeight);
     private sealed record FaceReference(string Key, string? LocalPath, CardSlot? Slot, string Id, string? Name);
-    private sealed record PreparedSlot(string FrontPath, string? BackPath);
 
     private sealed class PdfImageCache(ColorAdjustment? color) : IDisposable
     {
@@ -774,12 +745,16 @@ public sealed class PdfExporter
     public static SilhouetteLayout GetLayout(PrintPdfOptions options) =>
         SilhouettePdfExporter.GetLayout(options);
 
+    public static (int Column, int Row) GetCardCell(int index, SilhouetteLayout layout, PdfExportType type, bool mirrorBack) =>
+        SilhouettePdfExporter.CardCell(index, layout, type, mirrorBack);
+
     public Task<PrintPdfResult> ExportAsync(
         MpcOrder order,
         string outputPath,
         PrintPdfOptions options,
         IAutofillImageSource imageSource,
         IProgress<SilhouettePdfProgress>? progress = null,
-        CancellationToken cancellationToken = default) =>
-        _engine.ExportAsync(order, outputPath, options, imageSource, progress, cancellationToken);
+        CancellationToken cancellationToken = default,
+        IReadOnlySet<int>? pageNumbers = null) =>
+        _engine.ExportAsync(order, outputPath, options, imageSource, progress, cancellationToken, pageNumbers);
 }

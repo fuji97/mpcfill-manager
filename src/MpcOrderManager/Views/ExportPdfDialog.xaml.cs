@@ -5,17 +5,15 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
-using Microsoft.UI.Xaml.Media.Imaging;
+using Microsoft.UI.Xaml.Media;
 using MpcOrderManager.Autofill;
 using MpcOrderManager.Models;
 using MpcOrderManager.Printing;
 using MpcOrderManager.Services;
-using Windows.Storage;
-using Windows.Storage.Streams;
 
 namespace MpcOrderManager.Views;
 
-/// <summary>Card sheet settings, then either PDF back options or a print flow, with a preview of the first page.</summary>
+/// <summary>Card sheet settings, page selection, and either PDF or printer output.</summary>
 public sealed partial class ExportPdfDialog : ContentDialog
 {
     private const string CurrentSettingsLabel = "Current driver settings";
@@ -23,9 +21,9 @@ public sealed partial class ExportPdfDialog : ContentDialog
 
     private readonly MpcOrder _order;
     private readonly IAutofillImageSource _imageSource;
-    private CancellationTokenSource? _previewCancellation;
     private bool _isLoaded;
-    private int _previewVersion;
+    private (int Layout, int Orientation) _pdfBackGeometry;
+    private (int Layout, int Orientation) _printBackGeometry;
 
     private readonly nint _ownerHwnd;
     private readonly PrintSettingsStore _printStore = new();
@@ -103,6 +101,7 @@ public sealed partial class ExportPdfDialog : ContentDialog
         UpdateSettingsPanels();
         UpdateBackControls();
         UpdateFlowDescription();
+        if (IsPrintSelected) PrinterExpander.IsExpanded = true;
         QueuePreview();
         _ = LoadPrintersAsync();
         // After the first layout, so the sections do not fly in from the corner.
@@ -117,7 +116,7 @@ public sealed partial class ExportPdfDialog : ContentDialog
     {
         FrameworkElement[] stacked =
         [
-            SheetExpander, PdfPanel, PrintPanel, BacksExpander, PrintingNote,
+            SheetExpander, BackLayoutExpander, PdfPanel, PrintPanel, BacksExpander, PrintingNote,
             PrinterError, FlowWarning, PrinterExpander, ColorExpander, AdvancedExpander,
         ];
         foreach (var element in stacked)
@@ -139,6 +138,9 @@ public sealed partial class ExportPdfDialog : ContentDialog
         _saved = _saved with { PrintSelected = IsPrintSelected };
         _printStore.Save(_saved);
         UpdateOutputPanels();
+        UpdateBackControls();
+        if (IsPrintSelected) PrinterExpander.IsExpanded = true;
+        else BacksExpander.IsExpanded = true;
         QueuePreview();
         if (IsPrintSelected) SyncFlowSelections();
     }
@@ -152,16 +154,17 @@ public sealed partial class ExportPdfDialog : ContentDialog
     }
 
     private void UpdatePrimaryEnabled() =>
-        IsPrimaryButtonEnabled = !IsPrintSelected
-            || (_ticket is not null && !PrinterProgress.IsActive && !FlowWarning.IsOpen);
+        IsPrimaryButtonEnabled = _selectionValid &&
+            (!IsPrintSelected || (_ticket is not null && !PrinterProgress.IsActive && !FlowWarning.IsOpen));
 
     private void OnExportTypeChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!_isLoaded) return;
         // Silhouette backs print upside-down by default; normal ones do not.
-        PdfBackOrientationBox.SelectedIndex = ExportTypeBox.SelectedIndex == 1 ? 1 : 0;
+        _pdfBackGeometry.Orientation = ExportTypeBox.SelectedIndex == 1 ? 1 : 0;
         ApplyFlowDefaults();
         UpdateSettingsPanels();
+        UpdateBackControls();
         SyncFlowSelections();
         QueuePreview();
     }
@@ -182,12 +185,8 @@ public sealed partial class ExportPdfDialog : ContentDialog
     private void ApplyFlowDefaults()
     {
         var options = SheetOptions().WithFlow(CurrentFlow);
-        Quietly(() =>
-        {
-            PrintBackLayoutBox.SelectedIndex = (int)options.BackLayout;
-            PrintBackOrientationBox.SelectedIndex = options.BacksUpsideDown ? 1 : 0;
-            PrintBackOrderBox.SelectedIndex = options.ReverseBackOrder ? 1 : 0;
-        });
+        _printBackGeometry = ((int)options.BackLayout, options.BacksUpsideDown ? 1 : 0);
+        Quietly(() => PrintBackOrderBox.SelectedIndex = options.ReverseBackOrder ? 1 : 0);
     }
 
     private void UpdateFlowDescription() =>
@@ -198,7 +197,7 @@ public sealed partial class ExportPdfDialog : ContentDialog
             PrintFlow.AutomaticTwoSided =>
                 "The printer turns each sheet over by itself. Use it when your paper goes through the printer's duplexer, usually plain paper of normal weight. Plain paper and the lower cassette are selected for you when the printer has them; on an Epson ET-8500 that is the only combination that prints two-sided automatically.",
             _ =>
-                "Prints every front, then asks you to re-feed the sheets and prints every back. Use it for card stock, photo or glossy paper, the rear feed slot, or a printer without automatic two-sided printing. Works whether or not your driver prints in reverse order.",
+                "Prints the selected fronts, then pauses for you to re-feed the sheets for the selected backs. Use it for card stock, photo or glossy paper, or the rear feed slot.",
         };
 
     private void OnSettingChanged(object sender, RoutedEventArgs e)
@@ -329,11 +328,24 @@ public sealed partial class ExportPdfDialog : ContentDialog
     {
         foreach (var card in _featureCards) AdvancedExpander.Items.Remove(card);
         _featureCards.Clear();
-        if (_ticket is null) return;
+        var reverse = _ticket is null ? null : PrintTicketXml.ReversePageOrderFeature(_capabilities);
+        var selections = _ticket is null ? null : PrintTicketXml.ReadSelections(_ticket);
+        Quietly(() =>
+        {
+            ReverseDriverBox.Tag = reverse;
+            ReverseDriverBox.ItemsSource = reverse?.Options.Select((option, i) =>
+                $"{(i == 0 ? "Off" : "On")} — {option.DisplayName}").ToArray();
+            ReverseDriverBox.SelectedIndex = reverse is not null && selections!.TryGetValue(reverse.Name, out var order)
+                ? reverse.Options.ToList().FindIndex(option => option.Name == order)
+                : -1;
+            ReverseDriverBox.PlaceholderText = reverse is null ? "Unavailable from driver" : "Driver default";
+            ReverseDriverBox.IsEnabled = reverse is not null;
+        });
+        if (selections is null) return;
 
-        var selections = PrintTicketXml.ReadSelections(_ticket);
         foreach (var feature in PrintTicketXml.UserEditable(_capabilities))
         {
+            if (feature.Name == reverse?.Name) continue;
             var selected = selections.TryGetValue(feature.Name, out var option)
                 ? feature.Options.ToList().FindIndex(o => o.Name == option)
                 : -1;
@@ -356,7 +368,7 @@ public sealed partial class ExportPdfDialog : ContentDialog
     private async void OnFeatureChanged(object sender, SelectionChangedEventArgs e)
     {
         var combo = (ComboBox)sender;
-        if (combo.SelectedIndex < 0 || _ticket is null || combo.Tag is not PrinterFeature feature) return;
+        if (_updatingControls || combo.SelectedIndex < 0 || _ticket is null || combo.Tag is not PrinterFeature feature) return;
 
         var option = feature.Options[combo.SelectedIndex].Name;
         if (PrintTicketXml.ReadSelections(_ticket).TryGetValue(feature.Name, out var current) && current == option) return;
@@ -384,6 +396,7 @@ public sealed partial class ExportPdfDialog : ContentDialog
     private void SetFeaturesEnabled(bool enabled)
     {
         foreach (var card in _featureCards) ((ComboBox)card.Content).IsEnabled = enabled;
+        ReverseDriverBox.IsEnabled = enabled && ReverseDriverBox.Tag is PrinterFeature;
     }
 
     /// <summary>
@@ -692,18 +705,76 @@ public sealed partial class ExportPdfDialog : ContentDialog
 
     private void UpdateBackControls()
     {
-        UpdateBackControls((PdfBackPlacement)Math.Max(0, PdfBacksBox.SelectedIndex),
-            PdfBackLayoutCard, PdfBackOrientationCard, PdfBackOrderCard);
-        UpdateBackControls(SheetOptions().WithFlow(CurrentFlow).Backs,
-            PrintBackLayoutCard, PrintBackOrientationCard, PrintBackOrderCard);
+        var options = BuildOptions();
+        BackLayoutExpander.Visibility = options.IncludeBacks ? Visibility.Visible : Visibility.Collapsed;
+        PdfBackOrderCard.Visibility = PdfBacksBox.SelectedIndex == (int)PdfBackPlacement.AtEnd
+            ? Visibility.Visible : Visibility.Collapsed;
+        PrintBackOrderCard.Visibility = IsPrintSelected && CurrentFlow == PrintFlow.ManualTwoSided
+            ? Visibility.Visible : Visibility.Collapsed;
+        if (!options.IncludeBacks) return;
 
-        static void UpdateBackControls(PdfBackPlacement placement, SettingsCard layout, SettingsCard orientation, SettingsCard order)
+        var geometry = IsPrintSelected ? _printBackGeometry : _pdfBackGeometry;
+        Quietly(() =>
         {
-            var hasBacks = placement != PdfBackPlacement.None ? Visibility.Visible : Visibility.Collapsed;
-            layout.Visibility = hasBacks;
-            orientation.Visibility = hasBacks;
-            order.Visibility = placement == PdfBackPlacement.AtEnd ? Visibility.Visible : Visibility.Collapsed;
+            BackLayoutBox.SelectedIndex = geometry.Layout;
+            BackOrientationBox.SelectedIndex = geometry.Orientation;
+        });
+
+        var layout = PdfExporter.GetLayout(options);
+        FrontDiagram.Content = BackDiagram("Front reference", layout, options.Type);
+        MirroredOption.Content = BackDiagram("Mirrored", layout, options.Type, mirror: true);
+        LinearOption.Content = BackDiagram("Same positions", layout, options.Type);
+        UprightOption.Content = BackDiagram("Upright", layout, options.Type, singleCard: true);
+        RotatedOption.Content = BackDiagram("Rotated 180°", layout, options.Type, rotate: true, singleCard: true);
+        BackLayoutHint.Text = options.Type == PdfExportType.Silhouette
+            ? "Mirrored swaps rows on this landscape sheet. Same positions keeps every card in its front cell."
+            : "Mirrored swaps columns on this portrait sheet. Same positions keeps every card in its front cell.";
+    }
+
+    private void OnBackGeometryChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_isLoaded || _updatingControls || BackLayoutBox.SelectedIndex < 0 || BackOrientationBox.SelectedIndex < 0) return;
+        var geometry = (BackLayoutBox.SelectedIndex, BackOrientationBox.SelectedIndex);
+        if (IsPrintSelected) _printBackGeometry = geometry;
+        else _pdfBackGeometry = geometry;
+        QueuePreview(focusBack: true);
+    }
+
+    private StackPanel BackDiagram(string caption, SilhouetteLayout layout, PdfExportType type,
+        bool mirror = false, bool rotate = false, bool singleCard = false)
+    {
+        var drawing = new StackPanel { Spacing = 2 };
+        drawing.Children.Add(new TextBlock { Text = caption });
+        var cells = new Grid { ColumnSpacing = 2, RowSpacing = 2 };
+        for (var column = 0; column < (singleCard ? 1 : layout.Columns); column++)
+            cells.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
+        for (var row = 0; row < (singleCard ? 1 : layout.Rows); row++)
+            cells.RowDefinitions.Add(new RowDefinition { Height = new GridLength(20) });
+
+        for (var index = 0; index < (singleCard ? 1 : layout.CardsPerSheet); index++)
+        {
+            var (column, row) = PdfExporter.GetCardCell(index, layout, type, mirror);
+            var art = new TextBlock
+            {
+                Text = singleCard ? "↑" : (index + 1).ToString(CultureInfo.InvariantCulture),
+                FontSize = singleCard ? 17 : 12,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            if (rotate)
+            {
+                art.RenderTransformOrigin = new Windows.Foundation.Point(.5, .5);
+                art.RenderTransform = new RotateTransform { Angle = 180 };
+            }
+            var cell = new Border { Style = (Style)Resources["BackDiagramCellStyle"], Child = art };
+            Grid.SetColumn(cell, column);
+            Grid.SetRow(cell, row);
+            cells.Children.Add(cell);
         }
+
+        drawing.Children.Add(new TextBlock { Text = "Top edge", FontSize = 12 });
+        drawing.Children.Add(cells);
+        return drawing;
     }
 
     private void UpdateSettingsPanels()
@@ -717,17 +788,6 @@ public sealed partial class ExportPdfDialog : ContentDialog
         TemplatesCard.Visibility = silhouetteOnly;
     }
 
-    private void QueuePreview()
-    {
-        if (!_isLoaded) return;
-        UpdateSummaries();
-        _previewCancellation?.Cancel();
-        _previewCancellation?.Dispose();
-        _previewCancellation = new CancellationTokenSource();
-        var version = ++_previewVersion;
-        _ = UpdatePreviewAsync(version, _previewCancellation.Token);
-    }
-
     // Instance, not static: x:Bind emits an instance call.
     private string SliderText(double value) => Math.Round(value).ToString(CultureInfo.InvariantCulture);
 
@@ -736,7 +796,7 @@ public sealed partial class ExportPdfDialog : ContentDialog
     {
         // The parser raises Expanded for IsExpanded="True" while later sections do not exist yet.
         if (!_isLoaded) return;
-        foreach (var section in new[] { SheetExpander, BacksExpander, PrinterExpander, ColorExpander, AdvancedExpander })
+        foreach (var section in new[] { SheetExpander, BackLayoutExpander, BacksExpander, PrinterExpander, ColorExpander, AdvancedExpander })
             if (!ReferenceEquals(section, sender)) section.IsExpanded = false;
     }
 
@@ -752,8 +812,10 @@ public sealed partial class ExportPdfDialog : ContentDialog
         var backs = (PdfBackPlacement)Math.Max(0, PdfBacksBox.SelectedIndex);
         BacksSummary.Text = backs == PdfBackPlacement.None
             ? "No backs"
-            : $"{(backs == PdfBackPlacement.Alternated ? "Alternated" : "At the end")} · {(PdfBackLayoutBox.SelectedIndex == 1 ? "Linear" : "Mirrored")}"
-                + (PdfBackOrientationBox.SelectedIndex == 1 ? " · upside-down" : "");
+            : backs == PdfBackPlacement.Alternated ? "Alternated" : "At the end";
+        var geometry = IsPrintSelected ? _printBackGeometry : _pdfBackGeometry;
+        BackLayoutSummary.Text = $"{(geometry.Layout == 1 ? "Same positions" : "Mirrored")} · "
+            + (geometry.Orientation == 1 ? "Rotated 180°" : "Upright");
 
         var flow = CurrentFlow switch
         {
@@ -785,79 +847,6 @@ public sealed partial class ExportPdfDialog : ContentDialog
             new[] { Selected(PrintTicketXml.MediaType), Selected(PrintTicketXml.InputBin) }.OfType<string>());
     }
 
-    private async Task UpdatePreviewAsync(int version, CancellationToken token)
-    {
-        PreviewLoadingPanel.Visibility = Visibility.Visible;
-        PreviewProgress.IsActive = true;
-        PreviewError.IsOpen = false;
-        PreviewImage.Source = null;
-        string? temporaryPath = null;
-
-        try
-        {
-            await Task.Delay(180, token);
-            var options = PreviewOptions();
-            var layout = PdfExporter.GetLayout(options);
-            var previewOrder = BuildPreviewOrder(layout.CardsPerSheet);
-            temporaryPath = Path.Combine(Path.GetTempPath(), $"mpc-pdf-preview-{Guid.NewGuid():N}.pdf");
-            await new PdfExporter().ExportAsync(previewOrder, temporaryPath, options, _imageSource,
-                cancellationToken: token);
-
-            var file = await StorageFile.GetFileFromPathAsync(temporaryPath);
-            var document = await Windows.Data.Pdf.PdfDocument.LoadFromFileAsync(file);
-            using var page = document.GetPage(0);
-            using var stream = new InMemoryRandomAccessStream();
-            var renderOptions = new Windows.Data.Pdf.PdfPageRenderOptions { DestinationWidth = 900 };
-            await page.RenderToStreamAsync(stream, renderOptions);
-            stream.Seek(0);
-            var bitmap = new BitmapImage();
-            await bitmap.SetSourceAsync(stream);
-            token.ThrowIfCancellationRequested();
-            if (version != _previewVersion) return;
-
-            PreviewImage.Source = bitmap;
-            var typeLabel = options.Type == PdfExportType.Silhouette ? "Silhouette" : "Normal";
-            PreviewSummary.Text = $"{typeLabel} PDF · {layout.CardsPerSheet} cards per sheet · "
-                + $"{layout.PageWidthMm:0.#} × {layout.PageHeightMm:0.#} mm"
-                + (options.TestSheet ? " · cut test sheet" : "")
-                + options.Backs switch
-                {
-                    PdfBackPlacement.Alternated => " · backs alternated",
-                    PdfBackPlacement.AtEnd => " · backs at the end",
-                    _ => " · fronts only",
-                }
-                + (options.IncludeBacks && options.BackLayout == PdfBackLayout.Linear ? " · linear backs" : "")
-                + (IsPrintSelected && _colorMode == ColorCorrectionMode.InApp && options.Color is { IsIdentity: false } ? " · in-app color" : "")
-                + (IsPrintSelected && _colorMode == ColorCorrectionMode.Driver ? " · driver color (approximate preview)" : "");
-        }
-        catch (OperationCanceledException)
-        {
-            return;
-        }
-        catch (Exception ex)
-        {
-            if (version != _previewVersion) return;
-            PreviewError.Message = ex.Message;
-            PreviewError.IsOpen = true;
-            PreviewSummary.Text = "Change a setting to retry the preview.";
-        }
-        finally
-        {
-            if (version == _previewVersion)
-            {
-                PreviewProgress.IsActive = false;
-                PreviewLoadingPanel.Visibility = Visibility.Collapsed;
-            }
-
-            if (temporaryPath is not null)
-            {
-                try { File.Delete(temporaryPath); }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
-            }
-        }
-    }
-
     /// <summary>The sheet fields shared by both outputs; back settings are added per output.</summary>
     private PrintPdfOptions SheetOptions()
     {
@@ -876,16 +865,16 @@ public sealed partial class ExportPdfDialog : ContentDialog
     private PrintPdfOptions BuildOptions() => IsPrintSelected
         ? SheetOptions().WithFlow(CurrentFlow) with
         {
-            BackLayout = (PdfBackLayout)Math.Max(0, PrintBackLayoutBox.SelectedIndex),
-            BacksUpsideDown = PrintBackOrientationBox.SelectedIndex == 1,
+            BackLayout = (PdfBackLayout)_printBackGeometry.Layout,
+            BacksUpsideDown = _printBackGeometry.Orientation == 1,
             ReverseBackOrder = PrintBackOrderBox.SelectedIndex == 1,
             Color = _colorMode == ColorCorrectionMode.InApp ? CurrentInApp() : null,
         }
         : SheetOptions() with
         {
             Backs = (PdfBackPlacement)Math.Max(0, PdfBacksBox.SelectedIndex),
-            BackLayout = (PdfBackLayout)Math.Max(0, PdfBackLayoutBox.SelectedIndex),
-            BacksUpsideDown = PdfBackOrientationBox.SelectedIndex == 1,
+            BackLayout = (PdfBackLayout)_pdfBackGeometry.Layout,
+            BacksUpsideDown = _pdfBackGeometry.Orientation == 1,
             ReverseBackOrder = PdfBackOrderBox.SelectedIndex == 1,
         };
 
@@ -894,23 +883,12 @@ public sealed partial class ExportPdfDialog : ContentDialog
         ? BuildOptions() with { Color = ColorAdjustment.ApproximateEpson(CurrentDriverSettings()) }
         : BuildOptions();
 
-    private MpcOrder BuildPreviewOrder(int cardsPerSheet) => new()
-    {
-        CardbackId = _order.CardbackId,
-        CardbackName = _order.CardbackName,
-        CardbackQuery = _order.CardbackQuery,
-        CustomCardbackImagePath = _order.CustomCardbackImagePath,
-        Slots = _order.Slots.Take(cardsPerSheet).Select(slot => slot.Clone()).ToList(),
-    };
-
     private void OnDialogClosed(ContentDialog sender, ContentDialogClosedEventArgs args)
     {
         if (_isLoaded) _printStore.Save(_saved);
         _driverColorTimer.Stop();
         _isLoaded = false;
         _printerVersion++;
-        _previewCancellation?.Cancel();
-        _previewCancellation?.Dispose();
-        _previewCancellation = null;
+        CancelPreview();
     }
 }

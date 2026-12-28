@@ -45,7 +45,7 @@ public sealed class SilhouettePdfExporterTests : IDisposable
     {
         var layout = PdfExporter.GetLayout(new PrintPdfOptions(type));
 
-        Assert.Equal((column, row), SilhouettePdfExporter.CardCell(0, layout, type, mirror));
+        Assert.Equal((column, row), PdfExporter.GetCardCell(0, layout, type, mirror));
     }
 
     [Fact]
@@ -255,6 +255,72 @@ public sealed class SilhouettePdfExporterTests : IDisposable
         Assert.Equal(expected, string.Join(' ', pdf.Pages.Cast<PdfSharp.Pdf.PdfPage>().Select(PageLabel)));
     }
 
+    [Fact]
+    public async Task SelectedPdfPagesKeepPreviewOrderAndResolveOnlySelectedSides()
+    {
+        var source = new DictionaryImageSource(new Dictionary<string, string>
+        {
+            ["front-2"] = CreateImage("selected-front-2.png", new Rgba(220, 140, 40)),
+            ["back-2"] = CreateImage("selected-back-2.png", new Rgba(40, 40, 220)),
+        });
+        var order = CreateOrder(10);
+        foreach (var slot in order.Slots.Skip(8))
+        {
+            slot.FrontId = "front-2";
+            slot.BackId = "back-2";
+        }
+
+        var output = Path.Combine(_root, "selected.pdf");
+        var result = await new PdfExporter().ExportAsync(
+            order,
+            output,
+            new PrintPdfOptions(PdfExportType.Silhouette, Backs: PdfBackPlacement.AtEnd, ReverseBackOrder: true),
+            source,
+            pageNumbers: new HashSet<int> { 3, 2 });
+
+        Assert.Equal(1, result.Sheets);
+        Assert.Equal(2, result.Pages);
+        Assert.Equal(["back-2", "front-2"], source.RequestedIds.Order(StringComparer.Ordinal));
+        using var pdf = PdfReader.Open(output, PdfDocumentOpenMode.Import);
+        Assert.Equal(["F2", "B2"], pdf.Pages.Cast<PdfSharp.Pdf.PdfPage>().Select(PageLabel));
+    }
+
+    [Fact]
+    public async Task SelectedFrontCanBeSavedWithoutACardback()
+    {
+        var order = CreateOrder(1);
+        order.CardbackId = null;
+        var source = new DictionaryImageSource(new Dictionary<string, string>
+        {
+            ["front"] = CreateImage("only-front.png", new Rgba(220, 140, 40)),
+        });
+        var output = Path.Combine(_root, "only-front.pdf");
+        await new PdfExporter().ExportAsync(order, output, new PrintPdfOptions(), source,
+            pageNumbers: new HashSet<int> { 1 });
+
+        using var pdf = PdfReader.Open(output, PdfDocumentOpenMode.Import);
+        Assert.Equal(1, pdf.PageCount);
+        Assert.Equal(["front"], source.RequestedIds);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(0)]
+    [InlineData(3)]
+    public async Task InvalidSelectedPagesLeaveExistingOutputUntouched(int? invalidPage)
+    {
+        var output = Path.Combine(_root, "invalid-selection.pdf");
+        await File.WriteAllTextAsync(output, "previous output");
+        var selected = new HashSet<int>();
+        if (invalidPage is int page)
+            selected.Add(page);
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>("pageNumbers", () => new PdfExporter().ExportAsync(
+            CreateOrder(1), output, new PrintPdfOptions(), new ThrowingImageSource(), pageNumbers: selected));
+
+        Assert.Equal("previous output", await File.ReadAllTextAsync(output));
+    }
+
     [Theory]
     [InlineData(PdfExportType.Silhouette, true, true)]
     [InlineData(PdfExportType.Silhouette, false, false)]
@@ -280,8 +346,10 @@ public sealed class SilhouettePdfExporterTests : IDisposable
         Assert.Equal(expectRotation, HasHalfTurn(pdf.Pages[1]));
     }
 
-    [Fact]
-    public async Task CutTestSheetPrintsOneImageFreeSheetWithBacks()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CutTestSheetPrintsOneImageFreeSheetWithBacks(bool onlyBack)
     {
         var order = CreateOrder(20);
         order.CardbackId = null;
@@ -291,21 +359,23 @@ public sealed class SilhouettePdfExporterTests : IDisposable
             order,
             output,
             new PrintPdfOptions(PdfExportType.Silhouette, Backs: PdfBackPlacement.Alternated, BacksUpsideDown: true, TestSheet: true),
-            new ThrowingImageSource());
+            new ThrowingImageSource(),
+            pageNumbers: onlyBack ? new HashSet<int> { 2 } : null);
 
         Assert.Equal(1, result.Sheets);
-        Assert.Equal(2, result.Pages);
+        Assert.Equal(onlyBack ? 1 : 2, result.Pages);
         Assert.Equal("a4-standard-v5.studio3", result.CuttingTemplate);
         using var pdf = PdfReader.Open(output, PdfDocumentOpenMode.Import);
-        Assert.Equal(2, pdf.PageCount);
+        Assert.Equal(result.Pages, pdf.PageCount);
         foreach (var page in pdf.Pages.Cast<PdfSharp.Pdf.PdfPage>())
         {
             var xObjects = page.Resources.Elements.GetDictionary("/XObject");
             Assert.True(xObjects is null || xObjects.Elements.Count == 0);
         }
 
-        Assert.False(HasHalfTurn(pdf.Pages[0]));
-        Assert.True(HasHalfTurn(pdf.Pages[1]));
+        if (!onlyBack)
+            Assert.False(HasHalfTurn(pdf.Pages[0]));
+        Assert.True(HasHalfTurn(pdf.Pages[pdf.PageCount - 1]));
     }
 
     private static readonly (string Label, Rgba Color)[] SequenceColors =

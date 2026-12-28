@@ -67,6 +67,36 @@ public sealed class PrintTicketXmlTests
     }
 
     [Fact]
+    public void ReversePageOrderFeature_ReturnsCanonicalOptionsInOrderWithDriverLabels()
+    {
+        var standard = new PrinterOption(Psk + "Standard", "Normale");
+        var reverse = new PrinterOption(Psk + "Reverse", "Inverso");
+        var driverOnly = new PrinterOption(Epson + "StackOrder", "Stack order");
+        var feature = new PrinterFeature(Psk + "JobPageOrder", "Ordine pagine", [reverse, driverOnly, standard]);
+
+        var result = Assert.IsType<PrinterFeature>(PrintTicketXml.ReversePageOrderFeature([feature]));
+
+        Assert.Equal(feature.Name, result.Name);
+        Assert.Equal(feature.DisplayName, result.DisplayName);
+        Assert.Collection(result.Options, option => Assert.Same(standard, option), option => Assert.Same(reverse, option));
+    }
+
+    [Theory]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, false)]
+    public void ReversePageOrderFeature_RequiresPublicFeatureAndBothPublicOptions(
+        bool publicFeature, bool hasReverse, bool publicReverse)
+    {
+        var featureName = (publicFeature ? Psk : Epson) + "JobPageOrder";
+        List<PrinterOption> options = [new(Psk + "Standard", "Front to back")];
+        if (hasReverse)
+            options.Add(new((publicReverse ? Psk : Epson) + "Reverse", "Back to front"));
+
+        Assert.Null(PrintTicketXml.ReversePageOrderFeature([new(featureName, "Page order", options)]));
+    }
+
+    [Fact]
     public void FlowSelections_AutomaticPicksDuplexPlainPaperAndLowerCassette()
     {
         var capabilities = PrintTicketXml.ParseCapabilities(Capabilities);
