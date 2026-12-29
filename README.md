@@ -102,7 +102,7 @@ The **Export PDF** command provides two formats:
 
 Both formats use full-resolution card images, support global and per-card backs, and include custom local artwork. For Silhouette output, download the matching cutting template from [Silhouette Card Maker](https://github.com/Alan-Cha/silhouette-card-maker/tree/main/cutting_templates). When printing a saved PDF, use actual size (100%).
 
-Select pages from the thumbnails or enter a range such as `1, 3–5`. Saving a PDF keeps just those pages in preview order. Automatic two-sided printing requires both pages of every selected sheet. Manual two-sided printing lets you select backs alone and tells you which sheets to re-feed. **Back layout & orientation** shows where backs land and which way the art faces. **Reverse page order**, when available from your printer driver, is separate from the manual **Back pass order**.
+Select pages from the thumbnails or enter a range such as `1, 3–5`. Saving a PDF keeps just those pages in preview order. Automatic two-sided printing requires both pages of every selected sheet. Manual two-sided printing lets you select backs alone and tells you which sheets to re-feed. **Back layout & orientation** shows where backs land and which way the art faces: **Mirrored** reflects both artwork and placement, while **Positions only** keeps the artwork readable as drawn. **Reverse page order**, when available from your printer driver, is separate from the manual **Back pass order**.
 
 ## Project structure
 

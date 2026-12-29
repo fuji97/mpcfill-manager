@@ -5,7 +5,7 @@ Desktop tool for assembling MPC Autofill orders and printing card sheets.
 ## Language
 
 **Back layout**:
-How back cards on a back page are positioned relative to their fronts: Mirrored (positioned for automatic long-edge duplex) or Linear (same cell as the front).
+How backs are positioned relative to their fronts: Positions only moves the cards for long-edge printing without reflecting artwork, Same positions keeps each card in its front cell, and Mirrored reflects both placement and artwork.
 _Avoid_: duplex mode, flip mode
 
 **Back pass order**:

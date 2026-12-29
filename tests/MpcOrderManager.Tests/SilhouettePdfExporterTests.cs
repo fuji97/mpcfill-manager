@@ -57,12 +57,12 @@ public sealed class SilhouettePdfExporterTests : IDisposable
     {
         var manual = new PrintPdfOptions(PdfExportType.Normal).WithFlow(PrintFlow.ManualTwoSided);
         Assert.Equal(
-            (PdfBackPlacement.AtEnd, PdfBackLayout.Mirrored, false, true),
+            (PdfBackPlacement.AtEnd, PdfBackLayout.MirroredPositions, false, true),
             (manual.Backs, manual.BackLayout, manual.BacksUpsideDown, manual.ReverseBackOrder));
 
         var automatic = new PrintPdfOptions(PdfExportType.Silhouette).WithFlow(PrintFlow.AutomaticTwoSided);
         Assert.Equal(
-            (PdfBackPlacement.Alternated, PdfBackLayout.Mirrored, true, false),
+            (PdfBackPlacement.Alternated, PdfBackLayout.MirroredPositions, true, false),
             (automatic.Backs, automatic.BackLayout, automatic.BacksUpsideDown, automatic.ReverseBackOrder));
 
         var fronts = new PrintPdfOptions(PdfExportType.Silhouette, SilhouettePaperSize.Letter,
@@ -347,6 +347,28 @@ public sealed class SilhouettePdfExporterTests : IDisposable
     }
 
     [Theory]
+    [InlineData(PdfExportType.Normal, false, -1, 1)]
+    [InlineData(PdfExportType.Normal, true, 1, -1)]
+    [InlineData(PdfExportType.Silhouette, false, 1, -1)]
+    [InlineData(PdfExportType.Silhouette, true, -1, 1)]
+    public async Task MirroredReflectsOnlyBackArtAlongTheLayoutAxis(PdfExportType type, bool turn, int x, int y)
+    {
+        var source = new DictionaryImageSource(new Dictionary<string, string>
+        {
+            ["front"] = CreateImage("mirror-front.png", new Rgba(220, 40, 40)),
+            ["back"] = CreateImage("mirror-back.png", new Rgba(40, 40, 220)),
+        });
+        var output = Path.Combine(_root, "mirrored.pdf");
+        await new PdfExporter().ExportAsync(CreateOrder(1), output,
+            new PrintPdfOptions(type, BacksUpsideDown: turn, BackLayout: PdfBackLayout.Mirrored), source);
+
+        using var pdf = PdfReader.Open(output, PdfDocumentOpenMode.Import);
+        Assert.False(HasArtTransform(pdf.Pages[0], -1, 1));
+        Assert.False(HasArtTransform(pdf.Pages[0], 1, -1));
+        Assert.True(HasArtTransform(pdf.Pages[1], x, y));
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task CutTestSheetPrintsOneImageFreeSheetWithBacks(bool onlyBack)
@@ -411,14 +433,16 @@ public sealed class SilhouettePdfExporterTests : IDisposable
     }
 
     /// <summary>True when any content-stream matrix is a 180° rotation (a = d = -1, b = c = 0).</summary>
-    private static bool HasHalfTurn(PdfSharp.Pdf.PdfPage page)
+    private static bool HasHalfTurn(PdfSharp.Pdf.PdfPage page) => HasArtTransform(page, -1, -1);
+
+    private static bool HasArtTransform(PdfSharp.Pdf.PdfPage page, int scaleX, int scaleY)
     {
         var content = System.Text.Encoding.ASCII.GetString(page.Contents.CreateSingleContent().Stream.UnfilteredValue);
         return System.Text.RegularExpressions.Regex.Matches(content, @"([-\d.Ee+]+) ([-\d.Ee+]+) ([-\d.Ee+]+) ([-\d.Ee+]+) [-\d.Ee+]+ [-\d.Ee+]+ cm")
             .Any(match =>
             {
                 var v = Enumerable.Range(1, 4).Select(i => double.Parse(match.Groups[i].Value, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
-                return Math.Abs(v[0] + 1) < 1e-6 && Math.Abs(v[3] + 1) < 1e-6 && Math.Abs(v[1]) < 1e-6 && Math.Abs(v[2]) < 1e-6;
+                return Math.Abs(v[0] - scaleX) < 1e-6 && Math.Abs(v[3] - scaleY) < 1e-6 && Math.Abs(v[1]) < 1e-6 && Math.Abs(v[2]) < 1e-6;
             });
     }
 
