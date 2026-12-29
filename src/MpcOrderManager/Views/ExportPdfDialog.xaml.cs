@@ -40,8 +40,7 @@ public sealed partial class ExportPdfDialog : ContentDialog
     private ColorCorrectionMode _colorMode;
     // Debounces driver round-trips while a color slider is being dragged.
     private readonly DispatcherQueueTimer _driverColorTimer;
-    // Driver feature dropdowns, inserted into AdvancedExpander above the printer preferences card.
-    private readonly List<SettingsCard> _featureCards = [];
+    private readonly List<(SettingsExpander Section, SettingsCard Card)> _featureCards = [];
 
     public ExportPdfDialog(MpcOrder order, IAutofillImageSource imageSource, nint ownerHwnd)
     {
@@ -117,7 +116,7 @@ public sealed partial class ExportPdfDialog : ContentDialog
         FrameworkElement[] stacked =
         [
             SheetExpander, BackLayoutExpander, PdfPanel, PrintPanel, BacksExpander, PrintingNote,
-            PrinterError, FlowWarning, PrinterExpander, ColorExpander, AdvancedExpander,
+            PrinterError, FlowWarning, PrinterExpander, PrintSetupExpander, ColorExpander, AdvancedExpander,
         ];
         foreach (var element in stacked)
         {
@@ -326,7 +325,7 @@ public sealed partial class ExportPdfDialog : ContentDialog
 
     private void RebuildFeatureControls()
     {
-        foreach (var card in _featureCards) AdvancedExpander.Items.Remove(card);
+        foreach (var (section, card) in _featureCards) section.Items.Remove(card);
         _featureCards.Clear();
         var reverse = _ticket is null ? null : PrintTicketXml.ReversePageOrderFeature(_capabilities);
         var selections = _ticket is null ? null : PrintTicketXml.ReadSelections(_ticket);
@@ -341,9 +340,16 @@ public sealed partial class ExportPdfDialog : ContentDialog
             ReverseDriverBox.PlaceholderText = reverse is null ? "Unavailable from driver" : "Driver default";
             ReverseDriverBox.IsEnabled = reverse is not null;
         });
-        if (selections is null) return;
+        if (selections is null)
+        {
+            PrintSetupExpander.Visibility = Visibility.Collapsed;
+            return;
+        }
 
-        foreach (var feature in PrintTicketXml.UserEditable(_capabilities))
+        var features = PrintTicketXml.UserEditable(_capabilities)
+            .Select(feature => (Feature: feature, Order: PrintTicketXml.PrintSetupOrder(feature.Name)))
+            .OrderBy(item => item.Order);
+        foreach (var (feature, order) in features)
         {
             if (feature.Name == reverse?.Name) continue;
             var selected = selections.TryGetValue(feature.Name, out var option)
@@ -360,9 +366,12 @@ public sealed partial class ExportPdfDialog : ContentDialog
             // Attached after the initial selection so building the controls never counts as a user change.
             combo.SelectionChanged += OnFeatureChanged;
             var card = new SettingsCard { Header = feature.DisplayName, Content = combo };
-            AdvancedExpander.Items.Insert(AdvancedExpander.Items.IndexOf(PrinterPreferencesCard), card);
-            _featureCards.Add(card);
+            var section = order < 0 ? AdvancedExpander : PrintSetupExpander;
+            if (order < 0) section.Items.Insert(section.Items.IndexOf(PrinterPreferencesCard), card);
+            else section.Items.Add(card);
+            _featureCards.Add((section, card));
         }
+        PrintSetupExpander.Visibility = PrintSetupExpander.Items.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private async void OnFeatureChanged(object sender, SelectionChangedEventArgs e)
@@ -395,7 +404,7 @@ public sealed partial class ExportPdfDialog : ContentDialog
 
     private void SetFeaturesEnabled(bool enabled)
     {
-        foreach (var card in _featureCards) ((ComboBox)card.Content).IsEnabled = enabled;
+        foreach (var (_, card) in _featureCards) ((ComboBox)card.Content).IsEnabled = enabled;
         ReverseDriverBox.IsEnabled = enabled && ReverseDriverBox.Tag is PrinterFeature;
     }
 
@@ -722,13 +731,14 @@ public sealed partial class ExportPdfDialog : ContentDialog
 
         var layout = PdfExporter.GetLayout(options);
         FrontDiagram.Content = BackDiagram("Front reference", layout, options.Type);
-        MirroredOption.Content = BackDiagram("Mirrored", layout, options.Type, mirror: true);
+        MirrorPositionsOption.Content = BackDiagram("Positions only", layout, options.Type, mirror: true);
         LinearOption.Content = BackDiagram("Same positions", layout, options.Type);
+        MirroredOption.Content = BackDiagram("Mirrored", layout, options.Type, mirror: true, mirrorArt: true);
         UprightOption.Content = BackDiagram("Upright", layout, options.Type, singleCard: true);
         RotatedOption.Content = BackDiagram("Rotated 180°", layout, options.Type, rotate: true, singleCard: true);
         BackLayoutHint.Text = options.Type == PdfExportType.Silhouette
-            ? "Mirrored swaps rows on this landscape sheet. Same positions keeps every card in its front cell."
-            : "Mirrored swaps columns on this portrait sheet. Same positions keeps every card in its front cell.";
+            ? "Positions only swaps rows. Mirrored also flips each image top to bottom."
+            : "Positions only swaps columns. Mirrored also flips each image left to right.";
     }
 
     private void OnBackGeometryChanged(object sender, SelectionChangedEventArgs e)
@@ -741,22 +751,23 @@ public sealed partial class ExportPdfDialog : ContentDialog
     }
 
     private StackPanel BackDiagram(string caption, SilhouetteLayout layout, PdfExportType type,
-        bool mirror = false, bool rotate = false, bool singleCard = false)
+        bool mirror = false, bool rotate = false, bool singleCard = false, bool mirrorArt = false)
     {
         var drawing = new StackPanel { Spacing = 2 };
         drawing.Children.Add(new TextBlock { Text = caption });
         var cells = new Grid { ColumnSpacing = 2, RowSpacing = 2 };
         for (var column = 0; column < (singleCard ? 1 : layout.Columns); column++)
-            cells.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
+            cells.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(26) });
         for (var row = 0; row < (singleCard ? 1 : layout.Rows); row++)
             cells.RowDefinitions.Add(new RowDefinition { Height = new GridLength(20) });
 
         for (var index = 0; index < (singleCard ? 1 : layout.CardsPerSheet); index++)
         {
             var (column, row) = PdfExporter.GetCardCell(index, layout, type, mirror);
+            var marker = mirrorArt ? type == PdfExportType.Silhouette ? "↙" : "↗" : "↖";
             var art = new TextBlock
             {
-                Text = singleCard ? "↑" : (index + 1).ToString(CultureInfo.InvariantCulture),
+                Text = singleCard ? "↑" : index == 0 ? $"1{marker}" : (index + 1).ToString(CultureInfo.InvariantCulture),
                 FontSize = singleCard ? 17 : 12,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -796,7 +807,7 @@ public sealed partial class ExportPdfDialog : ContentDialog
     {
         // The parser raises Expanded for IsExpanded="True" while later sections do not exist yet.
         if (!_isLoaded) return;
-        foreach (var section in new[] { SheetExpander, BackLayoutExpander, BacksExpander, PrinterExpander, ColorExpander, AdvancedExpander })
+        foreach (var section in new[] { SheetExpander, BackLayoutExpander, BacksExpander, PrinterExpander, PrintSetupExpander, ColorExpander, AdvancedExpander })
             if (!ReferenceEquals(section, sender)) section.IsExpanded = false;
     }
 
@@ -814,8 +825,13 @@ public sealed partial class ExportPdfDialog : ContentDialog
             ? "No backs"
             : backs == PdfBackPlacement.Alternated ? "Alternated" : "At the end";
         var geometry = IsPrintSelected ? _printBackGeometry : _pdfBackGeometry;
-        BackLayoutSummary.Text = $"{(geometry.Layout == 1 ? "Same positions" : "Mirrored")} · "
-            + (geometry.Orientation == 1 ? "Rotated 180°" : "Upright");
+        var backLayout = (PdfBackLayout)geometry.Layout switch
+        {
+            PdfBackLayout.Mirrored => "Mirrored",
+            PdfBackLayout.Linear => "Same positions",
+            _ => "Positions only",
+        };
+        BackLayoutSummary.Text = $"{backLayout} · {(geometry.Orientation == 1 ? "Rotated 180°" : "Upright")}";
 
         var flow = CurrentFlow switch
         {
@@ -832,19 +848,8 @@ public sealed partial class ExportPdfDialog : ContentDialog
             _ => "In app",
         } + (_presetName is null ? "" : $" · {_presetName}");
 
-        if (_ticket is null)
-        {
-            AdvancedSummary.Text = "";
-            return;
-        }
-
-        var selections = PrintTicketXml.ReadSelections(_ticket);
-        string? Selected(XName featureName) =>
-            selections.TryGetValue(featureName, out var option)
-                ? _capabilities.FirstOrDefault(c => c.Name == featureName)?.Options.FirstOrDefault(o => o.Name == option)?.DisplayName
-                : null;
-        AdvancedSummary.Text = string.Join(" · ",
-            new[] { Selected(PrintTicketXml.MediaType), Selected(PrintTicketXml.InputBin) }.OfType<string>());
+        PrintSetupSummary.Text = string.Join(" · ", PrintSetupExpander.Items.OfType<SettingsCard>().Take(2)
+            .Select(card => ((ComboBox)card.Content).SelectedItem).OfType<string>());
     }
 
     /// <summary>The sheet fields shared by both outputs; back settings are added per output.</summary>

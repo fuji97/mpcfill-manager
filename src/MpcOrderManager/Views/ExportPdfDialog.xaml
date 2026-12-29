@@ -174,21 +174,16 @@
                         <TextBlock x:Name="BackLayoutSummary" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </controls:SettingsExpander.Content>
                     <controls:SettingsExpander.Items>
-                        <controls:SettingsCard Header="Back layout" Description="Choose where each back lands. The numbered cards match the front."
+                        <controls:SettingsCard Header="Back layout" Description="Match the card numbers to the front. The slanted arrow shows whether the artwork is reflected."
                                                ContentAlignment="Vertical" HorizontalContentAlignment="Stretch">
                             <StackPanel Spacing="8">
-                                <Grid ColumnSpacing="20">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <ContentControl x:Name="FrontDiagram" IsTabStop="False" VerticalAlignment="Center" />
-                                    <RadioButtons x:Name="BackLayoutBox" Grid.Column="1" MaxColumns="2"
-                                                  SelectionChanged="OnBackGeometryChanged" AutomationProperties.Name="Back layout">
-                                        <RadioButton x:Name="MirroredOption" AutomationProperties.Name="Mirrored for long-edge printing" />
-                                        <RadioButton x:Name="LinearOption" AutomationProperties.Name="Same positions as front" />
-                                    </RadioButtons>
-                                </Grid>
+                                <ContentControl x:Name="FrontDiagram" IsTabStop="False" />
+                                <RadioButtons x:Name="BackLayoutBox" MaxColumns="3" SelectionChanged="OnBackGeometryChanged"
+                                              AutomationProperties.Name="Back layout">
+                                    <RadioButton x:Name="MirrorPositionsOption" AutomationProperties.Name="Mirror positions only; keep artwork readable" />
+                                    <RadioButton x:Name="LinearOption" AutomationProperties.Name="Same positions as front" />
+                                    <RadioButton x:Name="MirroredOption" AutomationProperties.Name="Mirrored artwork and positions" />
+                                </RadioButtons>
                                 <TextBlock x:Name="BackLayoutHint" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             </StackPanel>
                         </controls:SettingsCard>
@@ -272,7 +267,15 @@
                         </controls:SettingsExpander.Items>
                     </controls:SettingsExpander>
 
-                    <controls:SettingsExpander x:Name="ColorExpander" Header="Color" Visibility="Collapsed"
+                    <controls:SettingsExpander x:Name="PrintSetupExpander" Header="Print setup" Visibility="Collapsed"
+                                               Expanded="OnSectionExpanded">
+                        <controls:SettingsExpander.Content>
+                            <TextBlock x:Name="PrintSetupSummary" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       TextTrimming="CharacterEllipsis" MaxWidth="320" />
+                        </controls:SettingsExpander.Content>
+                    </controls:SettingsExpander>
+
+                    <controls:SettingsExpander x:Name="ColorExpander" Header="Color correction" Visibility="Collapsed"
                                                Expanded="OnSectionExpanded">
                     <controls:SettingsExpander.Content>
                         <TextBlock x:Name="ColorSummary" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
@@ -420,10 +423,6 @@
                     </controls:SettingsExpander>
 
                     <controls:SettingsExpander x:Name="AdvancedExpander" Header="Advanced" Expanded="OnSectionExpanded">
-                    <controls:SettingsExpander.Content>
-                        <TextBlock x:Name="AdvancedSummary" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                   TextTrimming="CharacterEllipsis" MaxWidth="320" />
-                    </controls:SettingsExpander.Content>
                         <controls:SettingsExpander.Items>
                             <controls:SettingsCard x:Name="PrinterPreferencesCard" Header="Printer preferences"
                                                    Description="The driver's own window. Paper size and orientation always come from the PDF; borderless is always off.">

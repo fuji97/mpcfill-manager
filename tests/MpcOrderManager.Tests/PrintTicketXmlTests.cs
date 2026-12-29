@@ -66,6 +66,27 @@ public sealed class PrintTicketXmlTests
         Assert.Equal("Aliment. poster.", bin.Options[1].DisplayName);
     }
 
+    [Theory]
+    [InlineData("JobInputBin")]
+    [InlineData("DocumentInputBin")]
+    [InlineData("PageInputBin")]
+    public void PrintSetupGroupsCommonFeaturesInOrderAcrossDriverScopes(string inputBin)
+    {
+        XName[] expected =
+        [
+            Psk + inputBin, PrintTicketXml.MediaType, Psk + "PageOutputColor", Psk + "PageOutputQuality", Psk + "PageResolution",
+        ];
+        XName[] advanced = [PrintTicketXml.Duplex, Psk + "PageColorManagement", Epson + "PageFixRedEye"];
+
+        var grouped = expected.Reverse().Concat(advanced)
+            .Select(name => (Name: name, Order: PrintTicketXml.PrintSetupOrder(name)))
+            .Where(item => item.Order >= 0)
+            .OrderBy(item => item.Order)
+            .Select(item => item.Name);
+
+        Assert.Equal(expected, grouped);
+    }
+
     [Fact]
     public void ReversePageOrderFeature_ReturnsCanonicalOptionsInOrderWithDriverLabels()
     {

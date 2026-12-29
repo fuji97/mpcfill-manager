@@ -32,8 +32,8 @@ public enum PdfBackPlacement
     AtEnd,
 }
 
-/// <summary>How back cards are positioned relative to their fronts.</summary>
-public enum PdfBackLayout { Mirrored, Linear }
+/// <summary>How back card positions and artwork are reflected relative to their fronts.</summary>
+public enum PdfBackLayout { MirroredPositions, Linear, Mirrored }
 
 /// <summary>Options shared by the generic PDF export command.</summary>
 public sealed record PrintPdfOptions(
@@ -43,7 +43,7 @@ public sealed record PrintPdfOptions(
     PdfBackPlacement Backs = PdfBackPlacement.Alternated,
     bool BacksUpsideDown = false,
     bool ReverseBackOrder = false,
-    PdfBackLayout BackLayout = PdfBackLayout.Mirrored,
+    PdfBackLayout BackLayout = PdfBackLayout.MirroredPositions,
     ColorAdjustment? Color = null,
     bool TestSheet = false)
 {
@@ -56,7 +56,7 @@ public sealed record PrintPdfOptions(
         PrintFlow.AutomaticTwoSided => this with
         {
             Backs = PdfBackPlacement.Alternated,
-            BackLayout = PdfBackLayout.Mirrored,
+            BackLayout = PdfBackLayout.MirroredPositions,
             BacksUpsideDown = Type == PdfExportType.Silhouette,
             ReverseBackOrder = false,
         },
@@ -66,7 +66,7 @@ public sealed record PrintPdfOptions(
         PrintFlow.ManualTwoSided => this with
         {
             Backs = PdfBackPlacement.AtEnd,
-            BackLayout = PdfBackLayout.Mirrored,
+            BackLayout = PdfBackLayout.MirroredPositions,
             BacksUpsideDown = Type == PdfExportType.Silhouette,
             ReverseBackOrder = true,
         },
@@ -105,7 +105,7 @@ public sealed record SilhouettePdfOptions(
     PdfBackPlacement Backs = PdfBackPlacement.Alternated,
     bool BacksUpsideDown = true,
     bool ReverseBackOrder = false,
-    PdfBackLayout BackLayout = PdfBackLayout.Mirrored)
+    PdfBackLayout BackLayout = PdfBackLayout.MirroredPositions)
 {
     public void Validate()
     {
@@ -416,7 +416,7 @@ public sealed class SilhouettePdfExporter
         {
             token.ThrowIfCancellationRequested();
             DrawPage(document, paths?[index], layout, registration, options.Type,
-                pages[index].IsBack, options.BacksUpsideDown, options.BackLayout == PdfBackLayout.Mirrored, images, token);
+                pages[index].IsBack, options.BacksUpsideDown, options.BackLayout, images, token);
         }
 
         document.Save(path);
@@ -430,7 +430,7 @@ public sealed class SilhouettePdfExporter
         PdfExportType exportType,
         bool isBack,
         bool upsideDown,
-        bool mirror,
+        PdfBackLayout backLayout,
         PdfImageCache images,
         CancellationToken token)
     {
@@ -441,18 +441,23 @@ public sealed class SilhouettePdfExporter
         if (registration is { } marks)
             DrawRegistrationMarks(graphics, layout, marks);
 
+        var mirrorPositions = isBack && backLayout != PdfBackLayout.Linear;
+        var turn = isBack && upsideDown ? -1 : 1;
+        var mirrorArt = isBack && backLayout == PdfBackLayout.Mirrored;
+        var artScale = (turn * (mirrorArt && exportType == PdfExportType.Normal ? -1 : 1),
+                        turn * (mirrorArt && exportType == PdfExportType.Silhouette ? -1 : 1));
         var cells = paths?.Length ?? layout.CardsPerSheet;
         for (var index = 0; index < cells; index++)
         {
             token.ThrowIfCancellationRequested();
-            var (column, row) = CardCell(index, layout, exportType, isBack && mirror);
+            var (column, row) = CardCell(index, layout, exportType, mirrorPositions);
 
             var x = layout.XPositionsPx[column];
             var y = layout.YPositionsPx[row];
             if (paths is null)
-                DrawTestCell(graphics, x, y, layout, index, rotate180: isBack && upsideDown);
+                DrawTestCell(graphics, x, y, layout, index, artScale);
             else
-                DrawCard(graphics, images.Get(paths[index]), x, y, layout, rotate180: isBack && upsideDown);
+                DrawCard(graphics, images.Get(paths[index]), x, y, layout, artScale);
         }
     }
 
@@ -478,7 +483,7 @@ public sealed class SilhouettePdfExporter
         int xPx,
         int yPx,
         SilhouetteLayout layout,
-        bool rotate180)
+        (int X, int Y) artScale)
     {
         var x = ToPoints(xPx);
         var y = ToPoints(yPx);
@@ -494,10 +499,10 @@ public sealed class SilhouettePdfExporter
             trimWidth + bleed * 2,
             trimHeight + bleed * 2));
 
-        if (rotate180)
+        if (artScale != (1, 1))
         {
             graphics.TranslateTransform(x + trimWidth / 2, y + trimHeight / 2);
-            graphics.RotateTransform(180);
+            graphics.ScaleTransform(artScale.X, artScale.Y);
             graphics.DrawImage(image, -fullWidth / 2, -fullHeight / 2, fullWidth, fullHeight);
         }
         else
@@ -514,7 +519,7 @@ public sealed class SilhouettePdfExporter
     }
 
     /// <summary>Thin-line stand-in for a card: trim outline, 2 mm reference frame, up arrow and a dot count of index + 1.</summary>
-    private static void DrawTestCell(XGraphics graphics, int xPx, int yPx, SilhouetteLayout layout, int index, bool rotate180)
+    private static void DrawTestCell(XGraphics graphics, int xPx, int yPx, SilhouetteLayout layout, int index, (int X, int Y) artScale)
     {
         var x = ToPoints(xPx);
         var y = ToPoints(yPx);
@@ -523,10 +528,10 @@ public sealed class SilhouettePdfExporter
         var cx = x + w / 2;
         var cy = y + h / 2;
         var state = graphics.Save();
-        if (rotate180)
+        if (artScale != (1, 1))
         {
             graphics.TranslateTransform(cx, cy);
-            graphics.RotateTransform(180);
+            graphics.ScaleTransform(artScale.X, artScale.Y);
             graphics.TranslateTransform(-cx, -cy);
         }
 

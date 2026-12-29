@@ -23,6 +23,20 @@ public static class PrintTicketXml
     private static readonly XName StandardPageOrder = Psk + "Standard";
     private static readonly XName ReversePageOrder = Psk + "Reverse";
 
+    private static readonly XName[] PrintSetupFeatures =
+    [
+        Psk + "JobInputBin",
+        Psk + "DocumentInputBin",
+        InputBin,
+        MediaType,
+        Psk + "PageOutputColor",
+        Psk + "PageOutputQuality",
+        Psk + "PageResolution",
+    ];
+
+    /// <summary>Order of common settings in Print setup; −1 leaves a feature in Advanced.</summary>
+    public static int PrintSetupOrder(XName name) => Array.IndexOf(PrintSetupFeatures, name);
+
     // Paper size and orientation come from the PDF; the others rescale the page.
     private static readonly HashSet<XName> AppControlled =
     [
